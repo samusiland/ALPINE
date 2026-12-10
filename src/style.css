@@ -65,6 +65,26 @@ body {
     margin-top: 5px;
 }
 
+.trick-display {
+    position: absolute;
+    top: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 28px;
+    font-weight: bold;
+    text-align: center;
+    text-shadow: 2px 2px 5px black;
+}
+
+.score-display {
+    position: absolute;
+    top: 120px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 20px;
+    text-shadow: 2px 2px 5px black;
+}
+
 .instructions {
     position: absolute;
     bottom: 35px;
