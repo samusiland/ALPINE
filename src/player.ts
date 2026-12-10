@@ -27,8 +27,8 @@ import type { PlayerInput } from './input';
 const GRAVITY = 9.81;
 const SNOW_FRICTION = 0.045;      // how sticky the groomed snow is (0 = ice)
 const DEEP_SNOW_FRICTION = 0.08;  // extra drag in deep off-piste snow
-const AIR_DRAG_UPRIGHT = 0.0032;  // air resistance standing up
-const AIR_DRAG_TUCK = 0.0014;     // air resistance in a tuck (W)
+const AIR_DRAG_UPRIGHT = 0.0020;  // air resistance standing up
+const AIR_DRAG_TUCK = 0.0009;     // air resistance in a tuck (W)
 const PUSH_ACCELERATION = 3.0;    // skating/poling push at low speed (W)
 const PUSH_MAX_SPEED = 6;         // pushing only helps below this speed
 const SNOWPLOUGH_BRAKE = 3.5;     // S on its own
@@ -37,7 +37,8 @@ const CRASH_BRAKE = 5.0;          // sliding on your side after a crash
 const CARVE_SPEED_LOSS = 0.03;    // turning scrubs off a little speed
 const OLLIE_POP = 4.5;            // upward speed added by SPACE
 const TAKEOFF_THRESHOLD = 0.002;  // metres the ground must fall away (per step) to leave it
-const MAX_SPEED = 45;             // safety limit (162 km/h)
+const MAX_SPEED_KMH = 100;        // top speed (change this to make the game faster/slower)
+const MAX_SPEED = MAX_SPEED_KMH / 3.6;   // the same in metres per second
 const MAX_HEADING = 90;           // degrees left/right of straight downhill
 const SPIN_RATE = 360;            // degrees per second while spinning in the air
 const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spin speed
