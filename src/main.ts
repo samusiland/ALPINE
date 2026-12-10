@@ -25,8 +25,7 @@ appElement.innerHTML = `
 S / ↓ &nbsp; BRAKE<br>
 A / ← &nbsp; TURN LEFT<br>
 D / → &nbsp; TURN RIGHT<br>
-SPACE &nbsp; JUMP   
-        bsp; TURN RIGHT
+SPACE &nbsp; JUMP
         </div>
         <div class="status">MOUNTAIN RUN &nbsp; • &nbsp; PROTOTYPE 01</div>
     </div>
@@ -246,6 +245,14 @@ const slopeAngle = 10;
 const slopeRadians = slopeAngle * Math.PI / 180;
 
 // Calculate the height of the mountain at any position
+const jumpRamps = [
+    { x: -25, start: 10, lip: 26, end: 38, height: 3.8, width: 7 },
+    { x: 22, start: 75, lip: 91, end: 105, height: 4.5, width: 7 },
+    { x: -18, start: 145, lip: 162, end: 178, height: 5.2, width: 8 },
+    { x: 27, start: 220, lip: 238, end: 255, height: 6.0, width: 9 }
+];
+
+
 function groundHeight(x: number, z: number) {
     const baseSlope = -Math.tan(slopeRadians) * (z - 60);
 
@@ -258,56 +265,58 @@ function groundHeight(x: number, z: number) {
     // Slightly raised edges
     const sideBank = 0.0009 * x * x;
 
-    // Fine parallel groomer ridges running downhill
+    // Fine parallel groomer ridges
     const groomerRidges = 0.025 * Math.sin(x * 7.85);
-// SKI JUMP RAMP
-const rampStart = 10;
-const rampLip = 26;
-const rampEnd = 38;
-const rampHeight = 3.8;
 
-// Ramp rises towards the takeoff
-const rampProgress = Math.max(
+    // BIG AIR JUMPS
+    let jumpRampHeight = 0;
+
+    for (const ramp of jumpRamps) {
+        const rampProgress = Math.max(
+            0,
+            Math.min(1, (z - ramp.start) / (ramp.lip - ramp.start))
+        );
+
+        const rampRise = ramp.height * rampProgress * rampProgress;
+
+        const landingProgress = Math.max(
+            0,
+            Math.min(1, (z - ramp.lip) / (ramp.end - ramp.lip))
+        );
+
+        const landingShape =
+            landingProgress * landingProgress * (3 - 2 * landingProgress);
+
+        const rampProfile = z < ramp.lip
+            ? rampRise
+            : ramp.height * (1 - landingShape);
+
+       const widthProgress = Math.max(
     0,
-    Math.min(1, (z - rampStart) / (rampLip - rampStart))
+    Math.min(1, (ramp.width - Math.abs(x - ramp.x)) / 2)
 );
 
-const rampRise = rampHeight * rampProgress * rampProgress;
+        const rampWidth =
+            widthProgress * widthProgress * (3 - 2 * widthProgress);
 
-// Ramp slopes back down after the takeoff
-const landingProgress = Math.max(
-    0,
-    Math.min(1, (z - rampLip) / (rampEnd - rampLip))
-);
+        jumpRampHeight += rampProfile * rampWidth;
+    }
 
-const landingShape =
-    landingProgress * landingProgress * (3 - 2 * landingProgress);
-
-const rampProfile = z < rampLip
-    ? rampRise
-    : rampHeight * (1 - landingShape);
-
-// Keep the ramp within the piste
-const widthProgress = Math.max(
-    0,
-    Math.min(1, (7 - Math.abs(x)) / 2)
-);
-
-const rampWidth = widthProgress * widthProgress * (3 - 2 * widthProgress);
-
-const jumpRamp = rampProfile * rampWidth;
-    return baseSlope + rollingTerrain + sideBank + groomerRidges + jumpRamp;
+    return baseSlope + rollingTerrain + sideBank + groomerRidges + jumpRampHeight;
 }
 
-// Generate a detailed mountain mesh
-const terrainWidth = 90;
-const terrainLength = 240;
-const terrainSegmentsX = 450;
-const terrainSegmentsZ = 160;
+// Generate a large open-world snowpark
+const terrainWidth = 140;
+const terrainLength = 1200;
+const terrainSegmentsX = 700;
+const terrainSegmentsZ = 240;
 
 const terrainPositions: number[] = [];
 const terrainUvs: number[] = [];
 const terrainIndices: number[] = [];
+
+    
+
 
 for (let zIndex = 0; zIndex <= terrainSegmentsZ; zIndex++) {
     for (let xIndex = 0; xIndex <= terrainSegmentsX; xIndex++) {
@@ -370,32 +379,14 @@ app.root.addChild(terrainEntity);
 
 
 // --------------------------------------------------
-// DISTANT MOUNTAIN PEAKS
-// --------------------------------------------------
-
-for (let i = 0; i < 9; i++) {
-    const x = (i - 4) * 65;
-    const height = 45 + (i % 3) * 15;
-
-    createPrimitive(
-        `Distant Mountain ${i}`,
-        'cone',
-        new pc.Vec3(x, 12, 160),
-        new pc.Vec3(35, height, 35),
-        darkSnowMaterial
-    );
-}
-
-
-// --------------------------------------------------
 // TREES ALONG THE SKI SLOPE
 // --------------------------------------------------
 
-for (let i = 0; i < 45; i++) {
+for (let i = 0; i < 69; i++) {
     const z = -45 + i * 5;
 
     for (const side of [-1, 1]) {
-        const x = side * (35 + (i % 4) * 2);
+        const x = side * (62 + (i % 4) * 1.5);
         const ground = groundHeight(x, z);
 
         createPrimitive(
@@ -601,9 +592,9 @@ particle.entity.setLocalScale(
 // --------------------------------------------------
 
 for (const side of [-1, 1]) {
-    for (let z = -110; z <= 110; z += 12) {
+    for (let z = -55; z <= 295; z += 12) {
 
-        const x = side * 32;
+    const x = side * 60;
         const y = groundHeight(x, z);
 
         // Thin marker pole
@@ -777,6 +768,46 @@ for (let i = 0; i < 4; i++) {
     app.root.addChild(chair);
 
     liftChairs.push({
+        entity: chair,
+        startProgress: i / 4
+    });
+}
+
+// Create return chairs ONCE
+for (let i = 0; i < 4; i++) {
+    const chair = new pc.Entity('Return Chair');
+
+    const hanger = new pc.Entity('Chair Hanger');
+    hanger.addComponent('render', {
+        type: 'cylinder',
+        material: liftMetalMaterial
+    });
+    hanger.setLocalPosition(0, -0.8, 0);
+    hanger.setLocalScale(0.07, 0.8, 0.07);
+    chair.addChild(hanger);
+
+    const seat = new pc.Entity('Chair Seat');
+    seat.addComponent('render', {
+        type: 'box',
+        material: chairMaterial
+    });
+    seat.setLocalPosition(0, -1.65, 0);
+    seat.setLocalScale(1.5, 0.15, 0.65);
+    chair.addChild(seat);
+
+    const back = new pc.Entity('Chair Back');
+    back.addComponent('render', {
+        type: 'box',
+        material: chairMaterial
+    });
+    back.setLocalPosition(0, -1.25, -0.28);
+    back.setLocalScale(1.5, 0.75, 0.12);
+    chair.addChild(back);
+
+    chair.setLocalEulerAngles(0, 180, 0);
+    app.root.addChild(chair);
+
+    returnChairs.push({
         entity: chair,
         startProgress: i / 4
     });
@@ -984,6 +1015,7 @@ let lastTrickName = "";
 let carvingLean = 0;
 let wasBeforeRamp = true;
 let rampTriggered = false;
+let landingCompression = 0;
 const jumpStrength = 9;
 const gravity = 20;
 // Skiing physics
@@ -993,7 +1025,7 @@ function updateSkierPosition() {
     const smoothGround = groundHeight(skierX, skierZ)
         - 0.025 * Math.sin(skierX * 7.85);
 
-    const y = smoothGround + 0.9;
+    const y = smoothGround + 0.9 - landingCompression;
 
     skier.setPosition(skierX, y, skierZ);
 }
@@ -1193,7 +1225,6 @@ const end = cablePoints[1];
 // CHAIRLIFT ANIMATION
 // --------------------------------------------------
 
-chairliftTime += dt;
 
 for (const chair of liftChairs) {
     const progress = (
@@ -1219,44 +1250,7 @@ for (const chair of returnChairs) {
     chair.entity.setPosition(x, y, z);
 }
 
-// Create chairs travelling uphill
-for (let i = 0; i < 4; i++) {
-    const chair = new pc.Entity('Return Chair');
 
-    const hanger = new pc.Entity('Chair Hanger');
-    hanger.addComponent('render', {
-        type: 'cylinder',
-        material: liftMetalMaterial
-    });
-    hanger.setLocalPosition(0, -0.8, 0);
-    hanger.setLocalScale(0.07, 0.8, 0.07);
-    chair.addChild(hanger);
-
-    const seat = new pc.Entity('Chair Seat');
-    seat.addComponent('render', {
-        type: 'box',
-        material: chairMaterial
-    });
-    seat.setLocalPosition(0, -1.65, 0);
-    seat.setLocalScale(1.5, 0.15, 0.65);
-    chair.addChild(seat);
-
-    const back = new pc.Entity('Chair Back');
-    back.addComponent('render', {
-        type: 'box',
-        material: chairMaterial
-    });
-    back.setLocalPosition(0, -1.25, -0.28);
-    back.setLocalScale(1.5, 0.75, 0.12);
-    chair.addChild(back);
-chair.setLocalEulerAngles(0, 180, 0);
-    app.root.addChild(chair);
-
-    returnChairs.push({
-        entity: chair,
-        startProgress: i / 4
-    });
-}
     const left = keys['a'] || keys['arrowleft'];
     const right = keys['d'] || keys['arrowright'];
     const accelerate = keys['w'] || keys['arrowup'];
@@ -1267,25 +1261,33 @@ chair.setLocalEulerAngles(0, 180, 0);
 // SPEED PHYSICS
 // --------------------------------------------------
 
-// Acceleration
+// Acceleration (4x original)
 if (accelerate) {
-    if (speed < 27.78) {
-        speed += 14.0 * dt;
+    if (speed < 55.56) {
+        speed += 56.0 * dt;
     } else {
-        speed += 3.0 * dt;
+        speed += 12.0 * dt;
     }
 } else {
     speed -= 0.35 * dt;
 }
 
-speed = Math.max(0, Math.min(speed, 65));
-
+// Maximum speed (4x original)
+speed = Math.max(0, Math.min(speed, 520));
 // JUMP
-const reachedRamp =
-    !rampTriggered &&
-    skierZ >= 25 &&
-    skierZ <= 27 &&
-    Math.abs(skierX) < 7;
+const rampLaunchPoints = [
+    { x: -25, z: 26 },
+    { x: 22, z: 91 },
+    { x: -18, z: 162 },
+    { x: 27, z: 238 }
+];
+
+const reachedRamp = rampLaunchPoints.some(
+    ramp =>
+        skierZ >= ramp.z - 1 &&
+        skierZ <= ramp.z + 1 &&
+        Math.abs(skierX - ramp.x) < 7
+);
 
 if (
     !isJumping &&
@@ -1295,16 +1297,20 @@ if (
     isJumping = true;
 
     if (reachedRamp) {
-        rampTriggered = true;
-        verticalVelocity = jumpStrength + speed * 0.20 + 4;
+        const rampBoost = 3 + Math.min(speed * 0.12, 7);
+        verticalVelocity = jumpStrength + rampBoost;
     } else {
-        verticalVelocity = jumpStrength + speed * 0.12;
+        verticalVelocity = jumpStrength * 0.65 + speed * 0.06;
     }
 }
+let landedThisFrame = false;
 // AIRBORNE PHYSICS
 if (isJumping) {
+    const previousJumpHeight = jumpHeight;
+
     verticalVelocity -= gravity * dt;
     jumpHeight += verticalVelocity * dt;
+
     // Aerial spins
     if (keys['a'] || keys['arrowleft']) {
         airRotation += 360 * dt;
@@ -1313,49 +1319,54 @@ if (isJumping) {
     if (keys['d'] || keys['arrowright']) {
         airRotation -= 360 * dt;
     }
-}
+
+// NORMAL SNOW LANDING
 if (isJumping && jumpHeight <= 0) {
     jumpHeight = 0;
     verticalVelocity = 0;
     isJumping = false;
-
-// TRICK SCORING
-const trickDegrees = Math.round(Math.abs(airRotation) / 180) * 180;
-
-if (trickDegrees >= 180) {
-
-    const rotations = trickDegrees / 180;
-
-    if (rotations === 1) lastTrickScore = 100;
-    else if (rotations === 2) lastTrickScore = 250;
-    else if (rotations === 3) lastTrickScore = 450;
-    else if (rotations === 4) lastTrickScore = 700;
-    else lastTrickScore = 700 + (rotations - 4) * 200;
-
-    lastTrickName = `${trickDegrees}° SPIN`;
-
-    totalScore += lastTrickScore;
-
-    trickDisplay.textContent =
-        `${lastTrickName}  +${lastTrickScore}`;
-
-} else {
-    lastTrickScore = 0;
-    lastTrickName = "";
-    trickDisplay.textContent = "";
+    landedThisFrame = true;
+    rampTriggered = false;
+    landingCompression = 0.12;
 }
+// TRICK SCORING — ONLY WHEN LANDING
+if (landedThisFrame) {
+    const trickDegrees =
+        Math.round(Math.abs(airRotation) / 180) * 180;
 
-scoreDisplay.textContent = `TOTAL SCORE: ${totalScore}`;
+    if (trickDegrees >= 180) {
+        const rotations = trickDegrees / 180;
+
+        if (rotations === 1) lastTrickScore = 100;
+        else if (rotations === 2) lastTrickScore = 250;
+        else if (rotations === 3) lastTrickScore = 450;
+        else if (rotations === 4) lastTrickScore = 700;
+        else lastTrickScore = 700 + (rotations - 4) * 200;
+
+        lastTrickName = `${trickDegrees}° SPIN`;
+        totalScore += lastTrickScore;
+
+        trickDisplay.textContent =
+            `${lastTrickName}  +${lastTrickScore}`;
+    } else {
+        lastTrickScore = 0;
+        lastTrickName = "";
+        trickDisplay.textContent = "";
+    }
+
+    scoreDisplay.textContent = `TOTAL SCORE: ${totalScore}`;
 
     landedRotation += airRotation;
+    landedRotation = Math.round(landedRotation / 180) * 180;
 
-// Snap to the nearest 180-degree orientation
-landedRotation = Math.round(landedRotation / 180) * 180;
-
-airRotation = 0;
+    airRotation = 0;
 
     resetSkiTracks();
 }
+
+// CLOSE AIRBORNE PHYSICS
+}
+
 // Braking
 if (brake) {
     speed -= 10 * dt;
@@ -1398,11 +1409,17 @@ skierHeading = Math.max(-85, Math.min(85, skierHeading));
 const headingRadians = skierHeading * Math.PI / 180;
 
     // Move in the direction the skis are pointing
-const movementSpeed = speed * 0.20;
+const movementSpeed = speed * 0.40;
 
-// Forward movement
-skierX += Math.sin(headingRadians) * movementSpeed * dt;
-skierZ += Math.cos(headingRadians) * movementSpeed * dt;
+// FORWARD MOVEMENT
+const nextX =
+    skierX + Math.sin(headingRadians) * movementSpeed * dt;
+
+const nextZ =
+    skierZ + Math.cos(headingRadians) * movementSpeed * dt;
+
+skierX = nextX;
+skierZ = nextZ;
 
 // Sideways slide when braking and turning
 if (brake && steering !== 0) {
@@ -1413,15 +1430,20 @@ if (brake && steering !== 0) {
 }
 
     // Keep skier inside the mountain
-    skierX = Math.max(-28, Math.min(28, skierX));
+skierX = Math.max(-55, Math.min(55, skierX));
 
+    // Smooth landing recovery
+landingCompression = Math.max(
+    0,
+    landingCompression - dt * 0.8
+);
     // Update skier position on the terrain
     updateSkierPosition();
 
-if (isJumping || jumpHeight > 0) {
+if (isJumping || jumpHeight > 0 || landingCompression > 0) {
     skier.setPosition(
         skierX,
-        groundHeight(skierX, skierZ) + 0.9 + jumpHeight,
+        groundHeight(skierX, skierZ) + 0.9 + jumpHeight - landingCompression,
         skierZ
     );
 }
