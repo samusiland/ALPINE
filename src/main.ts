@@ -168,7 +168,6 @@ snowMaterial.diffuseMap = createSnowTexture();
 snowMaterial.diffuseMapTiling.set(1, 1);
 snowMaterial.useLighting = true;
 snowMaterial.update();
-const darkSnowMaterial = makeMaterial(new pc.Color(0.65, 0.76, 0.87));
 const treeMaterial = makeMaterial(new pc.Color(0.035, 0.19, 0.13));
 const trunkMaterial = makeMaterial(new pc.Color(0.28, 0.17, 0.10));
 const jacketMaterial = makeMaterial(new pc.Color(0.85, 0.12, 0.06));
@@ -217,7 +216,7 @@ const skiMaterial = makeMaterial(
 
 function createPrimitive(
     name: string,
-    type: string,
+    type: 'box' | 'capsule' | 'cone' | 'cylinder' | 'plane' | 'sphere' | 'torus',
     position: pc.Vec3,
     scale: pc.Vec3,
     material: pc.StandardMaterial
@@ -556,7 +555,7 @@ if (speed > 3 && (turnIntensity > 0.08 || braking)) {
             continue;
         }
 
-        const position = particle.entity.getPosition();
+        const position = particle.entity.getPosition().clone();
 
         particle.velocity.y -= 7 * dt;
 
@@ -1013,8 +1012,6 @@ let totalScore = 0;
 let lastTrickScore = 0;
 let lastTrickName = "";
 let carvingLean = 0;
-let wasBeforeRamp = true;
-let rampTriggered = false;
 let landingCompression = 0;
 const jumpStrength = 9;
 const gravity = 20;
@@ -1306,8 +1303,6 @@ if (
 let landedThisFrame = false;
 // AIRBORNE PHYSICS
 if (isJumping) {
-    const previousJumpHeight = jumpHeight;
-
     verticalVelocity -= gravity * dt;
     jumpHeight += verticalVelocity * dt;
 
@@ -1326,7 +1321,6 @@ if (isJumping && jumpHeight <= 0) {
     verticalVelocity = 0;
     isJumping = false;
     landedThisFrame = true;
-    rampTriggered = false;
     landingCompression = 0.12;
 }
 // TRICK SCORING — ONLY WHEN LANDING
