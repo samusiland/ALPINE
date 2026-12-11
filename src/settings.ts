@@ -1,0 +1,85 @@
+// --------------------------------------------------
+// PLAYER SETTINGS
+//
+// Everything the pause menu can change. Settings are saved in the
+// browser (localStorage), so they are still there next time you play.
+// --------------------------------------------------
+
+export interface Outfit {
+    jacket: string;     // colours as '#rrggbb'
+    pants: string;
+    helmet: string;
+    goggles: string;
+    skis: string;
+    gloves: string;
+    poles: string;
+}
+
+export type ShadowQuality = 'low' | 'medium' | 'high';
+
+export type Weather = 'clear' | 'cloudy' | 'snowing' | 'blizzard';
+
+export interface Settings {
+    map: string;              // which map to play (see world/maps.ts)
+    outfit: Outfit;
+    weather: Weather;
+    maxSpeedKmh: number;
+    cameraDistance: number;   // 1 = normal, 0.7 = close, 1.5 = far
+    shadowQuality: ShadowQuality;
+    showControls: boolean;
+    volume: number;           // sound volume, 0 = off, 1 = full
+}
+
+const STORAGE_KEY = 'alpine.settings.v1';
+
+const DEFAULT_SETTINGS: Settings = {
+    map: 'mountain',
+    outfit: {
+        jacket: '#d91f0f',
+        pants: '#141f30',
+        helmet: '#141f29',
+        goggles: '#0d598c',
+        skis: '#f2b814',
+        gloves: '#141414',
+        poles: '#8a8f96'
+    },
+    weather: 'clear',
+    maxSpeedKmh: 140,
+    cameraDistance: 1,
+    shadowQuality: 'medium',
+    showControls: true,
+    volume: 0.8
+};
+
+function loadSettings(): Settings {
+    const settings: Settings = structuredClone(DEFAULT_SETTINGS);
+
+    try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+
+        if (saved) {
+            Object.assign(settings.outfit, saved.outfit);
+            settings.map = saved.map ?? settings.map;
+            settings.weather = saved.weather ?? settings.weather;
+            settings.maxSpeedKmh = saved.maxSpeedKmh ?? settings.maxSpeedKmh;
+            settings.cameraDistance = saved.cameraDistance ?? settings.cameraDistance;
+            settings.shadowQuality = saved.shadowQuality ?? settings.shadowQuality;
+            settings.showControls = saved.showControls ?? settings.showControls;
+            settings.volume = saved.volume ?? settings.volume;
+        }
+    } catch {
+        // Broken or missing saved settings: just use the defaults
+    }
+
+    return settings;
+}
+
+export const settings = loadSettings();
+
+export function saveSettings() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+        // Saving can fail in private browsing; the game still works
+    }
+}

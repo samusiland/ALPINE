@@ -1,109 +1,620 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
 import { player, CRASH_DURATION } from './player';
-import { createChildPrimitive } from './primitives';
+import { slopeAlong } from './world/heightfield';
+import { MeshBuilder } from './meshBuilder';
+import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
+import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
+import { BONE, bindPositions, buildPants, buildJacket, buildSleeves } from './skierClothes';
+import type { BindMeasurements } from './skierClothes';
 import {
     jacketMaterial,
     pantsMaterial,
     helmetMaterial,
     goggleMaterial,
-    detailMaterial,
     skiMaterial,
-    trunkMaterial
+    gloveMaterial,
+    poleMaterial,
+    detailMaterial,
+    skinMaterial,
+    gaiterMaterial,
+    bootMaterial,
+    metalMaterial
 } from './materials';
 
 // --------------------------------------------------
 // SKIER 3D MODEL AND ANIMATION
+//
+// The skier is built like a puppet: a tree of JOINTS (ankles, knees,
+// hips, spine, neck, shoulders, elbows, wrists). Body parts hang off the
+// joints, so rotating a joint moves everything attached to it.
+//
+//   skier (at the feet; turns, leans, follows the slope)
+//    └ lower body (skis, boots, legs)
+//        └ upper body (at the hips)
+//            └ spine → neck → head
+//                    → shoulders → elbows → hands → poles
+//
+// The body parts are smooth custom shapes ("lofts": tubes built from
+// a list of cross-sections), sized like a real adult skier (about 1.78 m).
+//
+// Each frame we choose a POSE (normal, tuck, air, braking...) and smoothly
+// blend the joint angles towards it. The legs are then solved so that
+// both skis stay on the snow even when the skier leans into a turn
+// (the inside leg bends more, the outside leg stretches), and the hips
+// always stay connected to both legs.
+//
+// Directions in the model: +z forward, +y up, +x the skier's left.
 // --------------------------------------------------
 
 export const skier = new pc.Entity('Player Skier');
 
-interface SkierParts {
-    torso: pc.Entity;
-    head: pc.Entity;
-    legs: pc.Entity;
-    leftArm: pc.Entity;
-    rightArm: pc.Entity;
-    boots: pc.Entity[];
-    skis: pc.Entity[];
+// ---------- BODY MEASUREMENTS (metres) ----------
+const FOOT_SPACING = 0.12;        // each foot's distance from the centre
+const ANKLE_HEIGHT = 0.17;        // ankle joint above the snow (inside the boot)
+const SHIN_LENGTH = 0.43;
+const THIGH_LENGTH = 0.43;
+const SHOULDER_HEIGHT = 0.425;    // shoulders above the bottom of the spine
+const SHOULDER_WIDTH = 0.185;      // each shoulder's distance from the centre
+const NECK_HEIGHT = 0.53;
+const UPPER_ARM_LENGTH = 0.29;
+const FOREARM_LENGTH = 0.27;
+const POLE_LENGTH = 1.2;
+const LEG_REACH = (SHIN_LENGTH + THIGH_LENGTH) * 0.995;
+
+// ---------- HELPERS ----------
+
+// A smooth body part attached to a joint. `build` adds shapes to it.
+function shape(
+    parent: pc.Entity, name: string, material: pc.StandardMaterial,
+    build: (builder: MeshBuilder) => void,
+    options: { position?: Vec3Tuple; rotation?: Vec3Tuple; shadows?: boolean } = {}
+): pc.Entity {
+    const builder = new MeshBuilder();
+    build(builder);
+
+    const entity = new pc.Entity(name);
+    entity.addComponent('render', {
+        meshInstances: [new pc.MeshInstance(builder.toMesh(app.graphicsDevice), material)],
+        castShadows: options.shadows ?? true
+    });
+    if (options.position) entity.setLocalPosition(...options.position);
+    if (options.rotation) entity.setLocalEulerAngles(...options.rotation);
+    parent.addChild(entity);
+    return entity;
 }
 
-let parts: SkierParts;
+// An invisible pivot point that body parts hang off
+function joint(parent: pc.Entity, name: string, position: Vec3Tuple = [0, 0, 0]): pc.Entity {
+    const entity = new pc.Entity(name);
+    entity.setLocalPosition(...position);
+    parent.addChild(entity);
+    return entity;
+}
 
-function createArm(side: number, name: string): pc.Entity {
-    const arm = new pc.Entity(name);
-    skier.addChild(arm);
-    arm.setLocalPosition(side * 0.42, 0.55, 0);
+// Rings that all share the same centre line (handy for limbs)
+function rings(list: [y: number, w: number, d: number, z?: number][]): LoftRing[] {
+    return list.map(([y, w, d, z]) => ({ y, w, d, z: z ?? 0 }));
+}
 
-    // Jacket sleeve
-    createChildPrimitive(arm, 'Jacket Sleeve', 'box',
-        new pc.Vec3(0, -0.25, 0.12), new pc.Vec3(0.19, 0.55, 0.2), jacketMaterial);
+// ---------- THE RIG ----------
 
-    // Glove
-    createChildPrimitive(arm, 'Glove', 'sphere',
-        new pc.Vec3(0, -0.55, 0.2), new pc.Vec3(0.16, 0.16, 0.16), skiMaterial);
+interface Leg {
+    side: number;
+    foot: pc.Entity;      // ski and boot; moved up/down to keep the ski on the snow
+    ankle: pc.Entity;     // shin hangs off this
+    knee: pc.Entity;      // thigh hangs off this
+}
 
-    // Ski pole
-    const pole = createChildPrimitive(arm, 'Ski Pole', 'cylinder',
-        new pc.Vec3(0, -0.85, 0.35), new pc.Vec3(0.035, 0.85, 0.035), skiMaterial);
-    pole.setLocalEulerAngles(12, 0, side * 12);
+interface Arm {
+    side: number;
+    shoulder: pc.Entity;
+    elbow: pc.Entity;
+    pole: pc.Entity;
+}
 
-    return arm;
+let lowerBody: pc.Entity;
+let upperBody: pc.Entity;
+let spine: pc.Entity;
+let pelvis: pc.Entity;
+// When leaning forward the pelvis tips too (not just the back): this
+// share of the lean happens at the hips, the rest along the spine.
+// Keeps the jacket hem over the pants in a deep tuck.
+const PELVIS_SHARE = 0.4;
+let neck: pc.Entity;
+let jacketHem: pc.Entity;     // lifts the back of the long jacket when sitting
+let hemLift = 0;
+const legs: Leg[] = [];
+const arms: Arm[] = [];
+
+// ---------- SKI ----------
+// A real ski shape: wide at the tip and tail, narrow under the boot
+// ("sidecut"), the tip curving up ("rocker"), a dark base and steel edges.
+
+function buildSki(builder: MeshBuilder) {
+    //   z (forward), half-width, half-thickness, height of the base above the snow
+    const profile: [number, number, number, number][] = [
+        [-0.78, 0.028, 0.004, 0.032],
+        [-0.755, 0.047, 0.005, 0.022],
+        [-0.70, 0.052, 0.006, 0.011],
+        [-0.55, 0.051, 0.008, 0.003],
+        [-0.30, 0.044, 0.010, 0],
+        [0, 0.0375, 0.011, 0],
+        [0.35, 0.046, 0.010, 0],
+        [0.62, 0.058, 0.008, 0.003],
+        [0.74, 0.060, 0.007, 0.013],
+        [0.84, 0.053, 0.005, 0.038],
+        [0.90, 0.036, 0.004, 0.063],
+        [0.925, 0.012, 0.003, 0.077]
+    ];
+
+    builder.addLoft(
+        profile.map(([z, w, d, base]) => ({ z, y: base + d, w, d })),
+        {
+            axis: 'z', sides: 24, steps: 3, power: 0.18,
+            color: (along, angle): RGB => {
+                const up = Math.sin(angle);
+                const across = Math.abs(Math.cos(angle));
+                if (up < -0.35) return [28, 28, 32];          // base
+                if (up < 0.35) return [70, 72, 76];           // steel edge and sidewall
+                if (across < 0.22) return [150, 150, 150];    // darker centre stripe
+                if (along > 0.86) return [45, 45, 48];        // dark tip
+                return [255, 255, 255];                       // top sheet (ski colour)
+            }
+        }
+    );
+}
+
+function buildBinding(foot: pc.Entity) {
+    shape(foot, 'Binding Plate', detailMaterial, b => b.addRoundedBox([0, 0.028, 0], [0.062, 0.012, 0.34], 0.3), { shadows: false });
+    shape(foot, 'Binding', metalMaterial, b => {
+        b.addRoundedBox([0, 0.05, 0.19], [0.07, 0.04, 0.07], 0.35);      // toe piece
+        b.addRoundedBox([0, 0.052, -0.19], [0.07, 0.045, 0.1], 0.35);    // heel piece
+        b.addRoundedBox([0.045, 0.03, -0.08], [0.006, 0.01, 0.08], 0.3); // brake arms
+        b.addRoundedBox([-0.045, 0.03, -0.08], [0.006, 0.01, 0.08], 0.3);
+    }, { shadows: false });
+    shape(foot, 'Heel Lever', detailMaterial, b => b.addRoundedBox([0, 0.078, -0.215], [0.055, 0.018, 0.07], 0.4), { shadows: false });
+}
+
+// ---------- LEGS ----------
+
+function buildLeg(side: number) {
+    const foot = joint(lowerBody, side > 0 ? 'Left Foot' : 'Right Foot', [side * FOOT_SPACING, 0, 0]);
+
+    shape(foot, 'Ski', skiMaterial, buildSki);
+    buildBinding(foot);
+
+    // --- Boot: sole, lower shell and buckles across the instep ---
+    shape(foot, 'Boot Sole', detailMaterial, b => b.addRoundedBox([0, 0.046, 0.012], [0.112, 0.022, 0.325], 0.4));
+    shape(foot, 'Boot Shell', bootMaterial, b => b.addLoft(rings([
+        [0.05, 0.056, 0.158, 0.012],
+        [0.09, 0.058, 0.15, 0.012],
+        [0.13, 0.058, 0.105, -0.008],
+        [0.19, 0.058, 0.086, -0.018]
+    ]), { sides: 20, power: 0.75 }));
+    shape(foot, 'Boot Buckles', metalMaterial, b => {
+        b.addRoundedBox([side * 0.02, 0.128, 0.088], [0.06, 0.012, 0.016], 0.4);
+        b.addRoundedBox([side * 0.02, 0.158, 0.066], [0.06, 0.012, 0.016], 0.4);
+    }, { shadows: false });
+
+    // --- Ankle: boot cuff, power strap, and the pants leg over the boot ---
+    const ankle = joint(foot, 'Ankle', [0, ANKLE_HEIGHT, 0]);
+
+    shape(ankle, 'Boot Cuff', bootMaterial, b => b.addLoft(rings([
+        [-0.05, 0.06, 0.085, 0],
+        [0.06, 0.061, 0.083, -0.005],
+        [0.17, 0.064, 0.082, -0.008],
+        [0.20, 0.066, 0.084, -0.008]
+    ]), { sides: 20, power: 0.8 }));
+    shape(ankle, 'Power Strap', detailMaterial, b => b.addLoft(rings([
+        [0.17, 0.068, 0.086, -0.008],
+        [0.205, 0.068, 0.086, -0.008]
+    ]), { sides: 20, steps: 1, power: 0.8 }), { shadows: false });
+    shape(ankle, 'Cuff Buckles', metalMaterial, b => {
+        b.addRoundedBox([side * 0.022, 0.04, 0.078], [0.06, 0.012, 0.016], 0.4);
+        b.addRoundedBox([side * 0.022, 0.11, 0.076], [0.06, 0.012, 0.016], 0.4);
+    }, { shadows: false });
+
+    // --- Knee (positioned at the knee each frame). The pants are one
+    // skinned piece of fabric: see buildClothes() ---
+    const knee = joint(foot, 'Knee');
+
+    legs.push({ side, foot, ankle, knee });
+}
+
+// ---------- ARMS, GLOVES AND POLES ----------
+
+function buildArm(side: number) {
+    const shoulder = joint(spine, side > 0 ? 'Left Shoulder' : 'Right Shoulder', [side * SHOULDER_WIDTH, SHOULDER_HEIGHT, 0]);
+    const elbow = joint(shoulder, 'Elbow', [0, -UPPER_ARM_LENGTH, 0]);
+    // (The sleeves are skinned fabric: see buildClothes())
+    // Glove: the gauntlet cuff, mostly hidden under the baggy sleeve.
+    // The fist itself is part of the pole (below), so it stays wrapped
+    // round the grip.
+    const hand = joint(elbow, 'Hand', [0, -FOREARM_LENGTH, 0]);
+    shape(hand, 'Glove Cuff', gloveMaterial, b => {
+        b.addLoft(rings([
+            [0.08, 0.069, 0.067],
+            [0.055, 0.066, 0.064],
+            [0.025, 0.058, 0.056],
+            [0.0, 0.047, 0.047],
+            [-0.015, 0.042, 0.043]
+        ]), { sides: 24, steps: 6 });
+        b.warp(clothFolds([
+            { from: 0.0, to: 0.075, period: 0.02, depth: 0.0025, seed: 10.3 + side }
+        ], null));
+    });
+    // Pole: grip, the gloved fist round it, the wrist strap, a tapered
+    // shaft, basket and carbide tip
+    const pole = joint(hand, 'Pole', [0, -0.04, 0]);
+    shape(pole, 'Grip', detailMaterial, b => {
+        b.addLoft(rings([
+            [0.065, 0.016, 0.016],
+            [0.03, 0.0195, 0.0195],
+            [-0.06, 0.017, 0.017],
+            [-0.11, 0.0145, 0.0145]
+        ]), { sides: 14 });
+        b.addEllipsoid([0, 0.07, 0], [0.02, 0.008, 0.02], { sides: 12, stacks: 6 });
+    }, { shadows: false });
+    shape(pole, 'Fist', gloveMaterial, b => buildFist(b, side));
+    shape(pole, 'Pole Strap', detailMaterial, b => buildPoleStrap(b, side), { shadows: false });
+    shape(pole, 'Shaft', poleMaterial, b => b.addLoft(rings([
+        [-0.1, 0.0095, 0.0095],
+        [-POLE_LENGTH + 0.02, 0.0055, 0.0055]
+    ]), { sides: 10, steps: 1 }));
+    shape(pole, 'Basket', detailMaterial, b => b.addEllipsoid([0, -POLE_LENGTH + 0.08, 0], [0.042, 0.007, 0.042], { sides: 14, stacks: 6 }));
+    shape(pole, 'Tip', metalMaterial, b => b.addLoft(rings([
+        [-POLE_LENGTH + 0.03, 0.006, 0.006],
+        [-POLE_LENGTH - 0.015, 0.0015, 0.0015]
+    ]), { sides: 8, steps: 1 }), { shadows: false });
+
+    arms.push({ side, shoulder, elbow, pole });
+}
+
+// ---------- TORSO ----------
+
+const SPINE_ABOVE_PELVIS = 0.05;
+
+function buildTorso() {
+    // The hips tip with the pelvis; the jacket is skinned fabric (below)
+    pelvis = joint(upperBody, 'Pelvis');
+    spine = joint(pelvis, 'Spine', [0, SPINE_ABOVE_PELVIS, 0]);
+    jacketHem = joint(pelvis, 'Jacket Hem');
+}
+
+// ---------- BAGGY CLOTHES (skinned) ----------
+// The jacket, sleeves and pants are each one piece of fabric that bends
+// with several joints at once (see skierClothes.ts). Here we hand the
+// graphics card the list of joints ("bones") and where each one was when
+// the clothes were built (the "bind pose"); every frame it moves the
+// fabric along with the joints.
+
+function buildClothes() {
+    const measurements: BindMeasurements = {
+        footSpacing: FOOT_SPACING,
+        ankleHeight: ANKLE_HEIGHT,
+        shinLength: SHIN_LENGTH,
+        thighLength: THIGH_LENGTH,
+        spineAbovePelvis: SPINE_ABOVE_PELVIS,
+        shoulderHeight: SHOULDER_HEIGHT,
+        shoulderWidth: SHOULDER_WIDTH,
+        upperArmLength: UPPER_ARM_LENGTH
+    };
+
+    // Joints in the order of BONE (legs[0] and arms[0] are the left side)
+    const bones: pc.Entity[] = [];
+    bones[BONE.PELVIS] = pelvis;
+    bones[BONE.SPINE] = spine;
+    bones[BONE.HEM] = jacketHem;
+    bones[BONE.THIGH_L] = legs[0].knee;
+    bones[BONE.SHIN_L] = legs[0].ankle;
+    bones[BONE.THIGH_R] = legs[1].knee;
+    bones[BONE.SHIN_R] = legs[1].ankle;
+    bones[BONE.UPPER_L] = arms[0].shoulder;
+    bones[BONE.FORE_L] = arms[0].elbow;
+    bones[BONE.UPPER_R] = arms[1].shoulder;
+    bones[BONE.FORE_R] = arms[1].elbow;
+
+    // In the bind pose no joint is rotated, so "undoing" a joint's bind
+    // placement is just moving back by its position
+    const inverseBind = bindPositions(measurements).map(([x, y, z]) =>
+        new pc.Mat4().setTranslate(-x, -y, -z));
+    const skin = new pc.Skin(app.graphicsDevice, inverseBind, bones.map(bone => bone.name));
+
+    // Everything stays within 2 m of the skier's middle: a fixed box
+    // saves working it out from the bones every frame
+    const bounds = new pc.BoundingBox(new pc.Vec3(0, 1, 0), new pc.Vec3(2, 2, 2));
+
+    const addSkinned = (name: string, builder: MeshBuilder, material: pc.StandardMaterial, shadows = true) => {
+        const meshInstance = new pc.MeshInstance(builder.toMesh(app.graphicsDevice), material);
+        const entity = new pc.Entity(name);
+        entity.addComponent('render', { meshInstances: [meshInstance], castShadows: shadows });
+        skier.addChild(entity);
+        const skinInstance = new pc.SkinInstance(skin);
+        skinInstance.bones = bones;
+        meshInstance.skinInstance = skinInstance;
+        meshInstance.setCustomAabb(bounds);
+    };
+
+    const pants = buildPants(measurements);
+    const jacket = buildJacket(measurements);
+    const sleeves = buildSleeves(measurements, FOREARM_LENGTH);
+    jacket.fabric.append(sleeves.fabric, new pc.Mat4());
+    jacket.details.append(sleeves.details, new pc.Mat4());
+    pants.details.append(jacket.details, new pc.Mat4());
+
+    addSkinned('Pants', pants.fabric, pantsMaterial);
+    addSkinned('Jacket', jacket.fabric, jacketMaterial);
+    addSkinned('Clothing Details', pants.details, detailMaterial, false);
+}
+
+// ---------- HEAD: helmet, goggles, face ----------
+
+// A curved strip around the head (for goggles and their strap)
+function headBand(
+    builder: MeshBuilder, fromAngle: number, toAngle: number,
+    bottom: number, top: number, radiusX: number, radiusZ: number, bulge = 0
+) {
+    builder.addSurface(6, 44, (r, c) => {
+        const angle = fromAngle + (toAngle - fromAngle) * (c / 44);
+        const v = r / 6;
+        const grow = 1 + bulge * Math.sin(Math.PI * v) * Math.cos(angle * 0.6);
+        return [
+            Math.sin(angle) * radiusX * grow,
+            bottom + (top - bottom) * v,
+            -0.005 + Math.cos(angle) * radiusZ * grow
+        ];
+    });
+}
+
+function buildHead() {
+    neck = joint(spine, 'Neck', [0, NECK_HEIGHT, 0]);
+
+    shape(neck, 'Face', skinMaterial, b => b.addEllipsoid([0, 0.13, 0.026], [0.07, 0.094, 0.084], { sides: 24, stacks: 14 }));
+
+    // Neck gaiter pulled up over the chin and mouth, in soft folds
+    shape(neck, 'Gaiter', gaiterMaterial, b => {
+        b.addLoft(rings([
+            [-0.02, 0.066, 0.07, 0.008],
+            [0.04, 0.072, 0.08, 0.018],
+            [0.07, 0.078, 0.092, 0.026],
+            [0.09, 0.08, 0.097, 0.031],
+            [0.108, 0.073, 0.091, 0.034]
+        ]), { sides: 34, steps: 8 });
+        b.warp(clothFolds([
+            { from: 0.07, to: 0.1, period: 0.016, depth: 0.0025, seed: 12.5 }
+        ], { depth: 0.001, count: 6, seed: 4.4 }, 0, 0.02));
+    });
+
+    // Helmet: a slightly long shell covering the head and ears, with a
+    // small brim over the goggles, vents on top, a rubber trim round the
+    // bottom edge, soft ear pads and an adjuster dial at the back
+    const HELMET_CENTRE: Vec3Tuple = [0, 0.148, -0.01];
+    const HELMET_RADIUS: Vec3Tuple = [0.122, 0.135, 0.148];
+    const HELMET_BOTTOM = 2.0;      // how far down the shell reaches (angle from the top)
+    shape(neck, 'Helmet', helmetMaterial, b => {
+        b.addEllipsoid(HELMET_CENTRE, HELMET_RADIUS, { sides: 56, stacks: 26, to: HELMET_BOTTOM });
+        headBand(b, -0.95, 0.95, 0.168, 0.182, 0.133, 0.16, 0);
+    });
+    shape(neck, 'Helmet Details', detailMaterial, b => {
+        // Vent slots: thin dark strips lying on top of the shell
+        const shellTop = (x: number, z: number) => HELMET_CENTRE[1] + HELMET_RADIUS[1] *
+            Math.sqrt(Math.max(0, 1 - (x / HELMET_RADIUS[0]) ** 2 - ((z - HELMET_CENTRE[2]) / HELMET_RADIUS[2]) ** 2));
+        for (const x of [-0.06, -0.022, 0.022, 0.06]) {
+            for (const z of [0.035, -0.055]) {
+                b.addEllipsoid([x, shellTop(x, z) - 0.0012, z], [0.0065, 0.0035, 0.028], { sides: 10, stacks: 6 });
+            }
+        }
+        // Rubber trim along the bottom edge of the shell
+        const edge: Vec3Tuple[] = [];
+        for (let i = 0; i <= 48; i++) {
+            const around = (i / 48) * Math.PI * 2;
+            edge.push([
+                HELMET_CENTRE[0] + Math.sin(HELMET_BOTTOM) * Math.cos(around) * HELMET_RADIUS[0],
+                HELMET_CENTRE[1] + Math.cos(HELMET_BOTTOM) * HELMET_RADIUS[1],
+                HELMET_CENTRE[2] + Math.sin(HELMET_BOTTOM) * Math.sin(around) * HELMET_RADIUS[2]
+            ]);
+        }
+        b.addTube(edge, 0.0055, 8, undefined, true);
+        // Adjuster dial at the back
+        b.addEllipsoid([0, 0.098, -0.148], [0.024, 0.02, 0.012], { sides: 14, stacks: 8 });
+    }, { shadows: false });
+    shape(neck, 'Ear Pads', gaiterMaterial, b => {
+        for (const sx of [1, -1]) b.addEllipsoid([sx * 0.104, 0.082, -0.012], [0.022, 0.038, 0.046], { sides: 16, stacks: 10 });
+    });
+
+    // Goggles: a big frameless mirror lens, a foam frame and a wide strap
+    shape(neck, 'Goggle Frame', detailMaterial, b => headBand(b, -1.32, 1.32, 0.088, 0.172, 0.127, 0.153, 0.025));
+    shape(neck, 'Goggle Lens', goggleMaterial, b => headBand(b, -1.2, 1.2, 0.094, 0.166, 0.131, 0.161, 0.035), { shadows: false });
+    shape(neck, 'Goggle Strap', detailMaterial, b => headBand(b, 1.25, Math.PI * 2 - 1.25, 0.1, 0.158, 0.126, 0.152), { shadows: false });
 }
 
 export function createSkier() {
     app.root.addChild(skier);
 
-    const torso = createChildPrimitive(skier, 'Torso', 'box',
-        new pc.Vec3(0, 0.35, 0), new pc.Vec3(0.65, 1.0, 0.4), jacketMaterial);
+    lowerBody = joint(skier, 'Lower Body');
+    buildLeg(1);
+    buildLeg(-1);
 
-    const head = createChildPrimitive(skier, 'Helmet and Head', 'sphere',
-        new pc.Vec3(0, 1.05, 0), new pc.Vec3(0.4, 0.4, 0.4), helmetMaterial);
+    upperBody = joint(lowerBody, 'Upper Body');
+    buildTorso();
+    buildHead();
 
-    createChildPrimitive(skier, 'Ski Goggles', 'box',
-        new pc.Vec3(0, 1.08, 0.19), new pc.Vec3(0.34, 0.12, 0.08), goggleMaterial);
+    buildArm(1);
+    buildArm(-1);
 
-    // Helmet side details
-    for (const side of [-1, 1]) {
-        createChildPrimitive(skier, 'Helmet Detail', 'box',
-            new pc.Vec3(side * 0.19, 1.08, 0), new pc.Vec3(0.035, 0.16, 0.18), detailMaterial);
-    }
-
-    createChildPrimitive(skier, 'Jacket Zipper', 'box',
-        new pc.Vec3(0, 0.42, 0.205), new pc.Vec3(0.025, 0.55, 0.015), detailMaterial);
-
-    const legs = createChildPrimitive(skier, 'Ski Pants', 'box',
-        new pc.Vec3(0, -0.35, 0), new pc.Vec3(0.48, 0.55, 0.35), pantsMaterial);
-
-    const boots: pc.Entity[] = [];
-    const skis: pc.Entity[] = [];
-
-    for (const x of [-0.22, 0.22]) {
-        boots.push(createChildPrimitive(skier, 'Ski Boot', 'box',
-            new pc.Vec3(x, -0.68, 0.15), new pc.Vec3(0.22, 0.3, 0.4), skiMaterial));
-
-        createChildPrimitive(skier, 'Ski Binding', 'box',
-            new pc.Vec3(x, -0.79, 0.2), new pc.Vec3(0.16, 0.12, 0.3), trunkMaterial);
-    }
-
-    const leftArm = createArm(-1, 'Left Arm');
-    const rightArm = createArm(1, 'Right Arm');
-
-    for (const x of [-0.22, 0.22]) {
-        skis.push(createChildPrimitive(skier, 'Ski', 'box',
-            new pc.Vec3(x, -0.85, 0.2), new pc.Vec3(0.13, 0.09, 2.1), skiMaterial));
-    }
-
-    parts = { torso, head, legs, leftArm, rightArm, boots, skis };
+    buildClothes();
 }
 
-// How far the body is lowered/rotated for tuck and crash poses (smoothed, 0..1)
+// ---------- POSES ----------
+// Angles in degrees. ankle/thighBack/spine decide the body shape;
+// the arm angles decide where the hands and poles go.
+
+interface Pose {
+    ankle: number;          // shin leans forward
+    thighBack: number;      // thigh leans back (knees bend = ankle + thighBack)
+    spine: number;          // upper body leans forward
+    armForward: number;     // arms raised forward
+    armOut: number;         // arms away from the body
+    elbow: number;          // elbow bend
+    poleAngle: number;      // pole tip behind the hand (positive) or in front (negative)
+}
+
+const current: Pose = { ankle: 14, thighBack: 20, spine: 22, armForward: 28, armOut: 12, elbow: 50, poleAngle: 22 };
+
+function blendPose(a: Pose, b: Pose, t: number): Pose {
+    const out = { ...a };
+    for (const key of Object.keys(a) as (keyof Pose)[]) {
+        out[key] = a[key] + (b[key] - a[key]) * t;
+    }
+    return out;
+}
+
 let tuckAmount = 0;
+let hockeyTwist = 0;
+let slopePitch = 0;
+let skiPitch = 0;          // slope along the skis themselves (differs in a hockey stop)
+let pushCycle = 0;
+let poleplantTimer = 0;
+let poleplantSide = 1;
+let lastSteering = 0;
 
-// Places the skier at the physics position
-export function updateSkierPosition() {
-    skier.setPosition(player.x, player.y + 0.9 - player.landingCompression, player.z);
+function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: boolean, dt: number): Pose {
+    const speedFactor = Math.min(1, player.speed / 20);
+
+    // Normal athletic skiing stance; a bit lower when going faster
+    let pose: Pose = {
+        ankle: 14 + 4 * speedFactor,
+        thighBack: 18 + 10 * speedFactor,
+        spine: 22 + 8 * speedFactor,
+        armForward: 33,
+        armOut: 14,
+        elbow: 55,
+        poleAngle: 24
+    };
+
+    // Tuck (W at speed): low crouch, hands in front, poles under the arms
+    const tuck: Pose = { ankle: 32, thighBack: 62, spine: 64, armForward: 66, armOut: 6, elbow: 100, poleAngle: 80 };
+    const wantsTuck = player.tucking && player.speed > 6 && !player.airborne ? 1 : 0;
+    tuckAmount += (wantsTuck - tuckAmount) * Math.min(1, dt * 5);
+    pose = blendPose(pose, tuck, tuckAmount);
+
+    // Pushing off with both poles (W at low speed)
+    if (player.tucking && player.speed <= 6 && !player.airborne) {
+        pushCycle += dt * Math.PI * 2 * 1.3;
+        const swing = Math.sin(pushCycle);
+        pose.armForward = 40 + 35 * swing;
+        pose.elbow = 40 + 15 * swing;
+        pose.poleAngle = 10 + 40 * (1 - swing) / 2;
+        pose.spine = 30 + 15 * (1 - swing) / 2;
+    }
+
+    if (braking && !hockeyStopping) {
+        pose = { ...pose, ankle: 12, thighBack: 15, spine: 15, armOut: 18, elbow: 45 };
+    }
+
+    if (hockeyStopping) {
+        pose = { ...pose, ankle: 22, thighBack: 36, spine: 25, armOut: 20 };
+    }
+
+    // Loading a jump (holding SPACE): crouch down, ready to spring
+    if (!player.airborne) {
+        pose.ankle += 14 * player.jumpCharge;
+        pose.thighBack += 40 * player.jumpCharge;
+        pose.spine += 12 * player.jumpCharge;
+    }
+
+    // In the air: knees pulled up, arms out for balance
+    if (player.airborne) {
+        pose = { ankle: 22, thighBack: 48, spine: 30, armForward: 25, armOut: 35, elbow: 35, poleAngle: 40 };
+
+        // Flipping: a tight tuck makes the flip fast and controlled
+        if (player.flipInput !== 0) {
+            pose = { ankle: 40, thighBack: 82, spine: 50, armForward: 60, armOut: 15, elbow: 75, poleAngle: 75 };
+        }
+
+        // Grabbing: knees up to the chest so a hand can reach the skis
+        if (player.grabbing) {
+            pose = { ...pose, ankle: 44, thighBack: 86, spine: 48 };
+        }
+    }
+
+    // Landing: the knees absorb the impact
+    pose.thighBack += player.landingCompression * 220;
+    pose.ankle += player.landingCompression * 80;
+
+    // Lying in the snow after a crash: arms flung out
+    if (player.crashTimer > 0) {
+        pose = { ...pose, armOut: 60, armForward: 10, elbow: 20, poleAngle: 60 };
+    }
+
+    // Sliding a rail or box: low and balanced, arms out
+    if (player.sliding >= 0) {
+        poleplantTimer = 0;
+        const wobble = Math.sin(performance.now() / 180) * 3;
+        return { ankle: 18, thighBack: 38, spine: 22 + wobble, armForward: 30, armOut: 48 + wobble * 2, elbow: 30, poleAngle: 45 };
+    }
+
+    // Waiting at the loading line: stand relaxed until the chair is
+    // almost there, then sit down as the seat reaches the legs
+    if ((player.riding || player.onCarpet) && player.chairWait > 0.35) {
+        poleplantTimer = 0;
+        lastSteering = 0;
+        return { ankle: 9, thighBack: 12, spine: 12, armForward: 24, armOut: 16, elbow: 42, poleAngle: 14 };
+    }
+
+    // Sitting on the chairlift: thighs on the seat, lower legs hanging,
+    // leaning back against the backrest, hands resting on the poles
+    if (player.riding || player.onCarpet) {
+        poleplantTimer = 0;
+        lastSteering = 0;
+        return { ankle: 4, thighBack: 88, spine: -8, armForward: 32, armOut: 12, elbow: 62, poleAngle: -18 };
+    }
+
+    // Pole plant: tap the inside pole forward at the start of each turn
+    if (steering !== 0 && steering !== lastSteering && player.speed > 4 && !player.airborne) {
+        poleplantTimer = 0.4;
+        poleplantSide = steering > 0 ? 1 : -1;   // turning left: plant the left pole
+    }
+    lastSteering = steering;
+    poleplantTimer = Math.max(0, poleplantTimer - dt);
+
+    return pose;
 }
+
+// Smoothly move every joint angle towards the target pose
+function approachPose(target: Pose, dt: number) {
+    const rate = player.airborne || player.landingCompression > 0 ? 14 : 8;
+    const t = Math.min(1, rate * dt);
+
+    for (const key of Object.keys(current) as (keyof Pose)[]) {
+        current[key] += (target[key] - current[key]) * t;
+    }
+}
+
+// ---------- PLACING THE SKIER IN THE WORLD ----------
+
+const yawRotation = new pc.Quat();
+const pitchRotation = new pc.Quat();
+const rollRotation = new pc.Quat();
+const rotation = new pc.Quat();
+const legTwist = new pc.Quat();
+const legPitch = new pc.Quat();
+const legEdge = new pc.Quat();
+const legRotation = new pc.Quat();
+const flipRotation = new pc.Quat();
+const flipOffset = new pc.Vec3();
+const BODY_MIDDLE = new pc.Vec3(0, 0.9, 0);
+let visualFlip = 0;
+let slideStance = 0;
+let grabAmount = 0;
+
+// Small natural movements
+let upperTwist = 0;          // shoulders turned to face down the hill
+let headTurn = 0;            // head looks into the turn
+let bodyDrop = 0;            // legs absorbing bumps (metres)
+let lastGroundSpeed = 0;
+let idleTime = 0;
 
 // 0 = standing, 1 = lying in the snow (falls quickly, gets up at the end)
 function crashPose(): number {
@@ -116,77 +627,205 @@ function crashPose(): number {
     return Math.min(falling, gettingUp);
 }
 
-// Positions, rotates and animates the skier model (called every frame).
-// Speeds are in m/s.
+export function updateSkierPosition() {
+    skier.setPosition(player.x, player.y, player.z);
+}
+
+function approach(value: number, target: number, rate: number, dt: number): number {
+    return value + (target - value) * Math.min(1, rate * dt);
+}
+
+// Positions, rotates and animates the skier (called every frame)
 export function updateSkierModel(
     dt: number,
     steering: number,
     braking: boolean,
     hockeyStopping: boolean
 ) {
-    const speed = player.speed;
     const crash = crashPose();
+    const onSnow = !player.airborne && !player.riding;
 
-    tuckAmount += ((player.tucking ? 1 : 0) - tuckAmount) * Math.min(1, dt * 6);
+    // ---------- WHOLE BODY ----------
+    // Flips turn the body around its middle (not around the feet).
+    // After landing, any small leftover angle settles out smoothly.
+    if (player.airborne) {
+        visualFlip = player.flipRotation;
+    } else {
+        visualFlip = ((visualFlip % 360) + 540) % 360 - 180;
+        visualFlip = approach(visualFlip, 0, 15, dt);
+    }
+    flipRotation.setFromEulerAngles(visualFlip, 0, 0);
+    yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation, 0);
+    flipRotation.transformVector(BODY_MIDDLE, flipOffset);
+    flipOffset.sub2(BODY_MIDDLE, flipOffset);
+    yawRotation.transformVector(flipOffset, flipOffset);
 
-    skier.setPosition(
-        player.x,
-        player.y + 0.9 - player.landingCompression - tuckAmount * 0.12 - crash * 0.55,
-        player.z
-    );
+    skier.setPosition(player.x + flipOffset.x, player.y + crash * 0.12 + flipOffset.y, player.z + flipOffset.z);
 
-    // Dynamic carving lean, smoothed so it doesn't snap
-    const leanSpeedFactor = Math.min(speed / 14, 1.5);
-    const targetLean = -steering * 22 * leanSpeedFactor;
-    const leanSmoothness = Math.min(1, dt * 5);
+    // Lean into turns (smoothed so it doesn't snap)
+    const leanSpeedFactor = Math.min(player.speed / 14, 1.5);
+    const targetLean = player.sliding >= 0 ? 0 : -steering * 22 * leanSpeedFactor;
 
-    player.carvingLean += (targetLean - player.carvingLean) * leanSmoothness;
+    // Boardslides: the body turns sideways on the rail
+    slideStance = approach(slideStance, player.sliding >= 0 ? player.slideStance : 0, 12, dt);
+    player.carvingLean += (targetLean - player.carvingLean) * Math.min(1, dt * 5);
 
-    // Fall onto the side away from the turn when crashing
-    const roll = player.airborne ? 0 : player.carvingLean + crash * 80;
+    // Follow the slope of the snow (front of the skis lower going downhill)
+    const headingRadians = player.heading * Math.PI / 180;
+    const slope = slopeAlong(player.x, player.z, Math.sin(headingRadians), Math.cos(headingRadians));
+    const targetPitch = player.riding ? 0 : onSnow ? -Math.atan(slope) * 180 / Math.PI : slopePitch * 0.98;
+    slopePitch += (targetPitch - slopePitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
 
-    skier.setEulerAngles(
-        0,
-        player.heading + player.landedRotation + player.airRotation,
-        roll
-    );
+    const roll = onSnow ? player.carvingLean + crash * 80 : 0;
 
-    const { torso, head, legs, leftArm, rightArm, boots, skis } = parts;
+    yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation + slideStance, 0);
+    pitchRotation.setFromEulerAngles(slopePitch, 0, 0);
+    rollRotation.setFromEulerAngles(0, 0, roll);
+    rotation.mul2(yawRotation, flipRotation).mul(pitchRotation).mul(rollRotation);
+    skier.setRotation(rotation);
 
-    // Upper body leans into turns, head stays more upright
-    torso.setLocalEulerAngles(0, 0, player.carvingLean * 0.8);
-    head.setLocalEulerAngles(0, 0, player.carvingLean * 0.15);
+    // ---------- POSE ----------
+    approachPose(chooseTargetPose(steering, braking, hockeyStopping, dt), dt);
 
-    // Legs bend with speed, and more in a tuck
-    legs.setLocalEulerAngles(Math.min(speed * 0.875, 15) + tuckAmount * 10, 0, 0);
+    // Hockey stop: legs swing sideways, upper body keeps facing downhill
+    const targetTwist = hockeyStopping ? steering * 55 : 0;
+    hockeyTwist += (targetTwist - hockeyTwist) * Math.min(1, dt * 10);
 
-    // Skis angle during carving, and swing sideways in a hockey stop
-    const skiAngle = -steering * Math.min(speed, 12);
-    const hockeyStopAngle = hockeyStopping ? steering * 55 : 0;
-    const finalSkiAngle = skiAngle + hockeyStopAngle;
+    // The legs' own tilt. When they swing sideways (hockey stop) the skis
+    // must lie on the snow in THEIR direction, not the direction of
+    // travel, or one end digs in. So: turn the skis flat, then tilt them
+    // to the slope along the skis, then tip them onto their edges around
+    // their own length.
+    const skiRadians = (player.heading + hockeyTwist) * Math.PI / 180;
+    const skiSlope = slopeAlong(player.x, player.z, Math.sin(skiRadians), Math.cos(skiRadians));
+    const targetSkiPitch = player.riding ? 0 : onSnow ? -Math.atan(skiSlope) * 180 / Math.PI : skiPitch * 0.98;
+    skiPitch += (targetSkiPitch - skiPitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
 
-    // Slightly lift ski tips while braking
-    const skiTipLift = braking ? -8 : 0;
+    // Angulation: skis tip further onto their edges than the upper body
+    const legRoll = onSnow ? player.carvingLean * 0.35 : 0;
+    const edgeAngle = roll + legRoll;
+    legTwist.setFromEulerAngles(0, hockeyTwist, 0);
+    legPitch.setFromEulerAngles(skiPitch, 0, 0);
+    legEdge.setFromEulerAngles(0, 0, edgeAngle);
+    // (the whole body is already pitched and rolled: undo that first)
+    legRotation.mul2(pitchRotation, rollRotation).invert();
+    legRotation.mul(legTwist).mul(legPitch).mul(legEdge);
+    lowerBody.setLocalRotation(legRotation);
 
-    // Dynamic ski lift while braking
-    const skiLift = hockeyStopping ? 0.20 : braking ? 0.10 : 0;
+    // Absorbing bumps: when the ground pushes up, the legs bend a little
+    // (ignore missing numbers, e.g. on the very first frame)
+    const groundSpeed = Number.isFinite(player.groundVerticalSpeed) ? player.groundVerticalSpeed : 0;
+    const groundAcceleration = dt > 0 ? (groundSpeed - lastGroundSpeed) / dt : 0;
+    lastGroundSpeed = groundSpeed;
+    const dropTarget = onSnow ? Math.max(-0.03, Math.min(0.07, groundAcceleration * 0.006)) : 0;
+    bodyDrop = approach(bodyDrop, dropTarget, 8, dt);
+    if (!Number.isFinite(bodyDrop)) bodyDrop = 0;
 
-    skis[0].setLocalEulerAngles(skiTipLift, finalSkiAngle, 0);
-    skis[1].setLocalEulerAngles(skiTipLift, finalSkiAngle, 0);
-    skis[0].setLocalPosition(-0.22, -0.85 + skiLift, 0.2);
-    skis[1].setLocalPosition(0.22, -0.85 + skiLift, 0.2);
+    // ---------- LEGS ----------
+    // 1. Where the hips would be with both feet flat (from the pose angles)
+    const ankleAngle = current.ankle * Math.PI / 180;
+    const thighAngle = current.thighBack * Math.PI / 180;
+    const kneeY = ANKLE_HEIGHT + SHIN_LENGTH * Math.cos(ankleAngle);
+    const kneeZ = SHIN_LENGTH * Math.sin(ankleAngle);
+    let hipY = kneeY + THIGH_LENGTH * Math.cos(thighAngle) - bodyDrop;
+    const hipZ = kneeZ - THIGH_LENGTH * Math.sin(thighAngle);
 
-    // Arms: swing with turns, reach forward in a tuck
-    const armSwing = steering * 12;
-    const armForward = Math.min(speed * 0.625, 12) + tuckAmount * 40;
+    // 2. Leaning tips the body; move each foot up or down so both skis
+    //    stay on the snow (the inside foot comes up, the outside goes down)
+    const edgeRoll = onSnow ? (player.carvingLean + legRoll) * (1 - crash) : 0;
+    const edgeTan = Math.tan(Math.max(-50, Math.min(50, edgeRoll)) * Math.PI / 180);
+    const footLift = legs.map(leg => -leg.side * FOOT_SPACING * edgeTan);
 
-    leftArm.setLocalEulerAngles(armForward, 0, -15 - armSwing);
-    rightArm.setLocalEulerAngles(armForward, 0, 15 - armSwing);
+    // 3. If a leg can't reach the hips, the body sinks lower
+    for (const lift of footLift) {
+        const ankleY = lift + ANKLE_HEIGHT;
+        const maxHeight = ankleY + Math.sqrt(Math.max(0, LEG_REACH * LEG_REACH - hipZ * hipZ));
+        hipY = Math.min(hipY, maxHeight);
+    }
 
-    // Small boot movement during carving
-    const bootTilt = steering * Math.min(speed * 0.3, 5);
+    // 4. Solve each leg's knee so the shin and thigh join the foot to the hips
+    legs.forEach((leg, i) => {
+        const ankleY = footLift[i] + ANKLE_HEIGHT;
+        const dy = hipY - ankleY;
+        const dz = hipZ;
+        const reach = Math.min(LEG_REACH, Math.hypot(dy, dz));
+        const lineAngle = Math.atan2(dz, dy);
+        const cosBend = (SHIN_LENGTH * SHIN_LENGTH + reach * reach - THIGH_LENGTH * THIGH_LENGTH) / (2 * SHIN_LENGTH * reach);
+        const shinAngle = lineAngle + Math.acos(Math.max(-1, Math.min(1, cosBend)));
 
-    for (const boot of boots) {
-        boot.setLocalEulerAngles(bootTilt, 0, 0);
+        const kneePosY = ankleY + SHIN_LENGTH * Math.cos(shinAngle);
+        const kneePosZ = SHIN_LENGTH * Math.sin(shinAngle);
+        const thighBack = Math.atan2(kneePosZ - hipZ, hipY - kneePosY);
+
+        leg.foot.setLocalPosition(leg.side * FOOT_SPACING, footLift[i], 0);
+        leg.ankle.setLocalEulerAngles(shinAngle * 180 / Math.PI, 0, 0);
+        leg.knee.setLocalPosition(0, kneePosY - footLift[i], kneePosZ);
+        leg.knee.setLocalEulerAngles(-thighBack * 180 / Math.PI, 0, 0);
+    });
+
+    // ---------- UPPER BODY ----------
+    // In turns the shoulders keep facing down the hill
+    const twistTarget = onSnow && crash === 0 ? Math.max(-25, Math.min(25, -player.heading * 0.3)) : 0;
+    upperTwist = approach(upperTwist, twistTarget, 4, dt);
+
+    upperBody.setLocalPosition(0, hipY, hipZ);
+    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist, onSnow ? -player.carvingLean * 0.55 : 0);
+
+    // Gentle breathing movement when standing still
+    idleTime += dt;
+    const idle = player.speed < 2 && onSnow ? Math.sin(idleTime * 1.7) * 1.5 : 0;
+    pelvis.setLocalEulerAngles(current.spine * PELVIS_SHARE, 0, 0);
+    spine.setLocalEulerAngles(current.spine * (1 - PELVIS_SHARE) + idle, 0, 0);
+
+    // Sitting on the chair: the back of the long jacket bunches up on the
+    // seat instead of hanging down through it
+    const sitting = (player.riding || player.onCarpet) && player.chairWait <= 0.35;
+    hemLift = approach(hemLift, sitting ? 0.19 : 0, 6, dt);
+    jacketHem.setLocalPosition(0, hemLift, hemLift * 0.15);
+
+    // Keep the head level and looking ahead, a little into the turn
+    headTurn = approach(headTurn, onSnow ? steering * 10 - upperTwist * 0.4 : 0, 4, dt);
+    neck.setLocalEulerAngles(-current.spine * 0.85 - idle * 0.8, headTurn, 0);
+
+    // ---------- ARMS AND POLES ----------
+    grabAmount = approach(grabAmount, player.grabbing ? 1 : 0, 14, dt);
+
+    for (const arm of arms) {
+        let armForward = current.armForward;
+        let poleAngle = current.poleAngle;
+        let elbow = current.elbow;
+        let armOut = current.armOut + bodyDrop * 120;   // arms out for balance over bumps
+
+        // Grab: the right hand reaches down to the skis, the left arm out for style
+        if (grabAmount > 0.01) {
+            const reach = arm.side < 0;
+            armForward += ((reach ? 18 : 40) - armForward) * grabAmount;
+            armOut += ((reach ? -6 : 55) - armOut) * grabAmount;
+            elbow += ((reach ? 8 : 20) - elbow) * grabAmount;
+            poleAngle += ((reach ? 95 : 50) - poleAngle) * grabAmount;
+        }
+
+        // In a turn the inside hand leads: a little further forward and
+        // up, the outside hand stays back and low
+        if (onSnow && grabAmount < 0.5) {
+            const inside = Math.max(-1, Math.min(1, -player.carvingLean / 25 * arm.side));
+            armForward += 7 * inside;
+            armOut += 3 * inside;
+        }
+
+        // Pole plant on the inside arm
+        if (poleplantTimer > 0 && arm.side === poleplantSide) {
+            const plant = Math.sin(Math.PI * (1 - poleplantTimer / 0.4));
+            armForward += 18 * plant;
+            poleAngle += (-12 - poleAngle) * plant;
+        }
+
+        // Negative pitch raises a hanging arm forwards
+        arm.shoulder.setLocalEulerAngles(-armForward, 0, arm.side * armOut);
+        arm.elbow.setLocalEulerAngles(-elbow, 0, 0);
+
+        // Point the pole so its tip ends up `poleAngle` behind vertical
+        const poleTilt = poleAngle - current.spine + armForward + elbow;
+        arm.pole.setLocalEulerAngles(poleTilt, 0, -arm.side * armOut * 0.6);
     }
 }

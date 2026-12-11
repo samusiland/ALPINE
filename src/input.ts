@@ -17,6 +17,13 @@ window.addEventListener('keyup', (event) => {
     keys[event.key.toLowerCase()] = false;
 });
 
+// Forget all held keys (used when the menu opens or closes)
+export function clearKeys() {
+    for (const key of Object.keys(keys)) {
+        keys[key] = false;
+    }
+}
+
 // Which controls are held down this frame
 export interface PlayerInput {
     left: boolean;
@@ -25,6 +32,8 @@ export interface PlayerInput {
     brake: boolean;
     jump: boolean;
     reset: boolean;
+    board: boolean;         // get on the chairlift
+    grab: boolean;          // grab the skis in the air
 }
 
 export function readInput(): PlayerInput {
@@ -34,6 +43,8 @@ export function readInput(): PlayerInput {
         accelerate: !!(keys['w'] || keys['arrowup']),
         brake: !!(keys['s'] || keys['arrowdown']),
         jump: !!keys[' '],
-        reset: !!keys['r']
+        reset: !!keys['r'],
+        board: !!keys['e'],
+        grab: !!keys['shift']
     };
 }

@@ -1,107 +1,285 @@
 import * as pc from 'playcanvas';
-import { groundHeight } from '../world/heightfield';
+import { app } from '../engine';
+import { groundHeight, offPisteAmount } from '../world/heightfield';
 import { player } from '../player';
-import { skier } from '../skier';
-import { createPrimitive } from '../primitives';
 import { trackMaterial } from '../materials';
 
 // --------------------------------------------------
-// DYNAMIC SKI TRACKS
+// SKI TRACKS
+//
+// Each ski leaves a "ribbon": a long thin strip of triangles lying on the
+// snow. Both ribbons live in ONE mesh that is updated every frame, so the
+// tracks cost a single draw call however long they are.
+//
+// The look depends on what the skis are doing:
+//   carving      -> two thin, crisp grooves
+//   skidding     -> a wider scraped band (braking, sliding turns)
+//   hockey stop  -> a broad sideways scrape
+//   deep powder  -> deeper, darker trenches
+//
+// Old track fades out gradually at the far end.
 // --------------------------------------------------
 
-type TrackPair = [pc.Vec3, pc.Vec3];
+const POINTS_PER_TRACK = 1600;      // track points kept per ski
+const POINT_SPACING = 0.3;          // metres between track points
+const SKI_OFFSET = 0.12;            // each ski's distance from the skier's centre
+const TAIL_OFFSET = 0.8;            // the track starts at the ski tails, this far behind the boots
+const LIFT = 0.025;                 // how far above the snow (avoids flickering)
+const FADE_POINTS = 250;            // the oldest points fade out over this many
 
-const TRACK_SAMPLE_DISTANCE = 0.4;
-const MAX_TRACK_SEGMENTS = 300;
+// Appearance of each kind of track: half-width (m), colour (0-255), opacity
+const CARVE = { halfWidth: 0.025, color: [150, 168, 196], alpha: 0.75 };
+const SKID = { halfWidth: 0.16, color: [212, 222, 236], alpha: 0.5 };
+const HOCKEY = { halfWidth: 0.6, color: [205, 216, 232], alpha: 0.6 };
+const POWDER = { halfWidth: 0.09, color: [150, 170, 200], alpha: 0.8 };
 
-const trackSegments: pc.Entity[] = [];
-let previousTrackPoints: TrackPair | null = null;
+const SKIS = 2;
+const VERTEX_COUNT = SKIS * POINTS_PER_TRACK * 2;
 
-// Calculate the world positions of both skis
-function getCurrentTrackPoints(): TrackPair {
-    const heading = skier.getEulerAngles().y * Math.PI / 180;
+// Stored data for every track point (left and right edge of the ribbon)
+const edgePositions = new Float32Array(VERTEX_COUNT * 3);
+const pointColors = new Float32Array(SKIS * POINTS_PER_TRACK * 4);   // r, g, b, alpha
 
-    const sin = Math.sin(heading);
-    const cos = Math.cos(heading);
+// Arrays sent to the graphics card each frame
+const positions = new Float32Array(VERTEX_COUNT * 3);
+const colors = new Uint8Array(VERTEX_COUNT * 4);
 
-    function getSkiPoint(offset: number): pc.Vec3 {
-        const x = player.x + offset * cos + 0.2 * sin;
-        const z = player.z - offset * sin + 0.2 * cos;
-        const y = groundHeight(x, z) + 0.03;
+let mesh: pc.Mesh;
+let head = 0;                         // newest point (same for both skis)
+let pointCount = 0;
+let breakPending = true;              // start a fresh track (after a jump or restart)
+const lastPoint = [new pc.Vec3(), new pc.Vec3()];
 
-        return new pc.Vec3(x, y, z);
-    }
-
-    return [getSkiPoint(-0.22), getSkiPoint(0.22)];
+function vertexIndex(ski: number, point: number, side: number): number {
+    return (ski * POINTS_PER_TRACK + point) * 2 + side;
 }
 
-// Create one short section of ski track
-function createTrackSegment(start: pc.Vec3, end: pc.Vec3) {
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const dz = end.z - start.z;
+export function createSkiTracks() {
+    // The triangles never change: each point connects to the next one
+    const indices = new Uint32Array(SKIS * POINTS_PER_TRACK * 6);
+    let k = 0;
 
-    const length = Math.hypot(dx, dy, dz);
-    const horizontalLength = Math.hypot(dx, dz);
+    for (let ski = 0; ski < SKIS; ski++) {
+        for (let point = 0; point < POINTS_PER_TRACK; point++) {
+            const next = (point + 1) % POINTS_PER_TRACK;
+            const a = vertexIndex(ski, point, 0);
+            const b = vertexIndex(ski, point, 1);
+            const c = vertexIndex(ski, next, 0);
+            const d = vertexIndex(ski, next, 1);
 
-    if (length < 0.025) return;
-
-    const midpoint = new pc.Vec3(
-        (start.x + end.x) / 2,
-        (start.y + end.y) / 2,
-        (start.z + end.z) / 2
-    );
-
-    const track = createPrimitive(
-        'Ski Track',
-        'box',
-        midpoint,
-        new pc.Vec3(0.055, 0.012, length),
-        trackMaterial
-    );
-
-    const yaw = Math.atan2(dx, dz) * 180 / Math.PI;
-    const pitch = -Math.atan2(dy, horizontalLength) * 180 / Math.PI;
-
-    track.setEulerAngles(pitch, yaw, 0);
-
-    trackSegments.push(track);
-
-    // Remove the oldest tracks when the limit is reached
-    while (trackSegments.length > MAX_TRACK_SEGMENTS) {
-        trackSegments.shift()?.destroy();
+            indices[k++] = a; indices[k++] = b; indices[k++] = c;
+            indices[k++] = c; indices[k++] = b; indices[k++] = d;
+        }
     }
+
+    const normals = new Float32Array(VERTEX_COUNT * 3);
+    for (let i = 0; i < VERTEX_COUNT; i++) normals[i * 3 + 1] = 1;
+
+    mesh = new pc.Mesh(app.graphicsDevice);
+    mesh.setPositions(positions);
+    mesh.setNormals(normals);
+    mesh.setColors32(colors);
+    mesh.setIndices(indices);
+    mesh.update();
+
+    const meshInstance = new pc.MeshInstance(mesh, trackMaterial);
+    meshInstance.cull = false;        // the tracks can be anywhere: always draw them
+
+    const entity = new pc.Entity('Ski Tracks');
+    entity.addComponent('render', {
+        meshInstances: [meshInstance],
+        castShadows: false
+    });
+    app.root.addChild(entity);
 }
 
-export function updateSkiTracks() {
-    const currentPoints = getCurrentTrackPoints();
+// Start a fresh track (e.g. after landing a jump or restarting)
+export function resetSkiTracks() {
+    breakPending = true;
+}
 
-    if (!previousTrackPoints) {
-        previousTrackPoints = currentPoints.map(p => p.clone()) as TrackPair;
+// Stores one point of one ski's track
+function writePoint(
+    ski: number, slot: number,
+    x: number, z: number,
+    sideX: number, sideZ: number,
+    look: { halfWidth: number; color: number[]; alpha: number },
+    alpha: number
+) {
+    for (let side = 0; side < 2; side++) {
+        const sign = side === 0 ? -1 : 1;
+        const ex = x + sideX * look.halfWidth * sign;
+        const ez = z + sideZ * look.halfWidth * sign;
+        const v = vertexIndex(ski, slot, side) * 3;
+
+        edgePositions[v] = ex;
+        edgePositions[v + 1] = groundHeight(ex, ez) + LIFT;
+        edgePositions[v + 2] = ez;
+    }
+
+    const c = (ski * POINTS_PER_TRACK + slot) * 4;
+    pointColors[c] = look.color[0];
+    pointColors[c + 1] = look.color[1];
+    pointColors[c + 2] = look.color[2];
+    pointColors[c + 3] = alpha;
+}
+
+// Copies a point into another slot, invisible (used to break the ribbon)
+function copyPointInvisible(ski: number, from: number, to: number) {
+    for (let side = 0; side < 2; side++) {
+        const a = vertexIndex(ski, from, side) * 3;
+        const b = vertexIndex(ski, to, side) * 3;
+        edgePositions[b] = edgePositions[a];
+        edgePositions[b + 1] = edgePositions[a + 1];
+        edgePositions[b + 2] = edgePositions[a + 2];
+    }
+    pointColors[(ski * POINTS_PER_TRACK + to) * 4 + 3] = 0;
+}
+
+function nextSlot(slot: number): number {
+    return (slot + 1) % POINTS_PER_TRACK;
+}
+
+// How the track should look right now.
+// Turning carves the same thin lines as skiing straight;
+// only braking scrapes the snow.
+function currentLook(braking: boolean, hockeyStopping: boolean) {
+    if (hockeyStopping) return HOCKEY;
+    if (braking) return SKID;
+
+    return offPisteAmount(player.x, player.z) > 0.5 ? POWDER : CARVE;
+}
+
+export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
+    if (player.speed < 0.3 && !breakPending) {
+        // Standing still: nothing new to draw
         return;
     }
 
-    for (let i = 0; i < 2; i++) {
-        const previous = previousTrackPoints[i];
-        const current = currentPoints[i];
-        const distance = previous.distance(current);
+    const headingRadians = player.heading * Math.PI / 180;
+    const forwardX = Math.sin(headingRadians);
+    const forwardZ = Math.cos(headingRadians);
+    // "Right" is perpendicular to the direction of travel
+    const rightX = forwardZ;
+    const rightZ = -forwardX;
 
-        if (distance >= TRACK_SAMPLE_DISTANCE) {
-            const segments = Math.ceil(distance / TRACK_SAMPLE_DISTANCE);
+    const look = currentLook(braking, hockeyStopping);
 
-            for (let j = 1; j <= segments; j++) {
-                const segmentStart = new pc.Vec3().lerp(previous, current, (j - 1) / segments);
-                const segmentEnd = new pc.Vec3().lerp(previous, current, j / segments);
+    // In a hockey stop both skis scrape one wide band
+    const skiOffset = hockeyStopping ? 0.1 : SKI_OFFSET;
 
-                createTrackSegment(segmentStart, segmentEnd);
+    // The track begins behind the skis (at the tails), never on top of them
+    const trackX = player.x - forwardX * TAIL_OFFSET;
+    const trackZ = player.z - forwardZ * TAIL_OFFSET;
+
+    for (let ski = 0; ski < SKIS; ski++) {
+        const sign = ski === 0 ? -1 : 1;
+        const x = trackX + rightX * skiOffset * sign;
+        const z = trackZ + rightZ * skiOffset * sign;
+
+        if (breakPending) {
+            if (pointCount > 0) {
+                // Hide the join between the old track and the new one
+                const afterOld = nextSlot(head);
+                copyPointInvisible(ski, head, afterOld);
+                if (ski === SKIS - 1) head = afterOld;
             }
+            lastPoint[ski].set(x, 0, z);
+            continue;
+        }
 
-            previousTrackPoints[i] = current.clone();
+        const distance = Math.hypot(x - lastPoint[ski].x, z - lastPoint[ski].z);
+
+        // Keep the newest point glued to the skis so the track reaches them
+        writePoint(ski, head, x, z, rightX, rightZ, look, look.alpha);
+
+        if (distance >= POINT_SPACING && ski === SKIS - 1) {
+            // Both skis move together: commit a new point for both
+            for (let s = 0; s < SKIS; s++) {
+                const sx = trackX + rightX * skiOffset * (s === 0 ? -1 : 1);
+                const sz = trackZ + rightZ * skiOffset * (s === 0 ? -1 : 1);
+                lastPoint[s].set(sx, 0, sz);
+            }
+            head = nextSlot(head);
+            pointCount = Math.min(POINTS_PER_TRACK, pointCount + 1);
+
+            for (let s = 0; s < SKIS; s++) {
+                const sx = trackX + rightX * skiOffset * (s === 0 ? -1 : 1);
+                const sz = trackZ + rightZ * skiOffset * (s === 0 ? -1 : 1);
+                writePoint(s, head, sx, sz, rightX, rightZ, look, look.alpha);
+            }
         }
     }
+
+    if (breakPending) {
+        // Two points at the landing spot: an invisible one that closes the
+        // gap (so nothing is drawn across the jump), then the first real
+        // point of the new track, which follows the skis from here on.
+        for (const alpha of [0, look.alpha]) {
+            head = nextSlot(head);
+            pointCount = Math.min(POINTS_PER_TRACK, pointCount + 1);
+            for (let ski = 0; ski < SKIS; ski++) {
+                const sign = ski === 0 ? -1 : 1;
+                writePoint(ski, head,
+                    trackX + rightX * skiOffset * sign, trackZ + rightZ * skiOffset * sign,
+                    rightX, rightZ, look, alpha);
+            }
+        }
+        breakPending = false;
+    }
+
+    uploadTracks();
 }
 
-// Start a fresh track (e.g. after landing a jump)
-export function resetSkiTracks() {
-    previousTrackPoints = null;
+// Builds the arrays for the graphics card, fading out the oldest track
+function uploadTracks() {
+    // The slot just after the newest point is the oldest one. Hide it so
+    // the ribbon doesn't connect the newest point to the oldest.
+    const oldest = nextSlot(head);
+
+    for (let ski = 0; ski < SKIS; ski++) {
+        for (let point = 0; point < POINTS_PER_TRACK; point++) {
+            const age = (head - point + POINTS_PER_TRACK) % POINTS_PER_TRACK;
+            const fromEnd = POINTS_PER_TRACK - 1 - age;
+            const fade = point === oldest ? 0 : Math.min(1, fromEnd / FADE_POINTS);
+
+            const c = (ski * POINTS_PER_TRACK + point) * 4;
+            const alpha = pointColors[c + 3] * fade * 255;
+
+            for (let side = 0; side < 2; side++) {
+                const v = vertexIndex(ski, point, side);
+                positions[v * 3] = edgePositions[v * 3];
+                positions[v * 3 + 1] = edgePositions[v * 3 + 1];
+                positions[v * 3 + 2] = edgePositions[v * 3 + 2];
+
+                colors[v * 4] = pointColors[c];
+                colors[v * 4 + 1] = pointColors[c + 1];
+                colors[v * 4 + 2] = pointColors[c + 2];
+                colors[v * 4 + 3] = alpha;
+            }
+        }
+    }
+
+    // The ring of points is drawn as one ribbon, so the newest point is
+    // always joined to the oldest slot. Move that slot onto the newest
+    // point (a strip of zero length draws nothing), and hide the slot
+    // after it, otherwise a long line would stretch from the skier back
+    // to wherever the oldest slot is (before the ring fills up, that's
+    // the world origin near the start of the run).
+    const afterOldest = nextSlot(oldest);
+    for (let ski = 0; ski < SKIS; ski++) {
+        for (let side = 0; side < 2; side++) {
+            const from = vertexIndex(ski, head, side) * 3;
+            const to = vertexIndex(ski, oldest, side) * 3;
+            positions[to] = positions[from];
+            positions[to + 1] = positions[from + 1];
+            positions[to + 2] = positions[from + 2];
+            colors[vertexIndex(ski, oldest, side) * 4 + 3] = 0;
+            colors[vertexIndex(ski, afterOldest, side) * 4 + 3] = 0;
+        }
+    }
+
+    mesh.setPositions(positions);
+    mesh.setColors32(colors);
+    mesh.update(pc.PRIMITIVE_TRIANGLES, false);
 }

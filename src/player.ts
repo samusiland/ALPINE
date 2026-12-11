@@ -4,12 +4,17 @@ import {
     offPisteAmount,
     pisteCenterX,
     RUN_START_Z,
-    RUN_END_Z
+    RUN_END_Z,
+    parkFeatures,
+    featureX,
+    featureTop
 } from './world/heightfield';
 import { findTreeCollision } from './scenery';
-import { judgeLanding } from './tricks';
+import { HAS_LIFT } from './world/liftLine';
+import { judgeLanding, endRun, scoreSlide } from './tricks';
 import { showTrick } from './hud';
 import type { PlayerInput } from './input';
+import { settings } from './settings';
 
 // --------------------------------------------------
 // PLAYER MOVEMENT PHYSICS
@@ -34,19 +39,28 @@ const PUSH_MAX_SPEED = 6;         // pushing only helps below this speed
 const SNOWPLOUGH_BRAKE = 3.5;     // S on its own
 const HOCKEY_STOP_BRAKE = 9.0;    // S + turn
 const CRASH_BRAKE = 5.0;          // sliding on your side after a crash
-const CARVE_SPEED_LOSS = 0.03;    // turning scrubs off a little speed
-const OLLIE_POP = 4.5;            // upward speed added by SPACE
+const CARVE_SPEED_LOSS = 0.03;    // skidding across the hill scrubs off speed
+const CARVE_PUMP = 0.5;           // m/s² gained while carving a clean turn
+const CARVE_LINK_BOOST = 1.0;     // m/s burst for linking one carve into the next
+const CARVE_FULL_TIME = 0.7;      // seconds of carving for the full burst
+const CARVE_MIN_TIME = 0.25;      // shorter wiggles don't count
+const CARVE_GRACE = 0.45;         // seconds you can go straight between linked turns
+const CARVE_MAX_HEADING = 60;     // beyond this the skis skid instead of carve
+const POP_MIN = 2.5;              // upward speed from a quick tap of SPACE
+const POP_MAX = 5.0;              // ...and from a fully loaded jump
+const POP_CHARGE_TIME = 0.7;      // seconds of holding SPACE for a full load
+const LATE_POP = 0.15;            // releasing this soon after leaving a kicker still pops
 const TAKEOFF_THRESHOLD = 0.002;  // metres the ground must fall away (per step) to leave it
-const MAX_SPEED_KMH = 100;        // top speed (change this to make the game faster/slower)
-const MAX_SPEED = MAX_SPEED_KMH / 3.6;   // the same in metres per second
 const MAX_HEADING = 90;           // degrees left/right of straight downhill
 const SPIN_RATE = 360;            // degrees per second while spinning in the air
 const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spin speed
+const FLIP_RATE = 380;            // degrees per second while flipping (W/S in the air)
+const AIR_SETTLE_MIN = 90;        // deg/s: slowest the skier straightens out after letting go of A/D or W/S
 const WORLD_HALF_WIDTH = 360;     // how far from the piste you can go
 const SKIER_RADIUS = 0.35;        // for bumping into trees
 export const CRASH_DURATION = 1.8; // seconds on the ground after a crash
 
-const START_X = 0;
+const START_X = pisteCenterX(RUN_START_Z);
 const START_Z = RUN_START_Z;
 
 // Physics runs in small fixed steps so it behaves the same at any frame rate
@@ -71,10 +85,26 @@ export const player = {
     airRotation: 0,           // spin during the current jump
     landedRotation: 0,        // spin kept from earlier jumps (e.g. riding switch)
 
+    flipRotation: 0,          // front (+) or back (-) flip during the current jump
+    grabbing: false,          // holding a grab (SHIFT) right now
+    grabTime: 0,              // seconds spent grabbing during this jump
+    flipInput: 0,             // +1 front flip key held, -1 back flip key held
+    jumpCharge: 0,            // 0..1 how loaded the jump is (holding SPACE)
+
+    sliding: -1,              // which rail/box we are sliding on (-1 = none)
+    slideStance: 0,           // 0 = skis along the rail, 90 = sideways
+    slideDistance: 0,
+
     carvingLean: 0,
+    carveDirection: 0,        // -1/+1 the way the current carve turns (0 = none)
+    carveTime: 0,             // seconds the current carve has been held
+    carveGrace: 0,            // seconds since letting go of the turn
     landingCompression: 0,
     tucking: false,
-    crashTimer: 0             // > 0 while lying in the snow after a crash
+    crashTimer: 0,            // > 0 while lying in the snow after a crash
+    riding: false,            // sitting on the chairlift
+    onCarpet: false,          // standing on the lift's moving carpet
+    chairWait: 0              // seconds until the chair arrives (waiting at the loading line)
 };
 
 // Extra information produced this frame for the animation/effects
@@ -107,9 +137,25 @@ export function resetPlayer() {
     player.airRotation = 0;
     player.landedRotation = 0;
     player.carvingLean = 0;
+    player.carveDirection = 0;
+    player.carveTime = 0;
     player.landingCompression = 0;
     player.crashTimer = 0;
+    player.riding = false;
+    player.onCarpet = false;
+    player.chairWait = 0;
+    player.flipRotation = 0;
+    player.grabbing = false;
+    player.grabTime = 0;
+    player.jumpCharge = 0;
+    player.sliding = -1;
+    player.slideStance = 0;
+    endRun();
 }
+
+// Flip keys held down since before take-off (ignored until released)
+let frontFlipLocked = false;
+let backFlipLocked = false;
 
 // ---------- LANDING ----------
 function land(groundY: number, frame: PlayerFrame) {
@@ -122,7 +168,17 @@ function land(groundY: number, frame: PlayerFrame) {
     const impact = (player.speed * slope - player.verticalVelocity) / slopeLength;
     const speedAlongSlope = (player.speed + player.verticalVelocity * slope) / (1 + slope * slope);
 
-    const quality = judgeLanding(player.airRotation, impact);
+    // Deep powder cushions a landing (like landing on a mattress);
+    // the hard groomed piste does not
+    const cushion = 1 - 0.35 * offPisteAmount(player.x, player.z);
+
+    const quality = judgeLanding({
+        spin: player.airRotation,
+        flip: player.flipRotation,
+        grabTime: player.grabTime,
+        stillGrabbing: player.grabbing,
+        airTime: player.airTime
+    }, impact * cushion);
 
     player.y = groundY;
     player.airborne = false;
@@ -135,6 +191,9 @@ function land(groundY: number, frame: PlayerFrame) {
     player.landedRotation += player.airRotation;
     player.landedRotation = Math.round(player.landedRotation / 180) * 180;
     player.airRotation = 0;
+    player.flipRotation = 0;
+    player.grabTime = 0;
+    player.grabbing = false;
 
     if (quality === 'crash') {
         player.crashTimer = CRASH_DURATION;
@@ -161,21 +220,209 @@ function hitTrees() {
     const distance = Math.hypot(dx, dz) || 0.001;
     const minimumDistance = tree.radius + SKIER_RADIUS;
 
-    player.x = tree.x + (dx / distance) * minimumDistance;
-    player.z = tree.z + (dz / distance) * minimumDistance;
+    // (a tiny gap so we are clearly outside the trunk next frame)
+    const normalX = dx / distance;
+    const normalZ = dz / distance;
+    player.x = tree.x + normalX * (minimumDistance + 0.02);
+    player.z = tree.z + normalZ * (minimumDistance + 0.02);
 
-    if (player.speed > 4 && player.crashTimer <= 0) {
+    const hardHit = player.speed > 4 && player.crashTimer <= 0;
+    if (hardHit) {
         showTrick('HIT A TREE!');
         player.crashTimer = CRASH_DURATION;
         player.airRotation = 0;
+        player.flipRotation = 0;
         player.landedRotation = 0;
     }
 
-    player.speed = 0;
+    // Only stop the part of the movement that goes INTO the trunk and turn
+    // the skis to slide along its side. (Setting the speed to 0 but still
+    // facing the tree made gravity push us straight back in every frame:
+    // stuck, only able to turn.)
+    // After a crash the skier gets up with the skis pointing downhill
+    // (the steepest way down the slope), so it's easy to ski away
+    const h = player.heading * Math.PI / 180;
+    let dirX = Math.sin(h);
+    let dirZ = Math.cos(h);
+    if (hardHit) {
+        const downX = surfaceHeight(player.x - 1, player.z) - surfaceHeight(player.x + 1, player.z);
+        const downZ = surfaceHeight(player.x, player.z - 1) - surfaceHeight(player.x, player.z + 1);
+        const steep = Math.hypot(downX, downZ);
+        if (steep > 0.01) { dirX = downX / steep; dirZ = downZ / steep; }
+        player.heading = Math.atan2(dirX, dirZ) * 180 / Math.PI;
+    }
+    const into = dirX * normalX + dirZ * normalZ;
+    if (into >= 0) {            // already moving away from the tree
+        if (hardHit) player.speed = 0;
+        return;
+    }
+
+    dirX -= into * normalX;
+    dirZ -= into * normalZ;
+    let along = Math.hypot(dirX, dirZ);
+    if (along < 0.2) {
+        // Head-on: pick the side of the trunk that goes downhill (+z)
+        const side = normalX >= 0 ? 1 : -1;
+        dirX = -normalZ * side;
+        dirZ = normalX * side;
+        if (dirZ < 0) { dirX = -dirX; dirZ = -dirZ; }
+        along = 1;
+    } else {
+        dirX /= along;
+        dirZ /= along;
+    }
+    player.heading = Math.atan2(dirX, dirZ) * 180 / Math.PI;
+    player.speed = hardHit ? 0 : player.speed * along;
+}
+
+// ---------- RAILS AND BOXES ----------
+// Land on one from above (from its snow ramp or with a jump) to slide
+// along it. Skis must point along it, or sideways for a boardslide.
+// Hitting one from the side or below is a crash.
+
+const RAIL_FRICTION = 0.05;
+const BOX_FRICTION = 0.07;
+
+function slideName(): string {
+    const feature = parkFeatures[player.sliding];
+    const sideways = player.slideStance !== 0;
+    const name = feature.name ?? (feature.kind === 'rail' ? 'RAIL' : 'BOX');
+    return sideways ? `BOARDSLIDE ${name}` : `50-50 ${name}`;
+}
+
+function startSlide(index: number, top: number) {
+    // How the skier arrives: skis must be along the rail or across it
+    const stance = ((Math.abs(player.airRotation + player.landedRotation) % 180) + 180) % 180;
+    const along = Math.min(stance, 180 - stance) < 30;
+    const across = Math.abs(stance - 90) < 30;
+    const flipOk = Math.abs(player.flipRotation) % 360 < 40 || Math.abs(player.flipRotation) % 360 > 320;
+
+    if ((!along && !across) || !flipOk || Math.abs(player.heading) > 35) {
+        bail('BAILED!');
+        return;
+    }
+
+    player.sliding = index;
+    player.slideStance = across ? 90 : 0;
+    player.slideDistance = 0;
+    player.airborne = false;
+    player.y = top;
+    player.heading = 0;
+    player.airRotation = 0;
+    player.flipRotation = 0;
+    player.landedRotation = Math.round(player.landedRotation / 180) * 180;
+    player.grabbing = false;
+    player.grabTime = 0;
+}
+
+function endSlide(pop: number) {
+    const clean = player.slideDistance > 0.5;
+    scoreSlide(slideName(), player.slideDistance, clean);
+
+    player.sliding = -1;
+    player.airborne = true;
+    player.airTime = 0;
+    player.verticalVelocity = player.groundVerticalSpeed + pop;
+}
+
+function bail(message: string) {
+    showTrick(message);
+    player.crashTimer = CRASH_DURATION;
+    player.speed *= 0.3;
+    player.airRotation = 0;
+    player.flipRotation = 0;
+    player.landedRotation = 0;
+    player.sliding = -1;
+}
+
+// While sliding: gravity along the feature, a little friction
+function slideStep(dt: number) {
+    const feature = parkFeatures[player.sliding];
+    const slope = (featureTop(feature, player.z + 0.5) - featureTop(feature, player.z - 0.5));
+    const slopeLength = Math.sqrt(1 + slope * slope);
+    const friction = feature.kind === 'rail' ? RAIL_FRICTION : BOX_FRICTION;
+
+    let acceleration = -GRAVITY * slope / slopeLength - friction * GRAVITY / slopeLength;
+    acceleration -= AIR_DRAG_UPRIGHT * player.speed * player.speed;
+    player.speed = Math.max(0, player.speed + acceleration * dt);
+
+    player.z += player.speed * dt;
+    player.slideDistance += player.speed * dt;
+    player.x = featureX(feature, player.z);
+    const top = featureTop(feature, player.z);
+    player.groundVerticalSpeed = (top - player.y) / dt;
+    player.y = top;
+
+    // Off the end (or too slow to stay on)
+    if (player.z > feature.z + feature.length || player.speed < 0.5) {
+        endSlide(0);
+    }
+}
+
+// Is the skier touching a rail or box this step?
+function checkFeatures() {
+    for (let i = 0; i < parkFeatures.length; i++) {
+        const feature = parkFeatures[i];
+        if (player.z < feature.z || player.z > feature.z + feature.length) continue;
+
+        const dx = player.x - featureX(feature, player.z);
+        const reach = feature.width / 2 + 0.3;      // skis are wider than a rail
+        if (Math.abs(dx) > reach) continue;
+
+        const top = featureTop(feature, player.z);
+        const fromAbove = player.y >= top - 0.25 && player.y <= top + 0.06;
+
+        if (fromAbove && (!player.airborne || player.verticalVelocity <= 0.5)) {
+            startSlide(i, top);
+            return;
+        }
+
+        if (player.y < top - 0.25 && player.speed > 3 && player.crashTimer <= 0) {
+            // Ran into its side: knocked out of the way
+            player.x = featureX(feature, player.z) + Math.sign(dx || 1) * (reach + 0.05);
+            bail(feature.kind === 'rail' ? 'HIT THE RAIL!' : 'HIT THE BOX!');
+            return;
+        }
+    }
+}
+
+// Linking turns: carve one way, then straight into a carve the other
+// way, and the skier gets a burst of speed out of the turn
+function updateCarveLink(dt: number, direction: number) {
+    if (direction === 0) {
+        player.carveGrace += dt;
+        if (player.carveGrace > CARVE_GRACE) { player.carveDirection = 0; player.carveTime = 0; }
+        return;
+    }
+
+    if (direction === player.carveDirection) {
+        player.carveTime += dt;
+    } else {
+        if (player.carveDirection !== 0 && player.carveTime >= CARVE_MIN_TIME) {
+            player.speed += CARVE_LINK_BOOST * Math.min(1, player.carveTime / CARVE_FULL_TIME);
+        }
+        player.carveDirection = direction;
+        player.carveTime = 0;
+    }
+    player.carveGrace = 0;
+}
+
+// Turns an in-air rotation towards the nearest landable angle (a whole
+// multiple of `unit` degrees): fast when far off, gentle near the end
+function settleRotation(angle: number, unit: number, maxRate: number, dt: number): number {
+    const target = Math.round(angle / unit) * unit;
+    const error = target - angle;
+    const step = Math.min(Math.abs(error), Math.min(maxRate, AIR_SETTLE_MIN + Math.abs(error) * 5) * dt);
+    return angle + Math.sign(error) * step;
 }
 
 // ---------- ONE SMALL PHYSICS STEP ----------
 function physicsStep(dt: number, frame: PlayerFrame) {
+    if (player.sliding >= 0) {
+        slideStep(dt);
+        return;
+    }
+
     const crashed = player.crashTimer > 0;
     const steering = frame.steering;
 
@@ -199,8 +446,16 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         const airDrag = player.tucking ? AIR_DRAG_TUCK : AIR_DRAG_UPRIGHT;
         acceleration -= airDrag * player.speed * player.speed;
 
-        // Turning costs a little speed
-        acceleration -= CARVE_SPEED_LOSS * Math.abs(steering) * player.speed;
+        // Carving: a clean turn (skis on edge, not braking, roughly
+        // downhill) pumps speed; skidding sideways scrubs it off
+        const carving = steering !== 0 && !frame.braking && !crashed
+            && Math.abs(player.heading) < CARVE_MAX_HEADING && player.speed > 4;
+        if (carving) {
+            acceleration += CARVE_PUMP * Math.abs(steering);
+        } else {
+            acceleration -= CARVE_SPEED_LOSS * Math.abs(steering) * player.speed;
+        }
+        updateCarveLink(dt, carving ? Math.sign(steering) : 0);
 
         if (frame.braking) {
             acceleration -= frame.hockeyStopping ? HOCKEY_STOP_BRAKE : SNOWPLOUGH_BRAKE;
@@ -210,7 +465,9 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             acceleration -= CRASH_BRAKE;
         }
 
-        player.speed = clamp(player.speed + acceleration * dt, 0, MAX_SPEED);
+        // Top speed comes from the settings menu (km/h -> m/s)
+        const maxSpeed = settings.maxSpeedKmh / 3.6;
+        player.speed = clamp(player.speed + acceleration * dt, 0, maxSpeed);
 
         // --- Steering: tighter turns when slow, wider when fast ---
         const turnRate = (frame.braking ? 1.6 : 1) * 95 / (1 + player.speed / 25);
@@ -225,10 +482,28 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // A/D spin the skier. The spin winds up gradually, so a small
         // accidental hop while turning doesn't become a wild spin.
         player.airTime += dt;
+        player.carveDirection = 0;   // a jump breaks the chain of linked turns
 
         if (!crashed) {
             const windup = Math.min(1, player.airTime / SPIN_WINDUP);
-            player.airRotation += steering * SPIN_RATE * windup * dt;
+            if (steering !== 0) {
+                player.airRotation += steering * SPIN_RATE * windup * dt;
+            } else {
+                // Keys let go: settle to the nearest half turn (forwards or switch)
+                player.airRotation = settleRotation(player.airRotation, 180, SPIN_RATE, dt);
+            }
+
+            // W / S flip forwards or backwards
+            if (player.flipInput !== 0) {
+                player.flipRotation += player.flipInput * FLIP_RATE * windup * dt;
+            } else {
+                // Keys let go: settle to the nearest whole flip, so the
+                // skier levels out flat
+                player.flipRotation = settleRotation(player.flipRotation, 360, FLIP_RATE, dt);
+            }
+
+            // SHIFT grabs the skis
+            if (player.grabbing) player.grabTime += dt;
         }
     }
 
@@ -279,6 +554,8 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             land(groundY, frame);
         }
     }
+
+    if (parkFeatures.length > 0 && !crashed) checkFeatures();
 }
 
 // ---------- CALLED ONCE PER FRAME ----------
@@ -291,15 +568,25 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         resetThisFrame: false
     };
 
-    // Restart the run (R key, or reaching the end of the slope)
+    // Restart the run (R key, or skiing right past the finish area)
     const resetPressed = input.reset && !resetWasPressed;
     resetWasPressed = input.reset;
 
-    if (resetPressed || player.z > RUN_END_Z) {
+    // (maps with a chairlift have a finish area to stop in; the others
+    // restart once you are through the finish)
+    const pastFinish = HAS_LIFT
+        ? player.z > RUN_END_Z + 350
+        : player.z > RUN_END_Z && (player.speed < 4 || player.z > RUN_END_Z + 150);
+
+    if (resetPressed || pastFinish) {
         if (!resetPressed) showTrick('END OF RUN');
         resetPlayer();
         frame.resetThisFrame = true;
     }
+
+    // On the chairlift (or its loading carpet) the lift moves the skier,
+    // not the physics
+    if (player.riding || player.onCarpet) return frame;
 
     const crashed = player.crashTimer > 0;
 
@@ -308,20 +595,51 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         if (input.right) frame.steering -= 1;
     }
 
-    frame.braking = input.brake && !crashed;
+    // In the air W and S flip; on the snow they tuck/push and brake
+    frame.braking = input.brake && !crashed && !player.airborne;
     frame.hockeyStopping =
-        frame.braking && !player.airborne && player.speed > 2 && frame.steering !== 0;
-    player.tucking = input.accelerate && !crashed;
+        frame.braking && player.speed > 2 && frame.steering !== 0;
+    player.tucking = input.accelerate && !crashed && !player.airborne;
+    // A flip key only counts if it was pressed in the air: W or S still
+    // held from the snow (tucking, pushing through powder, braking) must
+    // be let go first, or every pop would turn into an accidental flip
+    if (!player.airborne) {
+        frontFlipLocked = input.accelerate;
+        backFlipLocked = input.brake;
+    }
+    if (!input.accelerate) frontFlipLocked = false;
+    if (!input.brake) backFlipLocked = false;
+    const front = input.accelerate && !frontFlipLocked;
+    const back = input.brake && !backFlipLocked;
+    player.flipInput = player.airborne && !crashed ? (front ? 1 : 0) - (back ? 1 : 0) : 0;
+    player.grabbing = player.airborne && !crashed && input.grab;
 
-    // Jump (only once per key press, not while holding SPACE)
-    const jumpPressed = input.jump && !jumpWasPressed;
+    // Loaded jump: hold SPACE to crouch and load up, release to pop.
+    // The longer you hold, the higher you go. Releasing right as you
+    // leave a kicker adds extra pop off the lip.
+    const jumpReleased = !input.jump && jumpWasPressed;
     jumpWasPressed = input.jump;
 
-    if (jumpPressed && !player.airborne && !crashed && player.speed > 2) {
-        player.airborne = true;
-        player.airTime = 0;
-        player.verticalVelocity = player.groundVerticalSpeed + OLLIE_POP;
+    if (input.jump && !crashed) {
+        player.jumpCharge = Math.min(1, player.jumpCharge + dt / POP_CHARGE_TIME);
     }
+
+    if (jumpReleased) {
+        const pop = POP_MIN + (POP_MAX - POP_MIN) * player.jumpCharge;
+
+        if (player.sliding >= 0) {
+            endSlide(pop * 0.8);   // pop off the rail
+        } else if (!player.airborne && !crashed && player.speed > 1) {
+            player.airborne = true;
+            player.airTime = 0;
+            player.verticalVelocity = player.groundVerticalSpeed + pop;
+        } else if (player.airborne && player.airTime < LATE_POP && !crashed) {
+            player.verticalVelocity += pop * 0.7;
+        }
+        player.jumpCharge = 0;
+    }
+
+    if (crashed) player.jumpCharge = 0;
 
     // Run the physics in small steps
     const steps = Math.max(1, Math.ceil(dt / PHYSICS_STEP));

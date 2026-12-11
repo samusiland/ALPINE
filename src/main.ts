@@ -1,16 +1,22 @@
 import './style.css';
-import { app } from './engine';
+import { app, sun } from './engine';
+import { createWeather } from './weather';
+import { createPostEffects, cameraFrame } from './postEffects';
 import { showSpeed } from './hud';
 import { createTerrain } from './terrain';
 import { surfaceHeight, jumpRamps, pisteCenterX } from './world/heightfield';
 import { createScenery } from './scenery';
+import { createParkFeatures } from './parkFeatures';
 import { createChairlift, updateChairlift } from './chairlift';
-import { createSkier, updateSkierModel, updateSkierPosition } from './skier';
-import { player, updatePlayer } from './player';
+import { createLiftAccess, updateLiftAccess, liftGatePoint } from './liftAccess';
+import { createSkier, updateSkierModel, updateSkierPosition, skier } from './skier';
+import { player, updatePlayer, resetPlayer } from './player';
 import { readInput } from './input';
 import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
-import { updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
-import { initCamera, updateCamera } from './camera';
+import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
+import { initCamera, updateCamera, snapCamera } from './camera';
+import { initMenu, isMenuOpen } from './menu';
+import { updateAudio, audioLevels } from './audio';
 
 // --------------------------------------------------
 // ALPINE - main entry point
@@ -19,12 +25,24 @@ import { initCamera, updateCamera } from './camera';
 
 const buildStart = performance.now();
 
+createWeather();     // sky, sunlight, haze and falling snow
+createPostEffects();
 createTerrain();
 createScenery();
+createParkFeatures();
 createChairlift();
+createLiftAccess();
 createSnowSpray();
+createSkiTracks();
 createSkier();
 initCamera();
+
+// Pause menu (ESC). Its RESTART button starts a fresh run.
+initMenu(() => {
+    resetPlayer();
+    resetSkiTracks();
+    snapCamera();
+});
 
 console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)} ms`);
 
@@ -33,28 +51,45 @@ console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)
 // --------------------------------------------------
 
 app.on('update', (dt: number) => {
-    updateChairlift(dt);
+    // While the menu is open the game is paused: only the camera moves
+    if (isMenuOpen()) {
+        updateCamera(dt, true);
+        updateAudio(dt, null);   // paused: sounds fade out
+        return;
+    }
 
     const input = readInput();
-    const frame = updatePlayer(dt, input);
 
-    // Start a fresh ski track after a jump or a restart
-    if (frame.landedThisFrame || frame.resetThisFrame) {
+    // The chairlift runs first: it moves the player while they ride it
+    updateChairlift(dt, input);
+    const frame = updatePlayer(dt, input);
+    // Netting, access gates and the moving carpet at the lift bottom
+    updateLiftAccess(dt);
+
+    // Tracks only exist on the snow: break the track while in the air
+    // (any jump or bump), on the chairlift and after a restart
+    if (player.airborne || player.riding || player.onCarpet || player.sliding >= 0 || frame.landedThisFrame || frame.resetThisFrame) {
         resetSkiTracks();
+    }
+
+    if (frame.resetThisFrame) {
+        snapCamera();
     }
 
     updateSkierModel(dt, frame.steering, frame.braking, frame.hockeyStopping);
 
-    const onSnow = !player.airborne;
+    const onSnow = !player.airborne && !player.riding && player.sliding < 0;
 
     if (onSnow) {
-        updateSkiTracks();
+        updateSkiTracks(frame.braking, frame.hockeyStopping);
     }
 
-    updateSnowSpray(dt, onSnow, frame.steering, frame.braking, frame.hockeyStopping);
+    updateSnowSpray(dt, onSnow, frame.steering, frame.braking, frame.hockeyStopping, frame.landedThisFrame);
 
-    updateCamera(dt);
-    showSpeed(player.speed);
+    updateCamera(dt, false);
+    // The speedometer is only for skiing, not for the lift or the carpet
+    showSpeed(player.speed, !player.riding && !player.onCarpet);
+    updateAudio(dt, frame);
 });
 
 // Initial placement
@@ -63,7 +98,7 @@ updateSkierPosition();
 // Developer helper: lets test scripts read the game state in `npm run dev`.
 // It is left out of the real build.
 if (import.meta.env.DEV) {
-    (window as unknown as { alpine: unknown }).alpine = { player, surfaceHeight, jumpRamps, pisteCenterX };
+    (window as unknown as { alpine: unknown }).alpine = { player, surfaceHeight, jumpRamps, pisteCenterX, skier, app, cameraFrame, sun, liftGatePoint, audioLevels };
 }
 
 // Start the game after everything is initialized

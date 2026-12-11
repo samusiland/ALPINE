@@ -1,11 +1,28 @@
 import { showTrick, showScore } from './hud';
+import { playTrickChime } from './audio';
+import { activeMap } from './world/maps';
 
 // --------------------------------------------------
-// LANDINGS AND TRICK SCORING
-// Called once when the skier touches down after a jump.
+// TRICKS, LANDINGS AND SCORING
+//
+// judgeLanding() is called once when the skier touches down after a jump.
+// It checks the landing (how hard, how straight) and scores the trick:
+//   spins (A/D), flips (W front / S back), grabs (SHIFT) and air time.
+//
+// Clean tricks landed quickly one after another build a COMBO, which
+// multiplies the points. Rails and boxes score through scoreSlide().
+// Each map remembers your best run score.
 // --------------------------------------------------
 
 export type LandingQuality = 'clean' | 'sketchy' | 'crash';
+
+export interface AirTrick {
+    spin: number;           // degrees turned left/right
+    flip: number;           // degrees flipped (+ front, - back)
+    grabTime: number;       // seconds spent grabbing
+    stillGrabbing: boolean; // still holding the grab when landing
+    airTime: number;        // seconds in the air
+}
 
 // How hard the skier hits the snow (m/s straight into the slope).
 // Landing on the downslope of a jump gives a small number;
@@ -14,12 +31,29 @@ const SKETCHY_IMPACT = 10;
 const CRASH_IMPACT = 15;
 
 // How far (degrees) a spin can be from a whole 180 before it goes wrong
-const SKETCHY_ROTATION_ERROR = 25;
-const CRASH_ROTATION_ERROR = 50;
+const SKETCHY_SPIN_ERROR = 25;
+const CRASH_SPIN_ERROR = 50;
 
-let totalScore = 0;
+// ...and a flip from a whole turn (feet must be under you)
+const SKETCHY_FLIP_ERROR = 35;
+const CRASH_FLIP_ERROR = 70;
+
+const COMBO_WINDOW = 4;     // seconds to land the next trick to keep a combo going
+const MAX_MULTIPLIER = 4;
+
+let runScore = 0;
+let comboCount = 0;
+let lastTrickTime = -100;
+
+const BEST_KEY = `alpine.best.${activeMap.id}`;
+let bestScore = Number(localStorage.getItem(BEST_KEY) ?? 0) || 0;
+
+function now(): number {
+    return performance.now() / 1000;
+}
 
 function spinScore(halfTurns: number): number {
+    if (halfTurns === 0) return 0;
     if (halfTurns === 1) return 100;
     if (halfTurns === 2) return 250;
     if (halfTurns === 3) return 450;
@@ -27,39 +61,116 @@ function spinScore(halfTurns: number): number {
     return 700 + (halfTurns - 4) * 200;
 }
 
-export function judgeLanding(airRotation: number, impact: number): LandingQuality {
-    const spin = Math.abs(airRotation);
+function flipScore(turns: number): number {
+    if (turns === 0) return 0;
+    if (turns === 1) return 400;
+    if (turns === 2) return 1000;
+    if (turns === 3) return 1800;
+    return 1800 + (turns - 3) * 900;
+}
+
+function flipName(turns: number, front: boolean): string {
+    const kind = front ? 'FRONTFLIP' : 'BACKFLIP';
+    if (turns === 1) return kind;
+    if (turns === 2) return `DOUBLE ${kind}`;
+    if (turns === 3) return `TRIPLE ${kind}`;
+    return `${turns}x ${kind}`;
+}
+
+function grabName(spinning: boolean, flipping: boolean): string {
+    if (flipping) return 'JAPAN GRAB';
+    if (spinning) return 'SAFETY GRAB';
+    return 'MUTE GRAB';
+}
+
+function refreshScore() {
+    showScore(runScore, bestScore);
+}
+
+// Adds points to the run, with the combo multiplier. Returns the text to show.
+function award(name: string, points: number, sketchy: boolean): string {
+    const time = now();
+    comboCount = time - lastTrickTime < COMBO_WINDOW ? comboCount + 1 : 1;
+    lastTrickTime = time;
+
+    const multiplier = Math.min(MAX_MULTIPLIER, 1 + (comboCount - 1) * 0.5);
+    let total = Math.round(points * multiplier);
+    if (sketchy) total = Math.round(total / 2);
+
+    runScore += total;
+    refreshScore();
+    playTrickChime(sketchy);
+
+    const combo = multiplier > 1 ? `   COMBO x${multiplier}` : '';
+    const suffix = sketchy ? '  (SKETCHY)' : '';
+    return `${name}  +${total}${combo}${suffix}`;
+}
+
+export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
+    const spin = Math.abs(trick.spin);
     const halfTurns = Math.round(spin / 180);
-    const rotationError = Math.abs(spin - halfTurns * 180);
+    const spinError = Math.abs(spin - halfTurns * 180);
+
+    const flip = Math.abs(trick.flip);
+    const flipTurns = Math.round(flip / 360);
+    const flipError = Math.abs(flip - flipTurns * 360);
 
     let quality: LandingQuality = 'clean';
 
-    if (rotationError > CRASH_ROTATION_ERROR || impact > CRASH_IMPACT) {
+    if (spinError > CRASH_SPIN_ERROR || flipError > CRASH_FLIP_ERROR || impact > CRASH_IMPACT) {
         quality = 'crash';
-    } else if (rotationError > SKETCHY_ROTATION_ERROR || impact > SKETCHY_IMPACT) {
+    } else if (spinError > SKETCHY_SPIN_ERROR || flipError > SKETCHY_FLIP_ERROR || impact > SKETCHY_IMPACT || trick.stillGrabbing) {
         quality = 'sketchy';
     }
 
     if (quality === 'crash') {
-        showTrick('CRASHED!');
+        comboCount = 0;
+        showTrick(flipError > CRASH_FLIP_ERROR ? 'CRASHED! (LAND ON YOUR FEET)' : 'CRASHED!');
         return quality;
     }
 
-    if (halfTurns >= 1) {
-        let trickScore = spinScore(halfTurns);
+    // Name and score the trick
+    const parts: string[] = [];
+    let points = 0;
 
-        if (quality === 'sketchy') {
-            trickScore = Math.round(trickScore / 2);
-        }
+    if (flipTurns > 0) {
+        parts.push(flipName(flipTurns, trick.flip > 0));
+        points += flipScore(flipTurns);
+    }
+    if (halfTurns > 0) {
+        parts.push(flipTurns > 0 ? `${halfTurns * 180}` : `${halfTurns * 180}° SPIN`);
+        points += spinScore(halfTurns);
+    }
+    if (trick.grabTime >= 0.3) {
+        parts.push(`+ ${grabName(halfTurns > 0, flipTurns > 0)}`);
+        points += trick.grabTime >= 1 ? 250 : 150;
+    }
 
-        totalScore += trickScore;
-        showScore(totalScore);
-
-        const suffix = quality === 'sketchy' ? '  (SKETCHY)' : '';
-        showTrick(`${halfTurns * 180}° SPIN  +${trickScore}${suffix}`);
+    if (points > 0) {
+        // Bonus for big air
+        points += Math.round(Math.max(0, trick.airTime - 1) * 60);
+        showTrick(award(parts.join(' '), points, quality === 'sketchy'));
     } else if (quality === 'sketchy') {
         showTrick('SKETCHY LANDING');
     }
 
     return quality;
+}
+
+// Rails and boxes (called when a slide ends)
+export function scoreSlide(name: string, metres: number, clean: boolean) {
+    const points = 100 + Math.round(metres * 25);
+    showTrick(award(`${name} ${Math.round(metres)} M`, points, !clean));
+}
+
+// Called when a run ends (restart or finish): remember the best score
+export function endRun() {
+    if (runScore > bestScore) {
+        bestScore = runScore;
+        localStorage.setItem(BEST_KEY, String(bestScore));
+        if (runScore > 0) showTrick(`NEW BEST: ${runScore}`, 3);
+    }
+    runScore = 0;
+    comboCount = 0;
+    refreshScore();
 }

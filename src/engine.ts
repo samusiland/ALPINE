@@ -21,41 +21,51 @@ window.addEventListener('resize', () => app.resizeCanvas());
 
 // --------------------------------------------------
 // SCENE LIGHTING
+// The sky (sky.ts) lights the world softly from every direction; the
+// sun adds strong direct light and shadows. Brightness values are
+// "real-world-like" (the sun is much brighter than the sky) and the
+// camera's tone mapping (postEffects.ts) turns them into screen colours.
 // --------------------------------------------------
 
+// Only used until the sky lighting is ready
 app.scene.ambientLight = new pc.Color(0.48, 0.55, 0.68);
-
-// Sky colour behind everything
-const skyColor = new pc.Color(0.55, 0.72, 0.88);
+app.scene.exposure = 0.72;
 
 export const cameraEntity = new pc.Entity('Main Camera');
 cameraEntity.addComponent('camera', {
-    clearColor: skyColor,
+    clearColor: new pc.Color(0.55, 0.72, 0.88),
     fov: 65,
     nearClip: 0.3,
     farClip: 14000      // far enough to see the distant peaks
 });
 
-// Distance haze: far-away mountains fade into the sky colour,
-// which makes the world feel huge
-app.scene.fog.type = pc.FOG_LINEAR;
-app.scene.fog.color = new pc.Color(0.70, 0.80, 0.90);
-app.scene.fog.start = 300;
-app.scene.fog.end = 11000;
+// Aerial perspective: far-away mountains fade into the bright blue
+// haze of the horizon, which makes the world feel huge
+app.scene.fog.type = pc.FOG_EXP;
+app.scene.fog.color = new pc.Color(0.66, 0.77, 0.91);
+app.scene.fog.density = 0.00011;
 app.root.addChild(cameraEntity);
 
 // Sunlight
-const sun = new pc.Entity('Sun');
+export const sun = new pc.Entity('Sun');
 
 sun.addComponent('light', {
     type: 'directional',
-    color: new pc.Color(1, 0.95, 0.85),
-    intensity: 1.5,
+    color: new pc.Color(1, 0.96, 0.9),
+    intensity: 3.2,
     castShadows: true,
+    shadowType: pc.SHADOW_PCF5_32F,   // soft shadow edges
     shadowResolution: 2048,
-    shadowDistance: 500,
-    normalOffsetBias: 0.05
+    // Shadows in 3 bands ("cascades"): very sharp close to the camera,
+    // coarser far away, so near and distant shadows both look right.
+    // (Each band redraws everything that casts shadows, so more bands
+    // cost a lot of speed.)
+    numCascades: 3,
+    cascadeDistribution: 0.7,
+    shadowDistance: 400,
+    shadowBias: 0.15,
+    normalOffsetBias: 0.04
 });
 
-sun.setEulerAngles(45, 25, 0);
+sun.setEulerAngles(58, 25, 0);   // a low winter sun: long shadows
 app.root.addChild(sun);

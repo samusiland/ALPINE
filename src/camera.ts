@@ -1,36 +1,170 @@
 import * as pc from 'playcanvas';
 import { cameraEntity } from './engine';
+import { player } from './player';
 import { skier } from './skier';
+import { surfaceHeight } from './world/heightfield';
+import { settings } from './settings';
+import { UP_SIDE } from './world/liftLine';
 
 // --------------------------------------------------
-// THIRD-PERSON FOLLOW CAMERA
+// THIRD-PERSON CHASE CAMERA
+//
+// - Sits behind the skier and turns with the direction they ski
+// - Pulls back and widens the view at speed, for a sense of speed
+// - Never goes into the snow
+// - Doesn't spin with aerial tricks (it follows the travel direction)
+// - When the menu is open, swings round to show the skier from the front
+// - On the chairlift, watches from beside the chair
 // --------------------------------------------------
 
-const cameraPosition = new pc.Vec3(0, 8, -53);
-const desiredPosition = new pc.Vec3();
+const BASE_DISTANCE = 7.5;      // metres behind the skier
+const SPEED_DISTANCE = 2.5;     // extra distance at top speed
+const BASE_HEIGHT = 2.8;        // metres above the skier
+const LOOK_AHEAD = 6;           // look at a point this far in front of the skier
+const MIN_CLEARANCE = 1.6;      // never closer than this to the snow
+const BASE_FOV = 62;            // field of view (degrees)
+const SPEED_FOV = 10;           // extra field of view at top speed
+const FULL_SPEED = 100 / 3.6;   // speed (m/s) where the speed effects are strongest
+const BODY_HEIGHT = 1.0;        // the skier's position is at the feet; aim at the body
 
-export function initCamera() {
-    cameraEntity.setPosition(cameraPosition);
-    cameraEntity.lookAt(0, 10, -38);
+const TURN_SMOOTHING = 3;       // how quickly the camera swings round
+const HEIGHT_SMOOTHING = 10;    // how quickly it follows up and down
+const SHOWCASE_SMOOTHING = 3;   // how quickly it moves to/from the menu view
+
+let yaw = 0;                    // camera direction in degrees (0 = downhill)
+let focusY = 0;                 // smoothed skier height
+let cameraY = 0;                // smoothed camera height
+let speedAmount = 0;            // 0 = stopped, 1 = full speed
+let showcaseAmount = 0;         // 0 = chase view, 1 = menu view
+let rideAmount = 0;             // 0 = chase view, 1 = chairlift view
+let snapNextFrame = true;
+
+const chasePosition = new pc.Vec3();
+const chaseTarget = new pc.Vec3();
+const showcasePosition = new pc.Vec3();
+const showcaseTarget = new pc.Vec3();
+const ridePosition = new pc.Vec3();
+const rideTarget = new pc.Vec3();
+const finalPosition = new pc.Vec3();
+const finalTarget = new pc.Vec3();
+
+// Smoothly move `current` towards `target`; `rate` is how fast (per second)
+function approach(current: number, target: number, rate: number, dt: number): number {
+    return current + (target - current) * Math.min(1, rate * dt);
 }
 
-export function updateCamera(dt: number) {
-    const playerPosition = skier.getPosition();
+// Difference between two angles, always the short way round (-180..180)
+function angleDifference(from: number, to: number): number {
+    return ((to - from + 540) % 360) - 180;
+}
 
-    desiredPosition.set(
-        playerPosition.x,
-        playerPosition.y + 6,
-        playerPosition.z - 12
+function easeInOut(t: number): number {
+    return t * t * (3 - 2 * t);
+}
+
+// Jump straight to the right place next frame (after a restart)
+export function snapCamera() {
+    snapNextFrame = true;
+}
+
+export function initCamera() {
+    snapCamera();
+    updateCamera(0, false);
+}
+
+export function updateCamera(dt: number, menuOpen: boolean) {
+    const feet = skier.getPosition();
+    const bodyY = feet.y + BODY_HEIGHT;
+
+    if (snapNextFrame) {
+        yaw = player.heading;
+        focusY = bodyY;
+        cameraY = bodyY + BASE_HEIGHT;
+        speedAmount = Math.min(1, player.speed / FULL_SPEED);
+        rideAmount = player.riding ? 1 : 0;
+        snapNextFrame = false;
+    }
+
+    // ---------- CHASE VIEW ----------
+    yaw += angleDifference(yaw, player.heading) * Math.min(1, TURN_SMOOTHING * dt);
+    focusY = approach(focusY, bodyY, HEIGHT_SMOOTHING, dt);
+    speedAmount = approach(speedAmount, Math.min(1, player.speed / FULL_SPEED), 2, dt);
+
+    const yawRadians = yaw * Math.PI / 180;
+    const forwardX = Math.sin(yawRadians);
+    const forwardZ = Math.cos(yawRadians);
+
+    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount) * settings.cameraDistance;
+    const height = (BASE_HEIGHT + 0.5 * speedAmount) * settings.cameraDistance;
+
+    const x = player.x - forwardX * distance;
+    const z = player.z - forwardZ * distance;
+
+    // Stay above the snow behind the skier (it's uphill, so it can be high)
+    const wantedY = Math.max(focusY + height, surfaceHeight(x, z) + MIN_CLEARANCE);
+    cameraY = dt === 0 ? wantedY : approach(cameraY, wantedY, HEIGHT_SMOOTHING, dt);
+    cameraY = Math.max(cameraY, surfaceHeight(x, z) + MIN_CLEARANCE);
+
+    chasePosition.set(x, cameraY, z);
+    chaseTarget.set(
+        player.x + forwardX * LOOK_AHEAD,
+        focusY + 0.3,
+        player.z + forwardZ * LOOK_AHEAD
     );
 
-    // Smoothly move camera towards the skier
-    const followAmount = Math.min(1, dt * 5);
-    cameraPosition.lerp(cameraPosition, desiredPosition, followAmount);
+    // ---------- CHAIRLIFT VIEW ----------
+    // Beside and a little behind the chair, on the outside of the lift
+    const travel = player.heading * Math.PI / 180;
+    const travelX = Math.sin(travel);
+    const travelZ = Math.cos(travel);
+    const outsideX = Math.cos(travel) * -UP_SIDE;
+    const outsideZ = -Math.sin(travel) * -UP_SIDE;
 
-    cameraEntity.setPosition(cameraPosition);
-    cameraEntity.lookAt(
-        playerPosition.x,
-        playerPosition.y + 0.6,
-        playerPosition.z + 2
+    ridePosition.set(
+        feet.x + outsideX * 4.5 - travelX * 4,
+        feet.y + 2.4,
+        feet.z + outsideZ * 4.5 - travelZ * 4
     );
+    rideTarget.set(feet.x + travelX * 5, feet.y + 0.9, feet.z + travelZ * 5);
+
+    rideAmount = approach(rideAmount, player.riding ? 1 : 0, 2.5, dt === 0 ? 1 : dt);
+    const rideBlend = easeInOut(rideAmount);
+    chasePosition.lerp(chasePosition, ridePosition, rideBlend);
+    chaseTarget.lerp(chaseTarget, rideTarget, rideBlend);
+
+    // ---------- MENU (SHOWCASE) VIEW ----------
+    // In front of the skier, slightly to one side, looking at them
+    const facing = (player.heading + player.landedRotation + player.airRotation) * Math.PI / 180;
+    const frontX = Math.sin(facing);
+    const frontZ = Math.cos(facing);
+    const sideX = Math.cos(facing);
+    const sideZ = -Math.sin(facing);
+
+    const showcaseX = feet.x + frontX * 5.2 + sideX * 1.2;
+    const showcaseZ = feet.z + frontZ * 5.2 + sideZ * 1.2;
+
+    showcasePosition.set(
+        showcaseX,
+        Math.max(bodyY + 0.4, surfaceHeight(showcaseX, showcaseZ) + 0.8),
+        showcaseZ
+    );
+    // Aim a little to the side so the skier appears to the right of the menu
+    showcaseTarget.set(
+        feet.x - sideX * 1.8,
+        bodyY,
+        feet.z - sideZ * 1.8
+    );
+
+    showcaseAmount = approach(showcaseAmount, menuOpen ? 1 : 0, SHOWCASE_SMOOTHING, dt === 0 ? 1 : dt);
+    const blend = easeInOut(showcaseAmount);
+
+    // ---------- COMBINE ----------
+    finalPosition.lerp(chasePosition, showcasePosition, blend);
+    finalTarget.lerp(chaseTarget, showcaseTarget, blend);
+
+    cameraEntity.setPosition(finalPosition);
+    cameraEntity.lookAt(finalTarget);
+
+    // Wider view at speed makes it feel faster
+    cameraEntity.camera!.fov = BASE_FOV + SPEED_FOV * speedAmount * (1 - blend) - 12 * blend;
 }

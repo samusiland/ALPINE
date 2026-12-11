@@ -1,6 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
 import { vertexColorMaterial } from './materials';
+import { createTrees, type TreePlacement } from './trees';
 import { MeshBuilder } from './meshBuilder';
 import type { RGB } from './meshBuilder';
 import { SimplexNoise } from './world/noise';
@@ -9,8 +10,11 @@ import {
     pisteCenterX,
     pisteHalfWidth,
     smoothStep,
+    RUN_START_Z,
     RUN_END_Z
 } from './world/heightfield';
+import { distanceFromLiftLine, LIFT_LENGTH, HAS_LIFT } from './world/liftLine';
+import { activeMap } from './world/maps';
 
 // --------------------------------------------------
 // FORESTS AND PISTE MARKERS
@@ -23,7 +27,6 @@ import {
 const TREE_SPACING = 6.5;        // average gap between trees in a forest
 const FOREST_REACH = 380;        // how far from the piste the forests go
 const TREELINE_HEIGHT = 120;     // no trees above this height (the summit)
-const TREE_CHUNK_LENGTH = 250;   // trees are grouped in 250 m bands
 const TRUNK_RADIUS = 0.22;
 
 const forestNoise = new SimplexNoise(777);
@@ -33,32 +36,6 @@ let randomSeed = 12345;
 function random(): number {
     randomSeed = (randomSeed * 1664525 + 1013904223) >>> 0;
     return randomSeed / 4294967296;
-}
-
-// ---------- THE TREE MODEL ----------
-
-function buildTreeMesh(): pc.Mesh {
-    const builder = new MeshBuilder();
-
-    const bark: RGB = [66, 46, 32];
-    const needles: RGB = [20, 50, 34];
-    const snowyNeedles: RGB = [120, 142, 136];   // light tips look snow-dusted
-
-    builder.addCylinder(0, 0, 0, TRUNK_RADIUS, 2.2, 6, bark);
-
-    // Stacked cones make the classic alpine spruce shape
-    const layers = [
-        { y: 1.2, radius: 2.3, height: 3.6 },
-        { y: 2.8, radius: 1.85, height: 3.2 },
-        { y: 4.3, radius: 1.4, height: 2.9 },
-        { y: 5.7, radius: 0.9, height: 2.6 }
-    ];
-
-    for (const layer of layers) {
-        builder.addCone(0, layer.y, 0, layer.radius, layer.height, 9, needles, snowyNeedles);
-    }
-
-    return builder.toMesh(app.graphicsDevice);
 }
 
 // ---------- TREE COLLISION ----------
@@ -76,6 +53,11 @@ const collisionGrid = new Map<string, TreeTrunk[]>();
 
 function cellKey(cellX: number, cellZ: number): string {
     return `${cellX},${cellZ}`;
+}
+
+// Other solid things the skier can hit (e.g. chairlift towers)
+export function addObstacle(x: number, z: number, radius: number) {
+    addCollisionTree({ x, z, radius });
 }
 
 function addCollisionTree(tree: TreeTrunk) {
@@ -116,14 +98,9 @@ function steepness(x: number, z: number): number {
 }
 
 function createForests() {
-    const treeMesh = buildTreeMesh();
-    const chunks = new Map<number, number[]>();   // chunk number -> list of matrices
-    const matrix = new pc.Mat4();
-    const position = new pc.Vec3();
-    const rotation = new pc.Quat();
-    const scale = new pc.Vec3();
+    const trees: TreePlacement[] = [];
 
-    for (let row = -260; row < RUN_END_Z + 100; row += TREE_SPACING) {
+    for (let row = RUN_START_Z - 220; row < RUN_END_Z + 100; row += TREE_SPACING) {
         const rowCenter = pisteCenterX(row);
 
         for (let offset = -FOREST_REACH; offset <= FOREST_REACH; offset += TREE_SPACING) {
@@ -137,8 +114,12 @@ function createForests() {
             // Keep the piste clear
             if (distance < halfWidth + 4) continue;
 
+            // Keep a clear corridor under the chairlift, and room for its stations
+            const lift = distanceFromLiftLine(x, z);
+            if (HAS_LIFT && Math.abs(lift.side) < 11 && lift.along > -40 && lift.along < LIFT_LENGTH + 40) continue;
+
             // Forest density varies, leaving natural clearings
-            let density = 0.55 + 0.6 * forestNoise.fractal(x * 0.004, z * 0.004, 3);
+            let density = (0.55 + 0.6 * forestNoise.fractal(x * 0.004, z * 0.004, 3)) * activeMap.forestDensity;
 
             // Thinner right at the piste edge, and further away
             if (distance < halfWidth + 14) density *= 0.55;
@@ -152,21 +133,13 @@ function createForests() {
             if (y > TREELINE_HEIGHT) continue;
             if (steepness(x, z) > 0.75) continue;
 
-            const size = 0.6 + random() * 0.9;
+            // Natural mix of ages: mostly mature trees, some young ones
+            // and the odd giant
+            const age = random();
+            const size = age < 0.15 ? 0.3 + random() * 0.3 : age > 0.93 ? 1.4 + random() * 0.3 : 0.7 + random() * 0.65;
             const stretch = 0.85 + random() * 0.35;
 
-            position.set(x, y - 0.3, z);
-            rotation.setFromEulerAngles(0, random() * 360, 0);
-            scale.set(size, size * stretch, size);
-            matrix.setTRS(position, rotation, scale);
-
-            const chunk = Math.floor(z / TREE_CHUNK_LENGTH);
-            let list = chunks.get(chunk);
-            if (!list) {
-                list = [];
-                chunks.set(chunk, list);
-            }
-            for (let i = 0; i < 16; i++) list.push(matrix.data[i]);
+            trees.push({ x, y: y - 0.2, z, size, stretch, angle: random() * 360, variant: random() < 0.7 ? 0 : 1 });
 
             // Only trees the skier can realistically reach need collision
             if (distance < halfWidth + 80) {
@@ -175,38 +148,8 @@ function createForests() {
         }
     }
 
-    let totalTrees = 0;
-
-    for (const [chunk, matrices] of chunks) {
-        const count = matrices.length / 16;
-        totalTrees += count;
-
-        const vertexBuffer = new pc.VertexBuffer(
-            app.graphicsDevice,
-            pc.VertexFormat.getDefaultInstancingFormat(app.graphicsDevice),
-            count,
-            { data: new Float32Array(matrices) }
-        );
-
-        const meshInstance = new pc.MeshInstance(treeMesh, vertexColorMaterial);
-        meshInstance.setInstancing(vertexBuffer, true);
-
-        const entity = new pc.Entity(`Forest ${chunk}`);
-        entity.addComponent('render', {
-            meshInstances: [meshInstance],
-            castShadows: true
-        });
-
-        // A box around all the trees in this band, used to skip it when off-screen
-        const zCentre = (chunk + 0.5) * TREE_CHUNK_LENGTH;
-        const xCentre = pisteCenterX(zCentre);
-        entity.render!.customAabb = new pc.BoundingBox(
-            new pc.Vec3(xCentre, surfaceHeight(xCentre, zCentre), zCentre),
-            new pc.Vec3(FOREST_REACH + 150, 400, TREE_CHUNK_LENGTH / 2 + 20)
-        );
-
-        app.root.addChild(entity);
-    }
+    createTrees(trees);
+    const totalTrees = trees.length;
 
     console.log(`ALPINE: planted ${totalTrees} trees`);
 }
@@ -222,7 +165,7 @@ function createPisteMarkers() {
     const orange: RGB = [255, 120, 10];
     const builder = new MeshBuilder();
 
-    for (let z = -30; z <= RUN_END_Z; z += MARKER_SPACING) {
+    for (let z = RUN_START_Z + 10; z <= RUN_END_Z; z += MARKER_SPACING) {
         const centerX = pisteCenterX(z);
         const halfWidth = pisteHalfWidth(z) + 1.2;
 

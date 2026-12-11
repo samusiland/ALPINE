@@ -13,19 +13,24 @@ if (!appElement) {
 appElement.innerHTML = `
     <canvas id="gameCanvas"></canvas>
     <div id="hud">
+        <div class="screen-fade" id="fade"></div>
         <div class="logo">ALPINE<span>.</span></div>
-        <div class="speed-panel">
+        <div class="speed-panel" id="speedPanel">
             <div class="speed-number" id="speed">0</div>
             <div class="speed-unit">KM/H</div>
         </div>
         <div class="trick-display" id="trick"></div>
         <div class="score-display" id="score"></div>
+        <div class="hint-display" id="hint"></div>
         <div class="instructions">
             W / ↑ &nbsp; TUCK / PUSH<br>
             S / ↓ &nbsp; BRAKE (+ TURN = HOCKEY STOP)<br>
-            A D / ← → &nbsp; TURN · SPIN IN AIR<br>
-            SPACE &nbsp; JUMP<br>
-            R &nbsp; RESTART RUN
+            A D / ← → &nbsp; TURN<br>
+            SPACE &nbsp; HOLD TO LOAD, RELEASE TO JUMP<br>
+            IN THE AIR: &nbsp; A D SPIN · W FRONTFLIP · S BACKFLIP · SHIFT GRAB<br>
+            E &nbsp; RIDE THE CHAIRLIFT (E AGAIN TO SKIP THE RIDE)<br>
+            R &nbsp; RESTART RUN<br>
+            ESC &nbsp; MENU
         </div>
         <div class="status">MOUNTAIN RUN &nbsp; • &nbsp; PROTOTYPE 01</div>
     </div>
@@ -35,12 +40,22 @@ appElement.innerHTML = `
 export const canvas = document.querySelector<HTMLCanvasElement>('#gameCanvas')!;
 
 const speedDisplay = document.querySelector<HTMLDivElement>('#speed')!;
+const speedPanel = document.querySelector<HTMLDivElement>('#speedPanel')!;
+const fadeLayer = document.querySelector<HTMLDivElement>('#fade')!;
 const trickDisplay = document.querySelector<HTMLDivElement>('#trick')!;
 const scoreDisplay = document.querySelector<HTMLDivElement>('#score')!;
 
 // speed is in metres per second; the display shows km/h
-export function showSpeed(speed: number) {
+// (hidden while riding the lift: the chair's speed isn't skiing speed)
+export function showSpeed(speed: number, visible = true) {
+    speedPanel.style.visibility = visible ? 'visible' : 'hidden';
     speedDisplay.textContent = Math.round(speed * 3.6).toString();
+}
+
+// Darkens the whole screen: 0 = normal, 1 = fully black
+export function setFade(amount: number) {
+    const opacity = Math.max(0, Math.min(1, amount)).toFixed(3);
+    if (fadeLayer.style.opacity !== opacity) fadeLayer.style.opacity = opacity;
 }
 
 let trickClearTimer: number | undefined;
@@ -55,6 +70,15 @@ export function showTrick(text: string, seconds: number = 2.5) {
     }, seconds * 1000);
 }
 
-export function showScore(totalScore: number) {
-    scoreDisplay.textContent = `TOTAL SCORE: ${totalScore}`;
+const hintDisplay = document.querySelector<HTMLDivElement>('#hint')!;
+
+// A message that stays on screen while it applies (empty text hides it)
+export function showHint(text: string) {
+    if (hintDisplay.textContent !== text) hintDisplay.textContent = text;
+}
+
+export function showScore(runScore: number, bestScore: number) {
+    scoreDisplay.textContent = runScore > 0 || bestScore > 0
+        ? `SCORE ${runScore}   ·   BEST ${bestScore}`
+        : '';
 }

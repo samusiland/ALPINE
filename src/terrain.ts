@@ -1,11 +1,14 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
 import { snowMaterial, mountainMaterial } from './materials';
+import { SimplexNoise } from './world/noise';
 import {
     surfaceHeight,
     pisteCenterX,
     pisteHalfWidth,
-    smoothStep
+    smoothStep,
+    RUN_START_Z,
+    RUN_END_Z
 } from './world/heightfield';
 
 // --------------------------------------------------
@@ -24,29 +27,40 @@ import {
 // --------------------------------------------------
 
 // Piste strip
-const STRIP_START_Z = -200;
-const STRIP_END_Z = 3000;
+const STRIP_START_Z = RUN_START_Z - 160;
+const STRIP_END_Z = RUN_END_Z + 400;
 const STRIP_ROW_SPACING = 1;
-const STRIP_COLUMNS = 140;
 const STRIP_MARGIN = 30;          // how far the strip reaches beyond the piste edge
+const GROOMED_EDGE = 2;           // the groomer goes this far past the piste's half-width
+const MARGIN_COLUMNS = 20;        // columns of powder on each side
+const PISTE_COLUMNS = 110;        // columns of groomed snow
+const STRIP_COLUMNS = 2 * MARGIN_COLUMNS + PISTE_COLUMNS;
 const STRIP_CHUNK_ROWS = 160;
-const SKIRT_DEPTH = 3;            // hidden "curtain" along the strip edges to hide gaps
+const SKIRT_DEPTH = 1.2;          // the strip's outer edge slopes down under the mountain layer
+const SKIRT_REACH = 6;            // ...over this many metres, following the terrain
 
 // Mountain grid
 const MOUNTAIN_MIN_X = -1300;
 const MOUNTAIN_MAX_X = 1300;
-const MOUNTAIN_MIN_Z = -900;
-const MOUNTAIN_MAX_Z = 3500;
 const MOUNTAIN_SPACING = 8;
+// (rounded to whole grid cells)
+const MOUNTAIN_MIN_Z = Math.floor((RUN_START_Z - 860) / MOUNTAIN_SPACING) * MOUNTAIN_SPACING;
+const MOUNTAIN_MAX_Z = Math.ceil((RUN_END_Z + 600) / MOUNTAIN_SPACING) * MOUNTAIN_SPACING;
 const MOUNTAIN_CHUNK_CELLS = 64;
 
 // Backdrop grid
 const BACKDROP_SIZE = 9000;
-const BACKDROP_SPACING = 150;
+const BACKDROP_SPACING = 60;
 
 // Colours (0–255)
 const SNOW_COLOR = [255, 255, 255];
-const ROCK_COLOR = [92, 90, 92];
+// Vertex colours are "linear" (light intensity), not screen colours:
+// 24 here shows on screen like about 84 would, a weathered grey
+const ROCK_COLOR = [24, 21, 19];        // weathered limestone/gneiss grey
+const DARK_ROCK_COLOR = [10, 9, 9];     // shaded gullies and wet rock
+
+// Breaks the rock up into outcrops and bands instead of a smooth fade
+const rockNoise = new SimplexNoise(5150);
 
 // ---------- SHARED HELPERS ----------
 
@@ -88,16 +102,23 @@ function buildGrid(
 
 // Builds a renderable mesh from a grid: positions, lighting normals,
 // texture coordinates and colours (snow or rock depending on steepness)
+//
+// firstColumn/lastColumn: build only part of the grid (used to split the
+// piste strip into groomed and powder parts that share their edges).
 function gridToMesh(
     grid: GridData,
     uvAt: (x: number, z: number) => [number, number],
-    adjustHeight?: (x: number, y: number, z: number) => number
+    adjustHeight?: (x: number, y: number, z: number) => number,
+    firstColumn = 0,
+    lastColumn = grid.columns - 1
 ): pc.Mesh {
-    const { columns, rows } = grid;
+    const { rows } = grid;
+    const columns = lastColumn - firstColumn + 1;
     const vertexCount = columns * rows;
 
     const positions = new Float32Array(vertexCount * 3);
     const normals = new Float32Array(vertexCount * 3);
+    const tangents = new Float32Array(vertexCount * 4);
     const uvs = new Float32Array(vertexCount * 2);
     const colors = new Uint8Array(vertexCount * 4);
     const p = grid.positions;
@@ -105,7 +126,7 @@ function gridToMesh(
     let v = 0;
 
     for (let row = 0; row < rows; row++) {
-        for (let column = 0; column < columns; column++) {
+        for (let column = firstColumn; column <= lastColumn; column++) {
             const i = gridIndex(grid, column, row);
             const left = gridIndex(grid, column - 1, row);
             const right = gridIndex(grid, column + 1, row);
@@ -136,15 +157,38 @@ function gridToMesh(
             normals[v * 3 + 1] = ny;
             normals[v * 3 + 2] = nz;
 
+            // Tangent: the "across" direction along the surface. The normal
+            // maps need it to know which way the texture's ridges run.
+            const along = ax * nx + ay * ny + az * nz;
+            let tx = ax - nx * along, ty = ay - ny * along, tz = az - nz * along;
+            const tangentLength = Math.hypot(tx, ty, tz) || 1;
+            tx /= tangentLength; ty /= tangentLength; tz /= tangentLength;
+
+            // Which way the texture's v direction goes (sign of the bitangent)
+            const bitangentDot = (ny * tz - nz * ty) * bx + (nz * tx - nx * tz) * by + (nx * ty - ny * tx) * bz;
+
+            tangents[v * 4] = tx;
+            tangents[v * 4 + 1] = ty;
+            tangents[v * 4 + 2] = tz;
+            tangents[v * 4 + 3] = bitangentDot >= 0 ? 1 : -1;
+
             const [u, w] = uvAt(x, z);
             uvs[v * 2] = u;
             uvs[v * 2 + 1] = w;
 
             // Snow can't stick to very steep slopes: show rock there
-            const rock = smoothStep((0.8 - ny) / 0.12);
-            colors[v * 4] = SNOW_COLOR[0] + (ROCK_COLOR[0] - SNOW_COLOR[0]) * rock;
-            colors[v * 4 + 1] = SNOW_COLOR[1] + (ROCK_COLOR[1] - SNOW_COLOR[1]) * rock;
-            colors[v * 4 + 2] = SNOW_COLOR[2] + (ROCK_COLOR[2] - SNOW_COLOR[2]) * rock;
+            // (only well away from the piste: the banks beside the run stay snowy)
+            const distanceFromRun = Math.abs(x - pisteCenterX(z));
+            // Snow sticks up to about 35-40°; noise moves that limit around so
+            // rock appears as outcrops and bands, like a real mountain face
+            const patchiness = rockNoise.fractal(x * 0.004, z * 0.004, 4);
+            const steepLimit = 0.8 + 0.08 * patchiness;     // patchiness is -1..1
+            const rock = smoothStep((steepLimit - ny) / 0.09) * smoothStep((distanceFromRun - 120) / 100);
+            const darkness = smoothStep((rockNoise.noise(x * 0.012, z * 0.012) + 0.2) / 0.8);
+            for (let channel = 0; channel < 3; channel++) {
+                const rockColor = ROCK_COLOR[channel] + (DARK_ROCK_COLOR[channel] - ROCK_COLOR[channel]) * darkness;
+                colors[v * 4 + channel] = SNOW_COLOR[channel] + (rockColor - SNOW_COLOR[channel]) * rock;
+            }
             colors[v * 4 + 3] = 255;
 
             v++;
@@ -170,6 +214,7 @@ function gridToMesh(
     const mesh = new pc.Mesh(app.graphicsDevice);
     mesh.setPositions(positions);
     mesh.setNormals(normals);
+    mesh.setVertexStream(pc.SEMANTIC_TANGENT, tangents, 4);
     mesh.setUvs(0, uvs);
     mesh.setColors32(colors);
     mesh.setIndices(indices);
@@ -191,34 +236,66 @@ function addTerrainEntity(name: string, mesh: pc.Mesh, material: pc.Material, ca
 
 // ---------- 1. PISTE STRIP ----------
 
+// Distance from the piste centre for each strip column.
+// Columns are packed more tightly on the groomed piste than in the powder.
+function stripOffset(across: number, halfWidth: number): number {
+    const groomedHalf = halfWidth + GROOMED_EDGE;
+    const outer = halfWidth + STRIP_MARGIN;
+
+    if (across <= MARGIN_COLUMNS) {
+        return -outer + (across / MARGIN_COLUMNS) * (outer - groomedHalf);
+    }
+
+    if (across <= MARGIN_COLUMNS + PISTE_COLUMNS) {
+        return -groomedHalf + ((across - MARGIN_COLUMNS) / PISTE_COLUMNS) * 2 * groomedHalf;
+    }
+
+    return groomedHalf + ((across - MARGIN_COLUMNS - PISTE_COLUMNS) / MARGIN_COLUMNS) * (outer - groomedHalf);
+}
+
 function createPisteStrip() {
     const totalRows = Math.round((STRIP_END_Z - STRIP_START_Z) / STRIP_ROW_SPACING);
 
-    // Columns 0 and the last one are the hidden skirt
+    // Grid columns: 0 = left skirt, 1..STRIP_COLUMNS+1 = surface, last = right skirt
     const columns = STRIP_COLUMNS + 3;
+    const firstGroomed = 1 + MARGIN_COLUMNS;
+    const lastGroomed = 1 + MARGIN_COLUMNS + PISTE_COLUMNS;
 
     for (let firstRow = 0; firstRow < totalRows; firstRow += STRIP_CHUNK_ROWS) {
         const rows = Math.min(STRIP_CHUNK_ROWS, totalRows - firstRow) + 1;
 
         const grid = buildGrid(columns, rows, (column, row, out) => {
             const z = STRIP_START_Z + (firstRow + row) * STRIP_ROW_SPACING;
-            const centerX = pisteCenterX(z);
-            const halfExtent = pisteHalfWidth(z) + STRIP_MARGIN;
-
             const across = Math.max(0, Math.min(STRIP_COLUMNS, column - 1));
-            const x = centerX - halfExtent + (across / STRIP_COLUMNS) * 2 * halfExtent;
+            let x = pisteCenterX(z) + stripOffset(across, pisteHalfWidth(z));
 
-            const isSkirt = column <= 0 || column >= columns - 1;
+            // The outermost columns slope gently down and outwards, following
+            // the terrain, so any gap to the mountain layer looks like snow
+            const skirtSide = column <= 0 ? -1 : column >= columns - 1 ? 1 : 0;
+            x += skirtSide * SKIRT_REACH;
 
             out[0] = x;
-            out[1] = surfaceHeight(x, z) - (isSkirt ? SKIRT_DEPTH : 0);
+            out[1] = surfaceHeight(x, z) - (skirtSide !== 0 ? SKIRT_DEPTH : 0);
             out[2] = z;
         });
 
-        // Texture follows the piste, so groomer lines run down the run
-        const mesh = gridToMesh(grid, (x, z) => [(x - pisteCenterX(z)) / 12, z / 12]);
+        // Groomed middle: one corduroy texture tile = one 4 m groomer pass,
+        // following the piste so the lines run down the run
+        const groomed = gridToMesh(
+            grid,
+            (x, z) => [(x - pisteCenterX(z)) / 4, z / 4],
+            undefined,
+            firstGroomed,
+            lastGroomed
+        );
+        addTerrainEntity(`Piste ${firstRow}`, groomed, snowMaterial, true);
 
-        addTerrainEntity(`Piste Strip ${firstRow}`, mesh, snowMaterial, true);
+        // Powder on each side (including the hidden skirts)
+        const powderUv = (x: number, z: number): [number, number] => [x / 8, z / 8];
+        const left = gridToMesh(grid, powderUv, undefined, 0, firstGroomed);
+        const right = gridToMesh(grid, powderUv, undefined, lastGroomed, columns - 1);
+        addTerrainEntity(`Piste Edge L ${firstRow}`, left, mountainMaterial, false);
+        addTerrainEntity(`Piste Edge R ${firstRow}`, right, mountainMaterial, false);
     }
 }
 
@@ -251,7 +328,7 @@ function createMountain() {
                 out[2] = z;
             });
 
-            const mesh = gridToMesh(grid, (x, z) => [x / 24, z / 24], hideUnderStrip);
+            const mesh = gridToMesh(grid, (x, z) => [x / 8, z / 8], hideUnderStrip);
             addTerrainEntity(`Mountain ${chunkX}-${chunkZ}`, mesh, mountainMaterial, false);
         }
     }

@@ -1,0 +1,498 @@
+import * as pc from 'playcanvas';
+import { sun } from './engine';
+import { clearKeys } from './input';
+import { settings, saveSettings } from './settings';
+import type { Outfit, ShadowQuality, Weather } from './settings';
+import { WEATHERS, applyWeather } from './weather';
+import { MAPS, activeMap } from './world/maps';
+import {
+    jacketMaterial,
+    pantsMaterial,
+    helmetMaterial,
+    goggleMaterial,
+    skiMaterial,
+    gloveMaterial,
+    poleMaterial
+} from './materials';
+
+// --------------------------------------------------
+// PAUSE MENU (press ESC)
+//
+// Pauses the game and lets you change the map, weather, the skier's
+// outfit and settings. Changes are applied immediately and saved in the
+// browser. The outfit colours have their own page inside the menu.
+// --------------------------------------------------
+
+// Colour choices for each part of the outfit
+const OUTFIT_OPTIONS: { key: keyof Outfit; label: string; colors: string[] }[] = [
+    {
+        key: 'jacket',
+        label: 'Jacket',
+        colors: ['#d91f0f', '#1d4fbf', '#141414', '#f2f2f2', '#f2c014', '#2f7d3a', '#f26a0f', '#6a2fa8']
+    },
+    {
+        key: 'pants',
+        label: 'Pants',
+        colors: ['#141f30', '#141414', '#5a5f66', '#f2f2f2', '#a3170c', '#4b5a2a', '#1d4fbf']
+    },
+    {
+        key: 'helmet',
+        label: 'Helmet',
+        colors: ['#141f29', '#f2f2f2', '#a3170c', '#1d4fbf', '#f2c014', '#8a8f96']
+    },
+    {
+        key: 'goggles',
+        label: 'Goggle lens',
+        colors: ['#0d598c', '#e08a12', '#8a2fb8', '#b8c0c8', '#1f8a4a', '#c21f5a']
+    },
+    {
+        key: 'skis',
+        label: 'Skis',
+        colors: ['#f2b814', '#d91f0f', '#f2f2f2', '#141414', '#1d4fbf', '#2fbf6a']
+    },
+    {
+        key: 'gloves',
+        label: 'Gloves',
+        colors: ['#141414', '#f2f2f2', '#d91f0f', '#1d4fbf', '#f2c014', '#6b4a2f']
+    },
+    {
+        key: 'poles',
+        label: 'Poles',
+        colors: ['#8a8f96', '#141414', '#f2f2f2', '#d91f0f', '#1d4fbf', '#f2b814']
+    }
+];
+
+const OUTFIT_MATERIALS: Record<keyof Outfit, pc.StandardMaterial> = {
+    jacket: jacketMaterial,
+    pants: pantsMaterial,
+    helmet: helmetMaterial,
+    goggles: goggleMaterial,
+    skis: skiMaterial,
+    gloves: gloveMaterial,
+    poles: poleMaterial
+};
+
+// ---------- WEATHER ICONS ----------
+// Small drawings (SVG) for the weather cards. Coordinates are in a
+// 64 x 48 box; the card scales them.
+
+const CLOUD = 'M19 38 H45 A8.5 8.5 0 0 0 46.5 21.2 A12 12 0 0 0 24 18.5 A10 10 0 0 0 19 38 Z';
+
+function sunShape(x: number, y: number, radius: number, rays: number): string {
+    let lines = '';
+    for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const c = Math.cos(angle), s = Math.sin(angle);
+        lines += `<line x1="${x + c * (radius + 3.5)}" y1="${y + s * (radius + 3.5)}" x2="${x + c * (radius + 3.5 + rays)}" y2="${y + s * (radius + 3.5 + rays)}"/>`;
+    }
+    return `
+        <circle cx="${x}" cy="${y}" r="${radius + 6}" fill="url(#sunGlow)" stroke="none"/>
+        <g stroke="#ffd24a" stroke-width="2.6" stroke-linecap="round">${lines}</g>
+        <circle cx="${x}" cy="${y}" r="${radius}" fill="url(#sunFill)"/>`;
+}
+
+// A six-armed snowflake
+function flake(x: number, y: number, size: number): string {
+    let arms = '';
+    for (let i = 0; i < 3; i++) {
+        const angle = i * Math.PI / 3 + Math.PI / 2;
+        const c = Math.cos(angle) * size, s = Math.sin(angle) * size;
+        arms += `<line x1="${x - c}" y1="${y - s}" x2="${x + c}" y2="${y + s}"/>`;
+    }
+    return `<g stroke="#fff" stroke-width="1.6" stroke-linecap="round">${arms}</g>`;
+}
+
+const ICON_DEFS = `
+    <defs>
+        <radialGradient id="sunFill" cx="40%" cy="35%" r="70%">
+            <stop offset="0" stop-color="#fff6c4"/><stop offset="0.55" stop-color="#ffd84d"/><stop offset="1" stop-color="#f5a623"/>
+        </radialGradient>
+        <radialGradient id="sunGlow">
+            <stop offset="0" stop-color="#fff3b0" stop-opacity="0.55"/><stop offset="1" stop-color="#fff3b0" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="cloudWhite" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe7f1"/>
+        </linearGradient>
+        <linearGradient id="cloudGrey" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#f4f6f9"/><stop offset="1" stop-color="#aeb8c5"/>
+        </linearGradient>
+    </defs>`;
+
+function icon(body: string): string {
+    return `<svg viewBox="0 0 64 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${ICON_DEFS}${body}</svg>`;
+}
+
+const WEATHER_ICONS: Record<Weather, string> = {
+    clear: icon(sunShape(32, 24, 9, 5)),
+    cloudy: icon(`
+        <g transform="translate(-6 -4)">${sunShape(30, 20, 7.5, 4)}</g>
+        <path d="${CLOUD}" fill="url(#cloudWhite)" transform="translate(2 3)"/>`),
+    snowing: icon(`
+        <path d="${CLOUD}" fill="url(#cloudGrey)" transform="translate(-6 -10)"/>
+        ${flake(20, 36, 3.6)}${flake(32, 41, 3.6)}${flake(44, 35, 3.6)}`),
+    blizzard: icon(`
+        <path d="${CLOUD}" fill="url(#cloudGrey)" transform="translate(-4 -12)"/>
+        <g fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round">
+            <path d="M8 31 H34 a4 4 0 1 0 -4 -4"/>
+            <path d="M14 38 H46 a4.5 4.5 0 1 1 -4.5 4.5"/>
+        </g>
+        ${flake(50, 30, 2.6)}${flake(24, 45, 2.6)}${flake(56, 42, 2.2)}`)
+};
+
+const SHADOW_RESOLUTION: Record<ShadowQuality, number> = {
+    low: 1024,
+    medium: 2048,
+    high: 4096
+};
+
+let menuOpen = false;
+let mapScreenOpen = false;
+let restartHandler: () => void = () => {};
+
+// The game is paused while the menu or the map screen is open
+export function isMenuOpen(): boolean {
+    return menuOpen || mapScreenOpen;
+}
+
+// ---------- MAPS ----------
+// Changing the map rebuilds the whole world, so the page reloads
+// (straight into the game, without showing the map screen again).
+
+const SKIP_MAP_SCREEN = 'alpine.skipMapScreen';
+
+function mapCards(): string {
+    return MAPS.map(map => `
+        <button class="map-card${map.id === activeMap.id ? ' selected' : ''}" data-map="${map.id}">
+            <span class="map-name">${map.name}</span>
+            <span class="map-description">${map.description}</span>
+        </button>
+    `).join('');
+}
+
+function chooseMap(id: string): boolean {
+    if (id === activeMap.id) return false;
+
+    settings.map = id;
+    saveSettings();
+    sessionStorage.setItem(SKIP_MAP_SCREEN, '1');
+    location.reload();
+    return true;
+}
+
+// The screen shown when the game starts
+function initMapScreen() {
+    const screen = document.createElement('div');
+    screen.className = 'menu map-screen';
+    screen.innerHTML = `
+        <div class="menu-panel map-panel">
+            <div class="menu-title">ALPINE<span>.</span></div>
+            <div class="menu-subtitle">CHOOSE YOUR MAP</div>
+            <div class="map-grid">${mapCards()}</div>
+            <div class="menu-footer">CLICK A MAP TO PLAY &nbsp; · &nbsp; ESC IN GAME FOR THE MENU</div>
+        </div>
+    `;
+    document.querySelector('#app')!.appendChild(screen);
+
+    if (sessionStorage.getItem(SKIP_MAP_SCREEN)) {
+        sessionStorage.removeItem(SKIP_MAP_SCREEN);
+        return;
+    }
+
+    mapScreenOpen = true;
+    screen.classList.add('open');
+
+    screen.addEventListener('click', event => {
+        const card = (event.target as HTMLElement).closest<HTMLElement>('.map-card');
+        if (!card) return;
+        if (!chooseMap(card.dataset.map!)) {
+            mapScreenOpen = false;
+            screen.classList.remove('open');
+            clearKeys();
+        }
+    });
+}
+
+// ---------- APPLYING SETTINGS TO THE GAME ----------
+
+function applyOutfit() {
+    for (const key of Object.keys(OUTFIT_MATERIALS) as (keyof Outfit)[]) {
+        const material = OUTFIT_MATERIALS[key];
+        material.diffuse = new pc.Color().fromString(settings.outfit[key]);
+        material.update();
+    }
+}
+
+function applyShadows() {
+    sun.light!.shadowResolution = SHADOW_RESOLUTION[settings.shadowQuality];
+}
+
+function applyControlsVisibility() {
+    const controls = document.querySelector<HTMLDivElement>('.instructions');
+    if (controls) controls.style.display = settings.showControls ? '' : 'none';
+}
+
+function applyAll() {
+    applyWeather();
+    applyOutfit();
+    applyShadows();
+    applyControlsVisibility();
+}
+
+// ---------- BUILDING THE MENU ----------
+
+function buildMenu(): HTMLDivElement {
+    const menu = document.createElement('div');
+    menu.id = 'menu';
+    menu.className = 'menu';
+
+    const weatherCards = WEATHERS.map(weather => `
+        <button class="weather-card weather-${weather.id}" data-weather="${weather.id}">
+            <span class="weather-icon">${WEATHER_ICONS[weather.id]}</span>
+            <span class="weather-name">${weather.name}</span>
+            <span class="weather-description">${weather.description}</span>
+        </button>
+    `).join('');
+
+    const outfitRows = OUTFIT_OPTIONS.map(option => `
+        <div class="menu-row">
+            <div class="menu-label">${option.label}</div>
+            <div class="swatches" data-outfit="${option.key}">
+                ${option.colors.map(color => `
+                    <button class="swatch" data-color="${color}" style="background:${color}" aria-label="${option.label} ${color}"></button>
+                `).join('')}
+            </div>
+        </div>
+    `).join('');
+
+    menu.innerHTML = `
+        <div class="menu-panel">
+          <div class="menu-page" data-page="main">
+            <div class="menu-title">ALPINE<span>.</span></div>
+            <div class="menu-subtitle">PAUSED</div>
+
+            <div class="menu-buttons">
+                <button class="menu-button primary" data-action="resume">RESUME</button>
+                <button class="menu-button" data-action="restart">RESTART RUN</button>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-heading">MAP</div>
+                <div class="map-grid">${mapCards()}</div>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-heading">WEATHER</div>
+                <div class="weather-grid">${weatherCards}</div>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-heading">OUTFIT</div>
+                <button class="outfit-button" data-action="colours">
+                    <span class="outfit-preview"></span>
+                    <span class="outfit-edit">EDIT COLOURS &rsaquo;</span>
+                </button>
+            </div>
+
+            <div class="menu-section">
+                <div class="menu-heading">SETTINGS</div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Top speed</div>
+                    <input type="range" min="60" max="140" step="10" data-setting="maxSpeedKmh">
+                    <div class="menu-value" data-value="maxSpeedKmh"></div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Camera distance</div>
+                    <input type="range" min="0.7" max="1.5" step="0.1" data-setting="cameraDistance">
+                    <div class="menu-value" data-value="cameraDistance"></div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Sound volume</div>
+                    <input type="range" min="0" max="1" step="0.1" data-setting="volume">
+                    <div class="menu-value" data-value="volume"></div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Shadow quality</div>
+                    <div class="segmented" data-choice="shadowQuality">
+                        <button data-option="low">LOW</button>
+                        <button data-option="medium">MEDIUM</button>
+                        <button data-option="high">HIGH</button>
+                    </div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Show controls</div>
+                    <div class="segmented" data-choice="showControls">
+                        <button data-option="true">ON</button>
+                        <button data-option="false">OFF</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="menu-footer">ESC &nbsp; RESUME</div>
+          </div>
+
+          <div class="menu-page" data-page="colours">
+            <button class="back-button" data-action="back">&lsaquo; BACK</button>
+            <div class="menu-title">OUTFIT<span>.</span></div>
+            <div class="menu-subtitle">PICK YOUR COLOURS</div>
+            <div class="menu-section">
+                ${outfitRows}
+            </div>
+            <div class="menu-footer">ESC &nbsp; BACK</div>
+          </div>
+        </div>
+    `;
+
+    return menu;
+}
+
+// Highlights the currently chosen options and shows current values
+function refreshMenu(menu: HTMLDivElement) {
+    menu.querySelectorAll<HTMLButtonElement>('.weather-card').forEach(card => {
+        card.classList.toggle('selected', card.dataset.weather === settings.weather);
+    });
+
+    // Little dots showing the current outfit on the main page
+    menu.querySelector('.outfit-preview')!.innerHTML = OUTFIT_OPTIONS.map(option =>
+        `<span class="outfit-dot" title="${option.label}" style="background:${settings.outfit[option.key]}"></span>`
+    ).join('');
+
+    menu.querySelectorAll<HTMLDivElement>('.swatches').forEach(group => {
+        const key = group.dataset.outfit as keyof Outfit;
+        group.querySelectorAll<HTMLButtonElement>('.swatch').forEach(swatch => {
+            swatch.classList.toggle('selected', swatch.dataset.color === settings.outfit[key]);
+        });
+    });
+
+    const speedSlider = menu.querySelector<HTMLInputElement>('[data-setting="maxSpeedKmh"]')!;
+    speedSlider.value = String(settings.maxSpeedKmh);
+    menu.querySelector('[data-value="maxSpeedKmh"]')!.textContent = `${settings.maxSpeedKmh} km/h`;
+
+    const cameraSlider = menu.querySelector<HTMLInputElement>('[data-setting="cameraDistance"]')!;
+    cameraSlider.value = String(settings.cameraDistance);
+    menu.querySelector('[data-value="cameraDistance"]')!.textContent = `${Math.round(settings.cameraDistance * 100)}%`;
+
+    const volumeSlider = menu.querySelector<HTMLInputElement>('[data-setting="volume"]')!;
+    volumeSlider.value = String(settings.volume);
+    menu.querySelector('[data-value="volume"]')!.textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'OFF';
+
+    menu.querySelectorAll<HTMLButtonElement>('[data-choice="shadowQuality"] button').forEach(button => {
+        button.classList.toggle('selected', button.dataset.option === settings.shadowQuality);
+    });
+
+    menu.querySelectorAll<HTMLButtonElement>('[data-choice="showControls"] button').forEach(button => {
+        button.classList.toggle('selected', button.dataset.option === String(settings.showControls));
+    });
+}
+
+function settingsChanged(menu: HTMLDivElement) {
+    applyAll();
+    saveSettings();
+    refreshMenu(menu);
+}
+
+// ---------- OPEN / CLOSE ----------
+
+let menuPage: 'main' | 'colours' = 'main';
+
+function showPage(menu: HTMLDivElement, page: 'main' | 'colours') {
+    menuPage = page;
+    menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
+        element.classList.toggle('active', element.dataset.page === page);
+    });
+    menu.querySelector('.menu-panel')!.scrollTop = 0;
+}
+
+function setMenuOpen(menu: HTMLDivElement, open: boolean) {
+    menuOpen = open;
+    menu.classList.toggle('open', open);
+    if (open) showPage(menu, 'main');
+
+    // Forget any keys held down, so the skier doesn't keep turning after closing
+    clearKeys();
+
+    if (open) refreshMenu(menu);
+}
+
+export function initMenu(onRestart: () => void) {
+    restartHandler = onRestart;
+
+    const menu = buildMenu();
+    document.querySelector('#app')!.appendChild(menu);
+
+    // Buttons and swatches (one click handler for the whole menu)
+    menu.addEventListener('click', event => {
+        const target = event.target as HTMLElement;
+
+        const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
+        if (action === 'resume') setMenuOpen(menu, false);
+        if (action === 'colours') showPage(menu, 'colours');
+        if (action === 'back') showPage(menu, 'main');
+
+        const weatherCard = target.closest<HTMLElement>('.weather-card');
+        if (weatherCard) {
+            settings.weather = weatherCard.dataset.weather as Weather;
+            settingsChanged(menu);
+        }
+        if (action === 'restart') {
+            restartHandler();
+            setMenuOpen(menu, false);
+        }
+
+        const card = target.closest<HTMLElement>('.map-card');
+        if (card && !chooseMap(card.dataset.map!)) setMenuOpen(menu, false);
+
+        if (target.classList.contains('swatch')) {
+            const key = (target.parentElement as HTMLElement).dataset.outfit as keyof Outfit;
+            settings.outfit[key] = target.dataset.color!;
+            settingsChanged(menu);
+        }
+
+        const choice = (target.parentElement as HTMLElement | null)?.dataset.choice;
+        if (choice === 'shadowQuality') {
+            settings.shadowQuality = target.dataset.option as ShadowQuality;
+            settingsChanged(menu);
+        }
+        if (choice === 'showControls') {
+            settings.showControls = target.dataset.option === 'true';
+            settingsChanged(menu);
+        }
+    });
+
+    // Sliders
+    menu.addEventListener('input', event => {
+        const slider = event.target as HTMLInputElement;
+
+        if (slider.dataset.setting === 'maxSpeedKmh') settings.maxSpeedKmh = Number(slider.value);
+        if (slider.dataset.setting === 'cameraDistance') settings.cameraDistance = Number(slider.value);
+        if (slider.dataset.setting === 'volume') settings.volume = Number(slider.value);
+
+        settingsChanged(menu);
+    });
+
+    // ESC opens and closes the menu
+    window.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !mapScreenOpen) {
+            event.preventDefault();
+            // On the colours page ESC goes back; otherwise it opens/closes
+            if (menuOpen && menuPage === 'colours') showPage(menu, 'main');
+            else setMenuOpen(menu, !menuOpen);
+        }
+    });
+
+    // Pause automatically when you switch to another window or tab
+    window.addEventListener('blur', () => {
+        if (!menuOpen && !mapScreenOpen) setMenuOpen(menu, true);
+    });
+
+    // Show the map's name in the corner
+    const status = document.querySelector('.status');
+    if (status) status.innerHTML = `${activeMap.name.toUpperCase()} &nbsp; • &nbsp; ALPINE`;
+
+    applyAll();
+    initMapScreen();
+}

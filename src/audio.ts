@@ -1,0 +1,574 @@
+// --------------------------------------------------
+// SOUND
+//
+// Every sound is made in code with the browser's Web Audio API: no sound
+// files. Most sounds start from "noise" (random hiss), shaped by filters:
+//   - low-pass filter: keeps the deep part (rumble, wind)
+//   - high-pass filter: keeps the bright part (hiss, ice)
+//   - band-pass filter: keeps one band (the "zzz" of a carving edge)
+//
+// There are three kinds of sound:
+//   - LOOPS play all the time; only their volume, pitch and left/right
+//     position change with what the skier is doing (wind, carving...)
+//   - ONE-SHOTS play once on an event (edge set, pole plant, landing...)
+//   - GRAINS are tiny clicks of snow (a few milliseconds each), played
+//     many times a second at random: together they make the crackle of
+//     skis running over real snow crystals
+//
+// Sounds are in stereo: a left turn is heard more on the left, a tree
+// passing on the right whooshes past on the right.
+//
+// Browsers only allow sound after the player clicks or presses a key,
+// so the sound system starts on the first click/key press.
+// --------------------------------------------------
+
+import { player, type PlayerFrame } from './player';
+import { settings } from './settings';
+import { offPisteAmount } from './world/heightfield';
+import { findTreeCollision } from './scenery';
+
+let context: AudioContext | null = null;
+let master: GainNode;
+let whiteNoise: AudioBuffer;
+let brownNoise: AudioBuffer;
+
+interface Loop {
+    gain: GainNode;              // volume
+    filter: BiquadFilterNode;    // tone (which part of the noise we hear)
+    pan: StereoPannerNode;       // -1 left ... +1 right
+}
+
+// Wind
+let windLeft: Loop, windRight: Loop;   // rushing air, one per ear
+let windRoar: Loop;                    // deep buffeting at high speed
+let whistle: Loop;                     // air whistling past the helmet
+let flap: Loop;                        // the baggy jacket flapping
+let ambientLeft: Loop, ambientRight: Loop;  // the weather's own wind
+// Skis
+let glide: Loop;       // skis running straight on the snow
+let carveRip: Loop;    // the edge slicing into the snow in a turn
+let carveBody: Loop;   // the deep "pressure" of a hard carve
+let scrape: Loop;      // skidding: braking and hockey stops
+let spray: Loop;       // snow sprayed into the air while skidding
+let grind: Loop;       // sliding on a rail or box (snowpark)
+let motor: Loop;       // the moving carpet's motor
+
+// ---------- BUILDING BLOCKS ----------
+
+// A few seconds of random noise. Brown noise is "deeper" than white
+// noise (each sample drifts from the last one), which sounds like wind.
+function makeNoise(seconds: number, brown: boolean): AudioBuffer {
+    const ctx = context!;
+    const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < data.length; i++) {
+        const white = Math.random() * 2 - 1;
+        if (brown) {
+            last = (last + 0.02 * white) / 1.02;
+            data[i] = last * 3.5;
+        } else {
+            data[i] = white;
+        }
+    }
+    return buffer;
+}
+
+// A noise sound that plays forever through a filter; starts silent
+function makeLoop(noise: AudioBuffer, type: BiquadFilterType, frequency: number, q = 0.7, panning = 0): Loop {
+    const ctx = context!;
+    const source = ctx.createBufferSource();
+    source.buffer = noise;
+    source.loop = true;
+    // Slightly different speeds stop two loops of the same noise sounding alike
+    source.playbackRate.value = 0.9 + Math.random() * 0.2;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = frequency;
+    filter.Q.value = q;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = panning;
+
+    source.connect(filter).connect(gain).connect(pan).connect(master);
+    source.start(0, Math.random() * noise.duration);
+    return { gain, filter, pan };
+}
+
+// Adds a steady "flutter" (a quick regular wobble in volume) to a loop.
+// Returns the wobble's oscillator so its speed can change later.
+function addFlutter(loop: Loop, rate: number, depth: number): OscillatorNode {
+    const ctx = context!;
+    const flutter = ctx.createOscillator();
+    flutter.frequency.value = rate;
+    const amount = ctx.createGain();
+    amount.gain.value = depth;
+    const wobble = ctx.createGain();
+    wobble.gain.value = 1;
+    flutter.connect(amount).connect(wobble.gain);
+
+    loop.filter.disconnect();
+    loop.filter.connect(wobble).connect(loop.gain);
+    flutter.start();
+    return flutter;
+}
+
+// Glides a value smoothly instead of jumping (jumps would click)
+function glideTo(param: AudioParam, value: number, smoothing = 0.06) {
+    param.setTargetAtTime(value, context!.currentTime, smoothing);
+}
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const random = (min: number, max: number) => min + Math.random() * (max - min);
+
+let carveFlutter: OscillatorNode;
+let flapFlutter: OscillatorNode;
+
+function startAudio() {
+    if (context) {
+        if (context.state === 'suspended') void context.resume();
+        return;
+    }
+    context = new AudioContext();
+    const ctx = context;
+
+    // Everything goes through one volume knob and a compressor, so lots of
+    // sounds at once can't get painfully loud or crackle
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -16;
+    compressor.ratio.value = 4;
+    master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(compressor).connect(ctx.destination);
+
+    whiteNoise = makeNoise(3, false);
+    brownNoise = makeNoise(4, true);
+
+    windLeft = makeLoop(brownNoise, 'lowpass', 300, 0.7, -0.75);
+    windRight = makeLoop(brownNoise, 'lowpass', 300, 0.7, 0.75);
+    windRoar = makeLoop(brownNoise, 'lowpass', 110, 1.2);
+    whistle = makeLoop(whiteNoise, 'bandpass', 1200, 9);
+    flap = makeLoop(brownNoise, 'bandpass', 220, 1.1);
+    flapFlutter = addFlutter(flap, 9, 0.85);
+    ambientLeft = makeLoop(brownNoise, 'lowpass', 400, 0.7, -0.6);
+    ambientRight = makeLoop(brownNoise, 'lowpass', 400, 0.7, 0.6);
+
+    glide = makeLoop(whiteNoise, 'bandpass', 3000, 0.5);
+    carveRip = makeLoop(whiteNoise, 'bandpass', 1100, 2.2);
+    carveFlutter = addFlutter(carveRip, 22, 0.25);
+    carveBody = makeLoop(brownNoise, 'lowpass', 260, 1.5);
+    scrape = makeLoop(whiteNoise, 'bandpass', 2000, 0.9);
+    spray = makeLoop(whiteNoise, 'highpass', 4500, 0.7);
+    grind = makeLoop(whiteNoise, 'bandpass', 3600, 9);
+    motor = makeLoop(brownNoise, 'lowpass', 160);
+
+    // Rails also ring a little: a few metal "tones" under the grind
+    for (const tone of [523, 1347, 2210, 3170]) {
+        const oscillator = ctx.createOscillator();
+        oscillator.frequency.value = tone;
+        const level = ctx.createGain();
+        level.gain.value = 0.04;
+        oscillator.connect(level).connect(grind.gain);
+        oscillator.start();
+    }
+    // The carpet motor also hums
+    const hum = ctx.createOscillator();
+    hum.type = 'sawtooth';
+    hum.frequency.value = 50;
+    const humLevel = ctx.createGain();
+    humLevel.gain.value = 0.15;
+    hum.connect(humLevel).connect(motor.gain);
+    hum.start();
+}
+
+window.addEventListener('pointerdown', startAudio);
+window.addEventListener('keydown', startAudio);
+
+// ---------- ONE-SHOT SOUNDS ----------
+
+interface Burst {
+    volume: number;
+    seconds: number;
+    frequency: number;
+    type?: BiquadFilterType;   // default low-pass
+    q?: number;
+    sweepTo?: number;          // the filter slides to this frequency (a "swish")
+    attack?: number;           // seconds to fade in (0.005 = a sharp click)
+    pan?: number;
+    delay?: number;
+    brown?: boolean;           // deep noise instead of bright noise
+}
+
+// A short burst of filtered noise that dies away (snow thrown, a crunch...)
+function burst(b: Burst) {
+    if (!context || b.volume <= 0.001) return;
+    const ctx = context;
+    const start = ctx.currentTime + (b.delay ?? 0);
+    const attack = b.attack ?? 0.006;
+    const noise = b.brown ? brownNoise : whiteNoise;
+
+    const source = ctx.createBufferSource();
+    source.buffer = noise;
+    const filter = ctx.createBiquadFilter();
+    filter.type = b.type ?? 'lowpass';
+    filter.Q.value = b.q ?? 0.7;
+    filter.frequency.setValueAtTime(b.frequency, start);
+    if (b.sweepTo) filter.frequency.exponentialRampToValueAtTime(b.sweepTo, start + b.seconds);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(b.volume, start + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + Math.max(b.seconds, attack + 0.01));
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = clamp(b.pan ?? 0, -1, 1);
+
+    source.connect(filter).connect(gain).connect(pan).connect(master);
+    source.start(start, Math.random() * (noise.duration - b.seconds - 0.1));
+    source.stop(start + b.seconds + 0.05);
+}
+
+// A deep "thud" (a tone that drops in pitch quickly), felt more than heard
+function thump(volume: number, pitch: number, seconds = 0.25, delay = 0, panning = 0) {
+    if (!context || volume <= 0.001) return;
+    const ctx = context;
+    const start = ctx.currentTime + delay;
+
+    const oscillator = ctx.createOscillator();
+    oscillator.frequency.setValueAtTime(pitch, start);
+    oscillator.frequency.exponentialRampToValueAtTime(pitch * 0.45, start + seconds);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(volume, start + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = panning;
+
+    oscillator.connect(gain).connect(pan).connect(master);
+    oscillator.start(start);
+    oscillator.stop(start + seconds + 0.05);
+}
+
+// One snow crystal cracking: a click of a few milliseconds
+function grain(volume: number, soft: number, panning: number, delay = 0) {
+    burst({
+        volume,
+        seconds: random(0.004, 0.012) + soft * 0.04,
+        frequency: soft > 0.5 ? random(500, 1400) : random(2200, 7000),
+        type: soft > 0.5 ? 'lowpass' : 'bandpass',
+        q: 1.5,
+        attack: 0.001 + soft * 0.01,
+        pan: panning,
+        delay
+    });
+}
+
+// A soft two-note chime for landing a trick
+export function playTrickChime(sketchy: boolean) {
+    if (!context) return;
+    const ctx = context;
+    const notes = sketchy ? [660] : [784, 1175];
+    notes.forEach((note, i) => {
+        const start = ctx.currentTime + i * 0.09;
+        const oscillator = ctx.createOscillator();
+        oscillator.type = 'triangle';
+        oscillator.frequency.value = note;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(0.07, start + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.6);
+        oscillator.connect(gain).connect(master);
+        oscillator.start(start);
+        oscillator.stop(start + 0.65);
+    });
+}
+
+// ---- Skiing events ----
+
+// Rolling onto the edges at the start of a turn: a rising "shhhk"
+// heard on the side of the turn, plus a spit of snow crystals
+function edgeSet(side: number, strength: number, powder: number) {
+    burst({
+        volume: 0.3 * strength, seconds: 0.28, attack: 0.04,
+        frequency: 600 - 300 * powder, sweepTo: 2600 - 1700 * powder,
+        type: 'bandpass', q: 1.3, pan: side * 0.5
+    });
+    burst({ volume: 0.12 * strength, seconds: 0.12, frequency: 900, brown: true, pan: side * 0.3 });
+    for (let i = 0; i < 8; i++) grain(0.07 * strength, powder, side * 0.5 + random(-0.3, 0.3), random(0, 0.15));
+}
+
+// A pole tip planted in the snow: a tiny tick and a crunch
+function polePlant(side: number, powder: number) {
+    burst({ volume: 0.09, seconds: 0.02, frequency: 3300, type: 'bandpass', q: 5, pan: side * 0.6 });
+    burst({ volume: 0.12, seconds: 0.09, frequency: 1500 - 800 * powder, pan: side * 0.6, delay: 0.01 });
+}
+
+// A skating step (pushing with W at low speed): a short swish of the ski
+// sliding out to the side, alternating left and right
+function skateStep(side: number, powder: number) {
+    burst({
+        volume: 0.16, seconds: 0.3, attack: 0.05,
+        frequency: 2400 - 1200 * powder, sweepTo: 900, type: 'bandpass', q: 0.9, pan: side * 0.45
+    });
+    polePlant(side, powder);
+}
+
+// Passing close to a tree: a "vvoom" that drops in pitch as it goes by
+function treeWhoosh(side: number, strength: number) {
+    burst({
+        volume: 0.28 * strength, seconds: 0.45, attack: 0.12,
+        frequency: 1500, sweepTo: 350, type: 'bandpass', q: 0.8, pan: side * 0.8, brown: false
+    });
+    burst({ volume: 0.15 * strength, seconds: 0.4, attack: 0.1, frequency: 250, brown: true, pan: side * 0.6 });
+}
+
+// ---------- EVERY FRAME ----------
+
+// For testing: the current volume of each looping sound
+export function audioLevels() {
+    if (!context) return null;
+    const loops = { windLeft, windRight, windRoar, whistle, flap, ambientLeft, glide, carveRip, carveBody, scrape, spray, grind, motor };
+    return {
+        state: context.state,
+        ...Object.fromEntries(Object.entries(loops).map(([name, loop]) => [name, +loop.gain.gain.value.toFixed(3)]))
+    };
+}
+
+// What the player was doing last frame, to notice events
+let wasAirborne = false;
+let wasCrashed = false;
+let wasRiding = false;
+let wasOnCarpet = false;
+let wasSkidding = false;
+let lastSteering = 0;
+let lastRotation = 0;
+let liftDistance = 0;
+let grainClock = 0;
+let skateClock = 0;
+let skateSide = 1;
+let creakClock = 3;
+let lastTree: object | null = null;
+let treeCooldown = 0;
+
+// Each wind "gust" wanders on its own, so left and right differ a little
+const gusts = [0, 0, 0];
+const gustTargets = [0, 0, 0];
+let buffet = 0;          // random buffeting of the deep roar
+
+const WEATHER_WIND = { clear: 0.025, cloudy: 0.05, snowing: 0.07, blizzard: 0.38 };
+
+// frame is null while the game is paused (menu open): everything goes quiet
+export function updateAudio(dt: number, frame: PlayerFrame | null) {
+    if (!context) return;
+
+    glideTo(master.gain, frame ? settings.volume : 0, 0.12);
+    if (!frame || dt <= 0) return;
+
+    for (let i = 0; i < gusts.length; i++) {
+        if (Math.random() < dt * 0.6) gustTargets[i] = Math.random();
+        gusts[i] += (gustTargets[i] - gusts[i]) * Math.min(1, dt * 1.5);
+    }
+    buffet += (Math.random() - buffet) * Math.min(1, dt * 14);
+
+    const speed = player.riding ? 0 : player.speed;
+    const fast = Math.min(1.3, speed / 30);       // 0 standing, 1 at about 110 km/h
+    const onSnow = !player.airborne && !player.riding && !player.onCarpet
+        && player.sliding < 0 && player.crashTimer <= 0;
+    const powder = onSnow ? offPisteAmount(player.x, player.z) : 0;
+    const moving = Math.min(1, speed / 4);        // fades in from a standstill
+
+    // ---- Turning ----
+    // carvingLean is negative in left turns: -1 = hard left, +1 = hard right
+    const lean = clamp(player.carvingLean / 30, -1, 1);
+    const turning = Math.abs(lean);
+    const skidding = onSnow && speed > 1 ? (frame.hockeyStopping ? 1 : frame.braking ? 0.6 : 0) : 0;
+
+    // How fast the skier is spinning/flipping (whoosh in the air)
+    const rotation = player.airRotation + player.flipRotation;
+    const spinRate = player.airborne ? Math.abs(rotation - lastRotation) / dt : 0;
+    lastRotation = rotation;
+    const whoosh = Math.min(1, spinRate / 900);
+
+    // ---- Wind ----
+    // In a turn the air hits the outside of the body harder; spinning in the
+    // air swings the wind around from ear to ear
+    const air = player.airborne ? 1.2 : 1;
+    const windBase = (0.42 * fast * fast * air + 0.22 * whoosh) * (player.tucking ? 0.85 : 1);
+    const swing = player.airborne ? Math.sin(rotation * Math.PI / 180) * 0.5 : -lean * 0.35;
+    glideTo(windLeft.gain.gain, windBase * (1 + swing) * (0.8 + 0.4 * gusts[0]));
+    glideTo(windRight.gain.gain, windBase * (1 - swing) * (0.8 + 0.4 * gusts[1]));
+    const windTone = 200 + 850 * fast + 600 * whoosh;
+    glideTo(windLeft.filter.frequency, windTone * (0.9 + 0.2 * gusts[0]), 0.15);
+    glideTo(windRight.filter.frequency, windTone * (0.9 + 0.2 * gusts[1]), 0.15);
+    glideTo(windRoar.gain.gain, 0.5 * Math.max(0, fast - 0.35) ** 1.5 * (0.4 + 0.9 * buffet), 0.03);
+    glideTo(whistle.gain.gain, 0.045 * Math.max(0, fast - 0.45) * (0.4 + 1.2 * gusts[2]), 0.25);
+    glideTo(whistle.filter.frequency, 900 + 800 * fast + 500 * gusts[2] + 300 * turning, 0.3);
+
+    // The baggy jacket flaps faster and louder the faster you go
+    const flapping = Math.max(0, fast - 0.3) * (player.tucking ? 0.6 : 1) * (player.crashTimer > 0 ? 0 : 1);
+    glideTo(flap.gain.gain, 0.32 * flapping * (0.6 + 0.6 * gusts[1]), 0.1);
+    glideTo(flapFlutter.frequency, 6 + 14 * fast + 3 * buffet, 0.1);
+
+    const weatherWind = WEATHER_WIND[settings.weather];
+    const blizzard = settings.weather === 'blizzard' ? 2 : 1;
+    glideTo(ambientLeft.gain.gain, weatherWind * (0.4 + gusts[1]), 0.4);
+    glideTo(ambientRight.gain.gain, weatherWind * (0.4 + gusts[2]), 0.4);
+    glideTo(ambientLeft.filter.frequency, 220 + 450 * gusts[1] * blizzard, 0.4);
+    glideTo(ambientRight.filter.frequency, 220 + 450 * gusts[2] * blizzard, 0.4);
+
+    // ---- Skis on the snow ----
+    // Gliding hiss: soft and deep in powder, bright and hard on the piste.
+    // Quieter while carving or skidding (those sounds take over).
+    glideTo(glide.gain.gain, onSnow ? (0.05 + 0.11 * fast) * moving * (1 + 0.6 * powder) * (1 - 0.5 * skidding) * (1 - 0.35 * turning) : 0);
+    glideTo(glide.filter.frequency, 3200 - 2300 * powder + 1200 * fast, 0.2);
+
+    // Carving: the edge "rips" through the snow. Harder turns sound higher
+    // and louder, and it comes from the side you're turning to. At speed
+    // the ski starts to chatter (the flutter speeds up).
+    const carving = onSnow && skidding === 0 ? turning * moving : 0;
+    glideTo(carveRip.gain.gain, carving * (0.22 + 0.45 * fast) * (1 - 0.75 * powder), 0.06);
+    glideTo(carveRip.filter.frequency, (700 + 900 * turning + 700 * fast) * (1 - 0.55 * powder), 0.1);
+    glideTo(carveRip.pan.pan, lean * 0.55, 0.1);
+    glideTo(carveFlutter.frequency, 14 + 30 * fast * turning, 0.1);
+    // The deep "pressure" of a hard, fast carve (and the soft surf of powder)
+    glideTo(carveBody.gain.gain, carving * (0.35 * turning * fast + 0.25 * powder), 0.08);
+    glideTo(carveBody.pan.pan, lean * 0.4, 0.1);
+
+    // Skidding: a rough, chattering scrape, getting lower as you slow down,
+    // with sprayed snow hissing on top
+    const chatter = 0.55 + 0.9 * Math.random();
+    glideTo(scrape.gain.gain, skidding * Math.min(1, speed / 6) * (0.3 + 0.3 * fast) * chatter, 0.015);
+    glideTo(scrape.filter.frequency, (900 + 110 * speed) * (1 - 0.6 * powder), 0.05);
+    glideTo(scrape.pan.pan, -frame.steering * 0.4, 0.1);
+    glideTo(spray.gain.gain, skidding * Math.min(1, speed / 8) * 0.12 * (1 - 0.6 * powder), 0.05);
+
+    // The bite of the edges at the start of a skid
+    if (skidding > 0 && !wasSkidding) {
+        const bite = Math.min(1, speed / 12);
+        burst({ volume: 0.35 * bite, seconds: 0.18, frequency: 1800 - 900 * powder, pan: -frame.steering * 0.4 });
+        for (let i = 0; i < 10; i++) grain(0.09 * bite, powder, random(-0.6, 0.6), random(0, 0.12));
+    }
+
+    // Snow crystals crackling under the skis: more of them the faster you
+    // go, and many more while carving or skidding
+    if (onSnow && speed > 0.5) {
+        grainClock += dt * (6 + 30 * fast + 40 * carving + 60 * skidding) * (1 - 0.5 * powder);
+        while (grainClock > 1) {
+            grainClock -= 1;
+            const loud = 0.025 + 0.04 * fast + 0.05 * carving + 0.05 * skidding;
+            grain(loud * random(0.3, 1), powder, lean * 0.4 + random(-0.35, 0.35), random(0, dt));
+        }
+    }
+
+    // Starting a turn (or switching from one turn to the other): edge set
+    // and, at moderate speed, a pole plant on the inside of the new turn
+    const steering = frame.steering;
+    if (onSnow && steering !== 0 && steering !== lastSteering && speed > 3 && skidding === 0) {
+        const side = -steering;        // steering +1 = left = pan left (-)
+        edgeSet(side, Math.min(1, 0.4 + speed / 20), powder);
+        if (speed < 20 && Math.random() < 0.8) polePlant(side, powder);
+    }
+    lastSteering = steering;
+
+    // Skating steps when pushing with W at low speed
+    if (onSnow && player.tucking && speed < 6) {
+        skateClock += dt;
+        if (skateClock > 0.55) {
+            skateClock = 0;
+            skateSide = -skateSide;
+            skateStep(skateSide, powder);
+        }
+    } else {
+        skateClock = 0.45;   // the first step comes quickly
+    }
+
+    // Trees whooshing past close by, on the side they pass
+    treeCooldown -= dt;
+    const tree = !player.riding && speed > 6 ? findTreeCollision(player.x, player.z, 3.2) : null;
+    if (tree && tree !== lastTree && treeCooldown <= 0) {
+        const h = player.heading * Math.PI / 180;
+        const leftAmount = (tree.x - player.x) * Math.cos(h) - (tree.z - player.z) * Math.sin(h);
+        const closeness = 1 - Math.min(1, Math.hypot(tree.x - player.x, tree.z - player.z) / 3.6);
+        treeWhoosh(clamp(-leftAmount / 2, -1, 1), Math.min(1, speed / 20) * (0.4 + 0.6 * closeness));
+        treeCooldown = 0.12;
+    }
+    lastTree = tree;
+
+    // Rails and boxes
+    const grinding = player.sliding >= 0 && !player.airborne;
+    glideTo(grind.gain.gain, grinding ? 0.28 * Math.min(1, 0.3 + player.speed / 10) * (0.8 + 0.4 * Math.random()) : 0, 0.02);
+    glideTo(grind.filter.frequency, 3000 + 1500 * Math.random(), 0.02);
+
+    // Moving carpet motor
+    glideTo(motor.gain.gain, player.onCarpet ? 0.35 : 0, 0.3);
+
+    // ---- Events ----
+    // Take-off: a puff of snow and a click as the skis unweight
+    if (player.airborne && !wasAirborne && player.crashTimer <= 0) {
+        burst({ volume: 0.18 + 0.12 * fast, seconds: 0.2, frequency: 2600 - 1500 * powder });
+        burst({ volume: 0.05, seconds: 0.025, frequency: 2800, type: 'bandpass', q: 4 });
+        for (let i = 0; i < 6; i++) grain(0.06, powder, random(-0.4, 0.4), random(0, 0.08));
+    }
+
+    // Landing: the skis slap down, a thud, a crunch of snow and the
+    // boots clacking in the bindings. Harder landings are bigger.
+    if (frame.landedThisFrame) {
+        const impact = Math.max(0, (player.landingCompression - 0.04) / 0.025);   // m/s into the slope
+        const hard = Math.min(1, 0.25 + impact / 10);
+        burst({ volume: 0.3 * hard * (1 - 0.7 * powder), seconds: 0.04, frequency: 3500, type: 'highpass', attack: 0.002 });
+        thump(0.55 * hard, 72);
+        burst({ volume: 0.35 * hard, seconds: 0.25 + 0.25 * hard, frequency: 1500 - 900 * powder, delay: 0.01 });
+        burst({ volume: 0.25 * powder * hard, seconds: 0.6, frequency: 400, brown: true, attack: 0.03 });
+        burst({ volume: 0.06 * hard, seconds: 0.03, frequency: 2300, type: 'bandpass', q: 6, delay: 0.035 });
+        for (let i = 0; i < 12; i++) grain(0.08 * hard, powder, random(-0.6, 0.6), random(0, 0.2));
+    }
+
+    // Crash (a bad landing or a tree): big thud, then tumbling in the snow
+    // with the skis clattering
+    const crashed = player.crashTimer > 0;
+    if (crashed && !wasCrashed) {
+        thump(0.75, 65, 0.35);
+        burst({ volume: 0.45, seconds: 0.5, frequency: 1300 });
+        for (let i = 0; i < 5; i++) {
+            const t = 0.2 + i * random(0.12, 0.22);
+            thump(0.3 / (i + 1), random(70, 110), 0.2, t, random(-0.4, 0.4));
+            burst({ volume: 0.25 / (i * 0.5 + 1), seconds: 0.3, frequency: random(700, 1300), delay: t, pan: random(-0.5, 0.5) });
+        }
+        burst({ volume: 0.1, seconds: 0.04, frequency: 1900, type: 'bandpass', q: 5, delay: 0.35, pan: -0.4 });
+        burst({ volume: 0.08, seconds: 0.04, frequency: 2100, type: 'bandpass', q: 5, delay: 0.62, pan: 0.4 });
+    }
+
+    // Chairlift: the chair bumps when it picks you up, the rollers on each
+    // tower go "ka-chunk" as the chair passes over them, and the chair
+    // creaks now and then as it swings
+    if (player.riding && !wasRiding) {
+        thump(0.35, 110, 0.2);
+        burst({ volume: 0.12, seconds: 0.08, frequency: 1800, type: 'bandpass' });
+        liftDistance = 0;
+    }
+    if (player.riding && player.chairWait <= 0) {
+        liftDistance += player.speed * dt;
+        if (liftDistance > 105) {
+            liftDistance = 0;
+            for (let i = 0; i < 4; i++) {
+                thump(0.12, 140, 0.12, i * 0.13);
+                burst({ volume: 0.06, seconds: 0.06, frequency: 2500, type: 'bandpass', delay: i * 0.13 });
+            }
+        }
+        creakClock -= dt;
+        if (creakClock <= 0) {
+            creakClock = random(3, 8);
+            burst({ volume: 0.05, seconds: 0.5, attack: 0.15, frequency: 420, sweepTo: 330, type: 'bandpass', q: 14, pan: random(-0.3, 0.3) });
+        }
+    }
+    // Stepping onto or off the carpet
+    if (player.onCarpet !== wasOnCarpet) thump(0.2, 120, 0.15);
+
+    wasAirborne = player.airborne;
+    wasCrashed = crashed;
+    wasRiding = player.riding;
+    wasOnCarpet = player.onCarpet;
+    wasSkidding = skidding > 0;
+}
