@@ -4,7 +4,8 @@ import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
 import type { Outfit, ShadowQuality, Weather } from './settings';
 import { WEATHERS, applyWeather } from './weather';
-import { MAPS, activeMap } from './world/maps';
+import { activeMap } from './world/maps';
+import { isKeyForPisteMap } from './pisteMap';
 import {
     jacketMaterial,
     pantsMaterial,
@@ -18,7 +19,7 @@ import {
 // --------------------------------------------------
 // PAUSE MENU (press ESC)
 //
-// Pauses the game and lets you change the map, weather, the skier's
+// Pauses the game and lets you change the weather, the skier's
 // outfit and settings. Changes are applied immediately and saved in the
 // browser. The outfit colours have their own page inside the menu.
 // --------------------------------------------------
@@ -146,70 +147,11 @@ const SHADOW_RESOLUTION: Record<ShadowQuality, number> = {
 };
 
 let menuOpen = false;
-let mapScreenOpen = false;
 let restartHandler: () => void = () => {};
 
-// The game is paused while the menu or the map screen is open
+// The game is paused while the menu is open
 export function isMenuOpen(): boolean {
-    return menuOpen || mapScreenOpen;
-}
-
-// ---------- MAPS ----------
-// Changing the map rebuilds the whole world, so the page reloads
-// (straight into the game, without showing the map screen again).
-
-const SKIP_MAP_SCREEN = 'alpine.skipMapScreen';
-
-function mapCards(): string {
-    return MAPS.map(map => `
-        <button class="map-card${map.id === activeMap.id ? ' selected' : ''}" data-map="${map.id}">
-            <span class="map-name">${map.name}</span>
-            <span class="map-description">${map.description}</span>
-        </button>
-    `).join('');
-}
-
-function chooseMap(id: string): boolean {
-    if (id === activeMap.id) return false;
-
-    settings.map = id;
-    saveSettings();
-    sessionStorage.setItem(SKIP_MAP_SCREEN, '1');
-    location.reload();
-    return true;
-}
-
-// The screen shown when the game starts
-function initMapScreen() {
-    const screen = document.createElement('div');
-    screen.className = 'menu map-screen';
-    screen.innerHTML = `
-        <div class="menu-panel map-panel">
-            <div class="menu-title">ALPINE<span>.</span></div>
-            <div class="menu-subtitle">CHOOSE YOUR MAP</div>
-            <div class="map-grid">${mapCards()}</div>
-            <div class="menu-footer">CLICK A MAP TO PLAY &nbsp; · &nbsp; ESC IN GAME FOR THE MENU</div>
-        </div>
-    `;
-    document.querySelector('#app')!.appendChild(screen);
-
-    if (sessionStorage.getItem(SKIP_MAP_SCREEN)) {
-        sessionStorage.removeItem(SKIP_MAP_SCREEN);
-        return;
-    }
-
-    mapScreenOpen = true;
-    screen.classList.add('open');
-
-    screen.addEventListener('click', event => {
-        const card = (event.target as HTMLElement).closest<HTMLElement>('.map-card');
-        if (!card) return;
-        if (!chooseMap(card.dataset.map!)) {
-            mapScreenOpen = false;
-            screen.classList.remove('open');
-            clearKeys();
-        }
-    });
+    return menuOpen;
 }
 
 // ---------- APPLYING SETTINGS TO THE GAME ----------
@@ -273,11 +215,6 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-buttons">
                 <button class="menu-button primary" data-action="resume">RESUME</button>
                 <button class="menu-button" data-action="restart">RESTART RUN</button>
-            </div>
-
-            <div class="menu-section">
-                <div class="menu-heading">MAP</div>
-                <div class="map-grid">${mapCards()}</div>
             </div>
 
             <div class="menu-section">
@@ -443,9 +380,6 @@ export function initMenu(onRestart: () => void) {
             setMenuOpen(menu, false);
         }
 
-        const card = target.closest<HTMLElement>('.map-card');
-        if (card && !chooseMap(card.dataset.map!)) setMenuOpen(menu, false);
-
         if (target.classList.contains('swatch')) {
             const key = (target.parentElement as HTMLElement).dataset.outfit as keyof Outfit;
             settings.outfit[key] = target.dataset.color!;
@@ -476,7 +410,7 @@ export function initMenu(onRestart: () => void) {
 
     // ESC opens and closes the menu
     window.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !mapScreenOpen) {
+        if (event.key === 'Escape' && !isKeyForPisteMap(event)) {
             event.preventDefault();
             // On the colours page ESC goes back; otherwise it opens/closes
             if (menuOpen && menuPage === 'colours') showPage(menu, 'main');
@@ -486,7 +420,7 @@ export function initMenu(onRestart: () => void) {
 
     // Pause automatically when you switch to another window or tab
     window.addEventListener('blur', () => {
-        if (!menuOpen && !mapScreenOpen) setMenuOpen(menu, true);
+        if (!menuOpen) setMenuOpen(menu, true);
     });
 
     // Show the map's name in the corner
@@ -494,5 +428,4 @@ export function initMenu(onRestart: () => void) {
     if (status) status.innerHTML = `${activeMap.name.toUpperCase()} &nbsp; • &nbsp; ALPINE`;
 
     applyAll();
-    initMapScreen();
 }

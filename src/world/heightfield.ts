@@ -1,6 +1,7 @@
 import { SimplexNoise } from './noise';
 import { activeMap } from './maps';
-import type { JumpRamp, ParkFeature } from './maps';
+import type { JumpRamp, ParkFeature, PisteName, SidePiste } from './maps';
+export type { ParkFeature } from './maps';
 
 // --------------------------------------------------
 // THE MOUNTAIN'S SHAPE (pure maths, no graphics)
@@ -17,6 +18,8 @@ import type { JumpRamp, ParkFeature } from './maps';
 //   3. Off-piste:  natural hills and bumps beside the run
 //   4. Valley walls and distant peaks further away
 //   5. Snowpark jumps
+//   6. Side pistes: more runs that branch off the main run (a piste
+//      network), cut into the mountain like real groomed runs
 //
 // The shape of each layer comes from the chosen map (world/maps.ts).
 // --------------------------------------------------
@@ -26,6 +29,7 @@ export type { JumpRamp } from './maps';
 const landformNoise = new SimplexNoise(1337);
 const bumpNoise = new SimplexNoise(4242);
 const peakNoise = new SimplexNoise(9001);
+const mogulNoise = new SimplexNoise(7771);
 
 export const RUN_START_Z = activeMap.runStartZ;
 export const RUN_END_Z = activeMap.runEndZ;      // the finish line
@@ -173,7 +177,12 @@ function bumps(x: number, z: number): number {
 // Small "entry" ramps lead up onto rails and boxes.
 // --------------------------------------------------
 
-export const jumpRamps: JumpRamp[] = activeMap.ramps;
+// A jump placed on a piste: its x is measured from that piste's middle
+export interface PlacedRamp extends JumpRamp {
+    centerX(z: number): number;
+}
+
+const mainRamps: PlacedRamp[] = activeMap.ramps.map(ramp => ({ ...ramp, centerX: (z: number) => pisteCenterX(z) }));
 
 // How wide (metres) the gentle edge of a dug-out landing is
 const LANDING_SIDE_FADE = 12;
@@ -203,10 +212,10 @@ function rampProfile(ramp: JumpRamp, z: number): number {
     return -ramp.landingDepth * (1 - smoothStep(runout));
 }
 
-function jumpsHeight(offsetX: number, z: number): number {
+function jumpsHeight(ramps: JumpRamp[], offsetX: number, z: number): number {
     let total = 0;
 
-    for (const ramp of jumpRamps) {
+    for (const ramp of ramps) {
         // Quick skip when before or after this jump
         if (z < ramp.lip - ramp.kickerLength || z > ramp.lip + ramp.landingLength + ramp.runoutLength) continue;
 
@@ -251,8 +260,10 @@ function naturalSurfaceHeight(x: number, z: number): number {
     const pisteAlong = groomedFollow * (landformsAtCentre + bumpsAtCentre);
 
     // Gentle sideways tilt and slightly raised edges, like a real piste
+    // (the edges of the run itself: the wide flat areas round the lift
+    // stations don't keep rising)
     const tilt = 0.04 * Math.sin(z * 0.0037) * relief;
-    const bankDistance = Math.min(distance, halfWidth + PISTE_EDGE_BLEND);
+    const bankDistance = Math.min(distance, activeMap.halfWidth(z) + PISTE_EDGE_BLEND);
     const edges = 0.0009 * bankDistance * bankDistance + tilt * offsetX;
 
     let height = pisteAlong + edges;
@@ -278,19 +289,323 @@ function naturalSurfaceHeight(x: number, z: number): number {
         height = lerp(height, natural, offPiste);
     }
 
-    return fallLineHeight(z) + height + jumpsHeight(offsetX, z);
+    return fallLineHeight(z) + height + (mainRamps.length ? jumpsHeight(mainRamps, offsetX, z) : 0);
 }
 
-// Flat ground for the chairlift stations, blending into the slope around them
-const STATION_PADS = (activeMap.lift ? [activeMap.lift.bottom, activeMap.lift.top] : []).map(station => ({
-    ...station,
-    inner: 16,          // completely flat within this radius
-    outer: 34,          // back to the normal slope at this radius
-    height: NaN         // worked out the first time it's needed
-}));
+// --------------------------------------------------
+// 6. SIDE PISTES (the piste network)
+//
+// A side piste leaves the main run, follows its own line and joins the
+// main run again. Like a real piste it's cut into the mountain:
+//   - along its line the snow height comes from the natural mountain,
+//     with the rolls evened out by the groomer (a black run keeps them,
+//     plus moguls)
+//   - across, it's flat with slightly raised edges
+//   - at its edges it blends back into the natural terrain
+// Its height along the middle is worked out once at the start, every
+// half metre, so it costs almost nothing while playing.
+// --------------------------------------------------
+
+// One piste of the network (the main run or a side piste)
+export interface PisteTrack extends PisteName {
+    main: boolean;
+    from: number;               // z where it starts / leaves another piste
+    to: number;                 // z where it ends / joins another piste
+    centerX(z: number): number;
+    halfWidth(z: number): number;
+    // 0 where it runs together with another piste (at the junctions),
+    // 1 where it's fully separate
+    apart(z: number): number;
+    startsAt: PisteTrack | null;    // the piste it leaves (null: starts at a lift)
+    endsAt: PisteTrack | null;      // the piste it joins (null: own finish area)
+}
+
+const SIDE_STEP = 0.5;              // metres between the pre-worked-out points
+const SIDE_EDGE_BLEND = 16;         // metres over which a side piste blends into the terrain
+
+const mainTrack: PisteTrack = {
+    main: true,
+    name: activeMap.mainPiste.name,
+    difficulty: activeMap.mainPiste.difficulty,
+    from: RUN_START_Z,
+    to: RUN_END_Z,
+    centerX: pisteCenterX,
+    halfWidth: pisteHalfWidth,
+    apart: () => 1,
+    startsAt: null,
+    endsAt: null
+};
+
+class SideTrack implements PisteTrack {
+    main = false;
+    name: string;
+    difficulty: PisteName['difficulty'];
+    from: number;
+    to: number;
+    moguls: number;
+    edgeBlend: number;
+    startsAt: PisteTrack | null;
+    endsAt: PisteTrack | null;
+    ramps: PlacedRamp[];
+    private piste: SidePiste;
+    private centres: Float32Array;
+    private heights: Float32Array;
+    earthworks = 0; // deepest cut or fill (m), for testing
+
+    constructor(piste: SidePiste, findTrack: (name: string) => PisteTrack) {
+        this.piste = piste;
+        this.name = piste.name;
+        this.difficulty = piste.difficulty;
+        this.from = piste.from;
+        this.to = piste.to;
+        this.moguls = piste.moguls;
+        this.edgeBlend = piste.shoulder ?? SIDE_EDGE_BLEND;
+        this.startsAt = piste.start ? findTrack(piste.start) : null;
+        this.endsAt = piste.end ? findTrack(piste.end) : null;
+        this.ramps = (piste.ramps ?? []).map(ramp => ({
+            ...ramp,
+            lip: ramp.lip + piste.from,
+            centerX: (z: number) => this.centerX(z)
+        }));
+
+        const count = Math.ceil((piste.to - piste.from) / SIDE_STEP) + 1;
+        this.centres = new Float32Array(count);
+        const raw = new Float32Array(count);
+        const zAt = (i: number) => piste.from + i * SIDE_STEP;
+
+        for (let i = 0; i < count; i++) {
+            const z = zAt(i);
+            const centre = this.lineAt(z);
+            this.centres[i] = centre;
+            // The snow height under its middle line (the pistes built so far
+            // included, so at the junctions it meets them exactly). Groomed
+            // runs lose most of the small bumps.
+            const groomedBumps = piste.moguls > 0 ? 0 : 0.7 * bumps(centre, z) * this.apart(z);
+            raw[i] = surfaceHeight(centre, z) - groomedBumps;
+        }
+
+        this.heights = new Float32Array(count);
+
+        if (piste.profile) {
+            // A built piste: exactly the designed slope. It starts at the
+            // height of the snow where it starts, or sits as close to the
+            // mountain as possible (as much dug in as built up).
+            const designed = new Float32Array(count);
+            for (let i = 1; i < count; i++) {
+                designed[i] = designed[i - 1] - piste.profile((i - 0.5) * SIDE_STEP) * SIDE_STEP;
+            }
+            let offset = raw[0];
+            if (piste.sitsOnMountain) {
+                let low = Infinity, high = -Infinity;
+                for (let i = 0; i < count; i++) {
+                    low = Math.min(low, raw[i] - designed[i]);
+                    high = Math.max(high, raw[i] - designed[i]);
+                }
+                offset = (low + high) / 2;
+            }
+            for (let i = 0; i < count; i++) this.heights[i] = lerp(raw[i], designed[i] + offset, this.apart(zAt(i)));
+        } else {
+            // The groomer evens out the pitches: average over `smoothing`
+            // metres (a running sum makes this quick)
+            const radius = Math.round(piste.smoothing / SIDE_STEP);
+            const sums = new Float64Array(count + 1);
+            for (let i = 0; i < count; i++) sums[i + 1] = sums[i] + raw[i];
+            for (let i = 0; i < count; i++) {
+                const a = Math.max(0, i - radius), b = Math.min(count - 1, i + radius);
+                const average = (sums[b + 1] - sums[a]) / (b - a + 1);
+                // (no smoothing at the junctions, so it meets the other piste)
+                this.heights[i] = lerp(raw[i], average, this.apart(zAt(i)));
+            }
+
+            // Minimum steepness: dig through the humps going down (cut) and
+            // build up the dips going up (fill), then use half of each, like
+            // a bulldozer moving snow from the humps into the dips. (Only
+            // right at the junctions does it stay exactly on the other piste.)
+            const drop = piste.minSlope * SIDE_STEP;
+            const cut = Float32Array.from(this.heights);
+            for (let i = 1; i < count; i++) cut[i] = Math.min(cut[i], cut[i - 1] - drop);
+            const fill = Float32Array.from(this.heights);
+            for (let i = count - 2; i >= 0; i--) fill[i] = Math.max(fill[i], fill[i + 1] + drop);
+            for (let i = 0; i < count; i++) {
+                const z = zAt(i);
+                const junction = (this.startsAt ? smoothStep((z - piste.from) / 40) : 1) * (this.endsAt ? smoothStep((piste.to - z) / 40) : 1);
+                this.heights[i] = lerp(this.heights[i], (cut[i] + fill[i]) / 2, junction);
+            }
+        }
+
+        for (let i = 0; i < count; i++) this.earthworks = Math.max(this.earthworks, Math.abs(this.heights[i] - raw[i]));
+    }
+
+    // How far it has split off from the piste it starts on, and from the one it joins
+    private leaving(z: number): number {
+        return this.startsAt ? smoothStep((z - this.piste.from) / this.piste.blend) : 1;
+    }
+
+    private joining(z: number): number {
+        return this.endsAt ? smoothStep((this.piste.to - z) / (this.piste.rejoin ?? this.piste.blend)) : 1;
+    }
+
+    apart(z: number): number {
+        return this.leaving(z) * this.joining(z);
+    }
+
+    // Its middle line: its own path, pulled onto the other pistes at the junctions
+    private lineAt(z: number): number {
+        let x = this.piste.path(z);
+        if (this.startsAt) x = lerp(this.startsAt.centerX(z), x, this.leaving(z));
+        if (this.endsAt) x = lerp(this.endsAt.centerX(z), x, this.joining(z));
+        return x;
+    }
+
+    private sample(values: Float32Array, z: number): number {
+        const position = Math.max(0, Math.min(values.length - 1.001, (z - this.from) / SIDE_STEP));
+        const i = Math.floor(position);
+        return lerp(values[i], values[i + 1], position - i);
+    }
+
+    centerX(z: number): number {
+        return this.sample(this.centres, z);
+    }
+
+    halfWidth(z: number): number {
+        return this.piste.halfWidth(Math.max(this.from, Math.min(this.to, z)));
+    }
+
+    heightAt(z: number): number {
+        return this.sample(this.heights, z);
+    }
+
+    // How far beyond its own start or finish area a point is (0 inside)
+    beyondEnds(z: number): number {
+        if (!this.startsAt && z < this.from) return this.from - z;
+        if (!this.endsAt && z > this.to) return z - this.to;
+        return 0;
+    }
+
+    // Is z on (or by the free ends of) this piste?
+    covers(z: number, reach: number): boolean {
+        const before = this.startsAt ? 0 : reach;
+        const after = this.endsAt ? 0 : reach;
+        return z >= this.from - before && z <= this.to + after;
+    }
+}
+
+// Built one after another: each piste can start from or join the ones before it
+const sideTracks: SideTrack[] = [];
+const findTrack = (name: string): PisteTrack => {
+    const track = name === mainTrack.name ? mainTrack : sideTracks.find(t => t.name === name);
+    if (!track) throw new Error(`Piste "${name}" must come before the pistes that use it`);
+    return track;
+};
+
+// Every piste on the map, the main run first
+export const pisteTracks: PisteTrack[] = [mainTrack];
+
+// How much a point is outside the groomed snow of the pistes before
+// piste number `count` (0 = on one of them, 1 = clear of them all)
+function outsideEarlierPistes(x: number, z: number, count: number): number {
+    let outside = smoothStep((Math.abs(x - pisteCenterX(z)) - pisteHalfWidth(z)) / 10);
+    for (let i = 0; i < count && outside > 0; i++) {
+        const track = sideTracks[i];
+        if (z < track.from || z > track.to) continue;
+        outside = Math.min(outside, smoothStep((Math.abs(x - track.centerX(z)) - track.halfWidth(z)) / 10));
+    }
+    return outside;
+}
+
+// Cuts the side pistes into the mountain (each one over the ones before it)
+function sidePistesHeight(x: number, z: number, height: number): number {
+    for (let index = 0; index < sideTracks.length; index++) {
+        const track = sideTracks[index];
+        if (!track.covers(z, track.edgeBlend)) continue;
+        const centre = track.centerX(z);
+        const halfWidth = track.halfWidth(z);
+        const distance = Math.abs(x - centre);
+        if (distance >= halfWidth + track.edgeBlend) continue;
+
+        // Where it runs together with a piste made before it (at a junction,
+        // or where they pass close by), that piste's snow wins
+        const outsideOthers = outsideEarlierPistes(x, z, index);
+        if (outsideOthers <= 0) continue;
+
+        // Flat across with slightly raised edges, like the main run
+        const bank = Math.min(distance, halfWidth + SIDE_EDGE_BLEND);
+        let piste = track.heightAt(z) + 0.0009 * bank * bank;
+
+        // Moguls on an ungroomed black run (a staggered field of bumps
+        // about 5 m apart, fading out at its edges and the junctions)
+        if (track.moguls > 0) {
+            const field = mogulNoise.noise(x * 0.2 + z * 0.05, z * 0.17);
+            piste += track.moguls * field * track.apart(z) * (1 - smoothStep((distance - halfWidth + 4) / 4));
+        }
+
+        // Its jumps
+        if (track.ramps.length) piste += jumpsHeight(track.ramps, x - centre, z);
+
+        // Blends into the mountain beside it (and beyond its own start or finish)
+        const outside = Math.hypot(Math.max(0, distance - halfWidth), track.beyondEnds(z));
+        const inside = 1 - smoothStep(outside / track.edgeBlend);
+        height = lerp(height, piste, inside * outsideOthers);
+    }
+    return height;
+}
+
+// How far (metres) a point is outside the nearest piste's edge
+// (negative = on a piste)
+export function distanceOffPiste(x: number, z: number): number {
+    let nearest = Math.abs(x - pisteCenterX(z)) - pisteHalfWidth(z);
+    for (const track of sideTracks) {
+        if (z < track.from || z > track.to) continue;
+        nearest = Math.min(nearest, Math.abs(x - track.centerX(z)) - track.halfWidth(z));
+    }
+    return nearest;
+}
+
+// Which piste a point is on (null = off-piste). Where a piste splits
+// off another, you're on it once it has properly split off.
+export function pisteAt(x: number, z: number): PisteTrack | null {
+    const onIt = (track: SideTrack) =>
+        z >= track.from && z <= track.to && Math.abs(x - track.centerX(z)) <= track.halfWidth(z);
+    for (let i = sideTracks.length - 1; i >= 0; i--) {
+        if (onIt(sideTracks[i]) && sideTracks[i].apart(z) > 0.5) return sideTracks[i];
+    }
+    if (Math.abs(x - pisteCenterX(z)) <= pisteHalfWidth(z) + 2) return mainTrack;
+    // (still running together with another piste: that one)
+    for (let i = sideTracks.length - 1; i >= 0; i--) {
+        const track = sideTracks[i];
+        if (!onIt(track)) continue;
+        const nearStart = z - track.from < track.to - z;
+        return (nearStart ? track.startsAt : track.endsAt) ?? track;
+    }
+    return null;
+}
+
+// The chalet: in the finish area at the bottom, on the other side from
+// the chairlift, its front (and sun terrace) facing the piste
+const CHALET_Z = RUN_END_Z + 30;
+export const CHALET = {
+    x: pisteEdges(CHALET_Z)[0] - 24,
+    z: CHALET_Z,
+    y: 0,               // the flattened ground (set below)
+    heading: 90         // degrees: its front faces +x, towards the piste
+};
+
+// Flat ground for the chairlift stations and the chalet, blending into
+// the slope around them
+const STATION_PADS = [
+    ...(activeMap.lift ? [activeMap.lift.bottom, activeMap.lift.top] : []).map(station => ({
+        ...station,
+        inner: 16,          // completely flat within this radius
+        outer: 34,          // back to the normal slope at this radius
+        height: NaN         // worked out the first time it's needed
+    })),
+    // (centred a little in front of the house, to take in the terrace)
+    { x: CHALET.x + 4.5, z: CHALET.z, inner: 17, outer: 34, height: NaN }
+];
+CHALET.y = naturalSurfaceHeight(CHALET.x + 4.5, CHALET.z);
 
 export function surfaceHeight(x: number, z: number): number {
-    let height = naturalSurfaceHeight(x, z);
+    let height = sidePistesHeight(x, z, naturalSurfaceHeight(x, z));
 
     for (const pad of STATION_PADS) {
         if (Math.abs(z - pad.z) >= pad.outer || Math.abs(x - pad.x) >= pad.outer) continue;
@@ -308,6 +623,22 @@ export function surfaceHeight(x: number, z: number): number {
 // The visible snow (same as the physics surface)
 export const groundHeight = surfaceHeight;
 
+// Build the piste network now that surfaceHeight exists
+for (const piste of activeMap.sidePistes) {
+    const track = new SideTrack(piste, findTrack);
+    sideTracks.push(track);
+    pisteTracks.push(track);
+}
+
+// Every jump in the resort (the main run's and the side pistes')
+export const jumpRamps: PlacedRamp[] = [...mainRamps, ...sideTracks.flatMap(track => track.ramps)];
+
+// Painted lips without a kicker (the Mega Jump): where and how wide
+export const lipLines = sideTracks.flatMap(track =>
+    (activeMap.sidePistes.find(p => p.name === track.name)?.lips ?? []).map(([u, halfWidth]) => ({
+        lip: track.from + u, halfWidth, centerX: (z: number) => track.centerX(z)
+    })));
+
 // How steep the snow is in a given direction (dirX, dirZ must have length 1).
 // Positive = uphill, negative = downhill. 0.18 is roughly a 10° slope.
 export function slopeAlong(x: number, z: number, dirX: number, dirZ: number): number {
@@ -321,8 +652,7 @@ export function slopeAlong(x: number, z: number, dirX: number, dirZ: number): nu
 
 // 0 on the groomed piste, 1 in deep off-piste snow
 export function offPisteAmount(x: number, z: number): number {
-    const distance = Math.abs(x - pisteCenterX(z));
-    return smoothStep((distance - pisteHalfWidth(z)) / 8);
+    return smoothStep(distanceOffPiste(x, z) / 8);
 }
 
 // --------------------------------------------------
@@ -330,16 +660,30 @@ export function offPisteAmount(x: number, z: number): number {
 // They run straight down the slope, a fixed height above the snow.
 // --------------------------------------------------
 
-export type { ParkFeature } from './maps';
-export const parkFeatures = activeMap.features;
+// A rail or box placed on a piste: x from that piste's middle, z in the world
+export interface PlacedFeature extends ParkFeature {
+    centerX(z: number): number;
+}
+
+export const parkFeatures: PlacedFeature[] = [
+    ...activeMap.features.map(feature => ({ ...feature, centerX: (z: number) => pisteCenterX(z) })),
+    ...sideTracks.flatMap(track => {
+        const piste = activeMap.sidePistes.find(p => p.name === track.name)!;
+        return (piste.features ?? []).map(feature => ({
+            ...feature,
+            z: feature.z + piste.from,
+            centerX: (z: number) => track.centerX(z)
+        }));
+    })
+];
 
 // x position of a feature at a given z
-export function featureX(feature: ParkFeature, z: number): number {
-    return pisteCenterX(z) + feature.x;
+export function featureX(feature: PlacedFeature, z: number): number {
+    return feature.centerX(z) + feature.x;
 }
 
 // Height of the feature's sliding surface at a given z
-export function featureTop(feature: ParkFeature, z: number): number {
+export function featureTop(feature: PlacedFeature, z: number): number {
     // Measured on the plain slope (just past the snow ramp leading onto it)
     const x = featureX(feature, z);
     const zOnSlope = Math.max(z, feature.z + 0.01);

@@ -73,6 +73,23 @@ body {
     margin-top: 5px;
 }
 
+.piste-name {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    margin-top: 12px;
+}
+
+.piste-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 8px;
+    border: 1px solid #fff;
+    vertical-align: 0;
+}
+
 .trick-display {
     position: absolute;
     top: 80px;
@@ -527,4 +544,90 @@ body {
     font-size: 11px;
     line-height: 1.35;
     color: rgba(255, 255, 255, 0.65);
+}
+
+/* ---------- PISTE MAP (M) ---------- */
+.piste-map {
+    position: absolute;
+    inset: 0;
+    display: none;
+    background: radial-gradient(ellipse at 60% 50%, transparent 55%, rgba(8, 14, 22, 0.45));
+}
+
+.piste-map.open {
+    display: block;
+}
+
+.piste-map canvas {
+    position: absolute;
+    inset: 0;
+}
+
+/* Only the map is shown while it's open */
+body.piste-map-open #hud > :not(.piste-map):not(.screen-fade) {
+    display: none;
+}
+
+.piste-map-panel {
+    position: absolute;
+    top: 30px;
+    left: 35px;
+    width: 220px;
+    padding: 22px 24px;
+    background: rgba(12, 18, 26, 0.8);
+    border-radius: 6px;
+    text-shadow: none;
+}
+
+.piste-map-title {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: 2px;
+}
+
+.piste-map-subtitle {
+    font-size: 11px;
+    letter-spacing: 4px;
+    color: #f5bd35;
+    margin: 4px 0 18px;
+}
+
+.piste-map-legend div {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    margin: 9px 0;
+    display: flex;
+    align-items: center;
+}
+
+.legend-piste,
+.legend-you {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.5px solid #fff;
+    margin-right: 12px;
+}
+
+.legend-you {
+    background: #f5bd35;
+}
+
+.legend-lift {
+    width: 15px;
+    height: 0;
+    border-top: 2.5px solid #ddd;
+    margin-right: 12px;
+}
+
+.legend-tbar {
+    border-top-style: dashed;
+}
+
+.piste-map-close {
+    margin-top: 20px;
+    font-size: 10px;
+    letter-spacing: 3px;
+    opacity: 0.7;
 }

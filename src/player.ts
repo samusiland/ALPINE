@@ -56,7 +56,7 @@ const SPIN_RATE = 360;            // degrees per second while spinning in the ai
 const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spin speed
 const FLIP_RATE = 380;            // degrees per second while flipping (W/S in the air)
 const AIR_SETTLE_MIN = 90;        // deg/s: slowest the skier straightens out after letting go of A/D or W/S
-const WORLD_HALF_WIDTH = 360;     // how far from the piste you can go
+const WORLD_HALF_WIDTH = 700;     // how far from the main run you can go (the whole resort)
 const SKIER_RADIUS = 0.35;        // for bumping into trees
 export const CRASH_DURATION = 1.8; // seconds on the ground after a crash
 
@@ -104,7 +104,8 @@ export const player = {
     crashTimer: 0,            // > 0 while lying in the snow after a crash
     riding: false,            // sitting on the chairlift
     onCarpet: false,          // standing on the lift's moving carpet
-    chairWait: 0              // seconds until the chair arrives (waiting at the loading line)
+    chairWait: 0,             // seconds until the chair arrives (waiting at the loading line)
+    towed: -1                 // which T-bar is pulling the skier up (-1 = none)
 };
 
 // Extra information produced this frame for the animation/effects
@@ -121,6 +122,15 @@ let resetWasPressed = false;
 
 function clamp(value: number, min: number, max: number) {
     return Math.max(min, Math.min(max, value));
+}
+
+// Put the skier somewhere else, standing still (used by the piste map)
+export function placePlayer(x: number, z: number, heading: number) {
+    resetPlayer();
+    player.x = x;
+    player.z = z;
+    player.y = surfaceHeight(x, z);
+    player.heading = heading;
 }
 
 export function resetPlayer() {
@@ -144,6 +154,7 @@ export function resetPlayer() {
     player.riding = false;
     player.onCarpet = false;
     player.chairWait = 0;
+    player.towed = -1;
     player.flipRotation = 0;
     player.grabbing = false;
     player.grabTime = 0;
@@ -584,9 +595,9 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         frame.resetThisFrame = true;
     }
 
-    // On the chairlift (or its loading carpet) the lift moves the skier,
-    // not the physics
-    if (player.riding || player.onCarpet) return frame;
+    // On a lift (or the chairlift's loading carpet) the lift moves the
+    // skier, not the physics
+    if (player.riding || player.onCarpet || player.towed >= 0) return frame;
 
     const crashed = player.crashTimer > 0;
 

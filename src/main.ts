@@ -2,12 +2,14 @@ import './style.css';
 import { app, sun } from './engine';
 import { createWeather } from './weather';
 import { createPostEffects, cameraFrame } from './postEffects';
-import { showSpeed } from './hud';
+import { showSpeed, showPiste } from './hud';
 import { createTerrain } from './terrain';
-import { surfaceHeight, jumpRamps, pisteCenterX } from './world/heightfield';
+import { surfaceHeight, jumpRamps, pisteCenterX, pisteAt } from './world/heightfield';
 import { createScenery } from './scenery';
 import { createParkFeatures } from './parkFeatures';
 import { createChairlift, updateChairlift } from './chairlift';
+import { createSkilifts, updateSkilifts } from './skilift';
+import { createChalet } from './chalet';
 import { createLiftAccess, updateLiftAccess, liftGatePoint } from './liftAccess';
 import { createSkier, updateSkierModel, updateSkierPosition, skier } from './skier';
 import { player, updatePlayer, resetPlayer } from './player';
@@ -16,6 +18,7 @@ import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
 import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
 import { initCamera, updateCamera, snapCamera } from './camera';
 import { initMenu, isMenuOpen } from './menu';
+import { initPisteMap, isPisteMapOpen, updatePisteMap } from './pisteMap';
 import { updateAudio, audioLevels } from './audio';
 
 // --------------------------------------------------
@@ -31,6 +34,8 @@ createTerrain();
 createScenery();
 createParkFeatures();
 createChairlift();
+createSkilifts();
+createChalet();
 createLiftAccess();
 createSnowSpray();
 createSkiTracks();
@@ -44,6 +49,9 @@ initMenu(() => {
     snapCamera();
 });
 
+// Piste map (M). It can't open on top of the pause menu.
+initPisteMap(() => !isMenuOpen());
+
 console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)} ms`);
 
 // --------------------------------------------------
@@ -52,6 +60,13 @@ console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)
 
 app.on('update', (dt: number) => {
     // While the menu is open the game is paused: only the camera moves
+    // The piste map pauses the game too; it moves the camera itself
+    if (isPisteMapOpen()) {
+        updatePisteMap(dt);
+        updateAudio(dt, null);
+        return;
+    }
+
     if (isMenuOpen()) {
         updateCamera(dt, true);
         updateAudio(dt, null);   // paused: sounds fade out
@@ -62,6 +77,7 @@ app.on('update', (dt: number) => {
 
     // The chairlift runs first: it moves the player while they ride it
     updateChairlift(dt, input);
+    updateSkilifts(dt, input);
     const frame = updatePlayer(dt, input);
     // Netting, access gates and the moving carpet at the lift bottom
     updateLiftAccess(dt);
@@ -88,7 +104,8 @@ app.on('update', (dt: number) => {
 
     updateCamera(dt, false);
     // The speedometer is only for skiing, not for the lift or the carpet
-    showSpeed(player.speed, !player.riding && !player.onCarpet);
+    showSpeed(player.speed, !player.riding && !player.onCarpet && player.towed < 0);
+    showPiste(pisteAt(player.x, player.z));
     updateAudio(dt, frame);
 });
 

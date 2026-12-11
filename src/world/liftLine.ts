@@ -1,8 +1,7 @@
 import {
     surfaceHeight,
-    pisteCenterX,
-    pisteHalfWidth,
     smoothStep,
+    distanceOffPiste,
     LIFT_BOTTOM,
     LIFT_TOP
 } from './heightfield';
@@ -73,7 +72,7 @@ export function distanceFromLiftLine(x: number, z: number): { side: number; alon
 }
 
 function onPiste(x: number, z: number, margin: number): boolean {
-    return Math.abs(x - pisteCenterX(z)) < pisteHalfWidth(z) + margin;
+    return distanceOffPiste(x, z) < margin;
 }
 
 // ---------- ROPE SUPPORTS (stations and towers) ----------
@@ -104,7 +103,7 @@ function planSupports(): Support[] {
     for (let i = 0; i <= count; i++) {
         let distance = first + (last - first) * (i / count);
 
-        for (const shift of [0, 6, -6, 12, -12, 18, -18, 25, -25, 32, -32]) {
+        for (const shift of [0, 6, -6, 12, -12, 18, -18, 25, -25, 32, -32, 40, -40, 48, -48, 56, -56, 64, -64, 72, -72, 80, -80]) {
             const p = linePoint(distance + shift);
             const sideA = linePoint(distance + shift, GAUGE);
             const sideB = linePoint(distance + shift, -GAUGE);

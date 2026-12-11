@@ -7,17 +7,23 @@ import {
     pisteCenterX,
     pisteHalfWidth,
     smoothStep,
+    distanceOffPiste,
+    pisteTracks,
     RUN_START_Z,
     RUN_END_Z
 } from './world/heightfield';
+import type { PisteTrack } from './world/heightfield';
 
 // --------------------------------------------------
 // TERRAIN MESHES
 //
 // The mountain is drawn in three layers, from detailed to rough:
 //
-//   1. PISTE STRIP  – follows the winding piste, a point every ~1 m.
+//   1. PISTE STRIPS – follow each winding piste, a point every ~1 m.
 //                     This is where the player skis, so it needs detail.
+//                     (One strip for the main run and one per side piste;
+//                     where they overlap at junctions, groomed snow is
+//                     drawn on top of powder and the main run on top.)
 //   2. MOUNTAIN     – the land around the run, a point every 8 m.
 //   3. BACKDROP     – distant peaks, a point every 150 m.
 //
@@ -177,8 +183,8 @@ function gridToMesh(
             uvs[v * 2 + 1] = w;
 
             // Snow can't stick to very steep slopes: show rock there
-            // (only well away from the piste: the banks beside the run stay snowy)
-            const distanceFromRun = Math.abs(x - pisteCenterX(z));
+            // (only well away from the pistes: the banks beside a run stay snowy)
+            const distanceFromRun = distanceOffPiste(x, z) + 30;
             // Snow sticks up to about 35-40°; noise moves that limit around so
             // rock appears as outcrops and bands, like a real mountain face
             const patchiness = rockNoise.fractal(x * 0.004, z * 0.004, 4);
@@ -253,8 +259,42 @@ function stripOffset(across: number, halfWidth: number): number {
     return groomedHalf + ((across - MARGIN_COLUMNS - PISTE_COLUMNS) / MARGIN_COLUMNS) * (outer - groomedHalf);
 }
 
-function createPisteStrip() {
-    const totalRows = Math.round((STRIP_END_Z - STRIP_START_Z) / STRIP_ROW_SPACING);
+// Side pistes that exist at a given z
+const sideTracks = pisteTracks.filter(track => !track.main);
+
+// How far inside the main run's groomed snow a point is (> 0 = inside)
+function insideMainGroomed(x: number, z: number): number {
+    return pisteHalfWidth(z) + GROOMED_EDGE + 1 - Math.abs(x - pisteCenterX(z));
+}
+
+// Is a point covered by the main run's strip (groomed or powder edge)?
+function insideMainStrip(x: number, z: number): boolean {
+    return z > STRIP_START_Z && z < STRIP_END_Z &&
+        Math.abs(x - pisteCenterX(z)) < pisteHalfWidth(z) + STRIP_MARGIN;
+}
+
+// Is a point on a side piste's groomed snow?
+function onSideGroomed(x: number, z: number): boolean {
+    for (const track of sideTracks) {
+        if (z < track.from || z > track.to) continue;
+        if (Math.abs(x - track.centerX(z)) < track.halfWidth(z) + GROOMED_EDGE + 1) return true;
+    }
+    return false;
+}
+
+// Where strips overlap, the one that should be hidden is lowered a
+// few centimetres under the other (so they don't flicker):
+//   main run powder edge  under  a side piste's groomed snow
+//   side piste groomed    under  the main run's groomed snow
+//   side piste powder     under  anything of the main run's strip
+const mainPowderAdjust = (x: number, y: number, z: number) => onSideGroomed(x, z) ? y - 0.15 : y;
+const sideGroomedAdjust = (x: number, y: number, z: number) => insideMainGroomed(x, z) > 0 ? y - 0.06 : y;
+const sidePowderAdjust = (x: number, y: number, z: number) => insideMainStrip(x, z) || onSideGroomed(x, z) ? y - 0.1 : y;
+
+function createPisteStrip(track: PisteTrack, startZ: number, endZ: number,
+    groomedAdjust?: (x: number, y: number, z: number) => number,
+    powderAdjust?: (x: number, y: number, z: number) => number) {
+    const totalRows = Math.round((endZ - startZ) / STRIP_ROW_SPACING);
 
     // Grid columns: 0 = left skirt, 1..STRIP_COLUMNS+1 = surface, last = right skirt
     const columns = STRIP_COLUMNS + 3;
@@ -265,9 +305,9 @@ function createPisteStrip() {
         const rows = Math.min(STRIP_CHUNK_ROWS, totalRows - firstRow) + 1;
 
         const grid = buildGrid(columns, rows, (column, row, out) => {
-            const z = STRIP_START_Z + (firstRow + row) * STRIP_ROW_SPACING;
+            const z = startZ + (firstRow + row) * STRIP_ROW_SPACING;
             const across = Math.max(0, Math.min(STRIP_COLUMNS, column - 1));
-            let x = pisteCenterX(z) + stripOffset(across, pisteHalfWidth(z));
+            let x = track.centerX(z) + stripOffset(across, track.halfWidth(z));
 
             // The outermost columns slope gently down and outwards, following
             // the terrain, so any gap to the mountain layer looks like snow
@@ -283,19 +323,30 @@ function createPisteStrip() {
         // following the piste so the lines run down the run
         const groomed = gridToMesh(
             grid,
-            (x, z) => [(x - pisteCenterX(z)) / 4, z / 4],
-            undefined,
+            (x, z) => [(x - track.centerX(z)) / 4, z / 4],
+            groomedAdjust,
             firstGroomed,
             lastGroomed
         );
-        addTerrainEntity(`Piste ${firstRow}`, groomed, snowMaterial, true);
+        addTerrainEntity(`${track.name} ${firstRow}`, groomed, snowMaterial, true);
 
         // Powder on each side (including the hidden skirts)
         const powderUv = (x: number, z: number): [number, number] => [x / 8, z / 8];
-        const left = gridToMesh(grid, powderUv, undefined, 0, firstGroomed);
-        const right = gridToMesh(grid, powderUv, undefined, lastGroomed, columns - 1);
-        addTerrainEntity(`Piste Edge L ${firstRow}`, left, mountainMaterial, false);
-        addTerrainEntity(`Piste Edge R ${firstRow}`, right, mountainMaterial, false);
+        const left = gridToMesh(grid, powderUv, powderAdjust, 0, firstGroomed);
+        const right = gridToMesh(grid, powderUv, powderAdjust, lastGroomed, columns - 1);
+        addTerrainEntity(`${track.name} Edge L ${firstRow}`, left, mountainMaterial, false);
+        addTerrainEntity(`${track.name} Edge R ${firstRow}`, right, mountainMaterial, false);
+    }
+}
+
+function createPisteStrips() {
+    const main = pisteTracks[0];
+    createPisteStrip(main, STRIP_START_Z, STRIP_END_Z, undefined, sideTracks.length ? mainPowderAdjust : undefined);
+    for (const track of sideTracks) {
+        // (pistes with their own start or finish area: a bit beyond it too)
+        const startZ = track.startsAt ? track.from : track.from - 25;
+        const endZ = track.endsAt ? track.to : track.to + 25;
+        createPisteStrip(track, startZ, endZ, sideGroomedAdjust, sidePowderAdjust);
     }
 }
 
@@ -303,12 +354,21 @@ function createPisteStrip() {
 
 // Pushes the mountain layer down where the piste strip covers it
 function hideUnderStrip(x: number, y: number, z: number): number {
-    if (z < STRIP_START_Z + 4 || z > STRIP_END_Z - 4) return y;
-
-    const distance = Math.abs(x - pisteCenterX(z));
-    const coveredUntil = pisteHalfWidth(z) + STRIP_MARGIN - 8;
-
-    return y - 4 * (1 - smoothStep((distance - coveredUntil) / 6));
+    let covered = 0;
+    if (z > STRIP_START_Z + 4 && z < STRIP_END_Z - 4) {
+        const distance = Math.abs(x - pisteCenterX(z));
+        const coveredUntil = pisteHalfWidth(z) + STRIP_MARGIN - 8;
+        covered = 1 - smoothStep((distance - coveredUntil) / 6);
+    }
+    for (const track of sideTracks) {
+        const startZ = track.startsAt ? track.from : track.from - 25;
+        const endZ = track.endsAt ? track.to : track.to + 25;
+        if (z < startZ + 4 || z > endZ - 4) continue;
+        const distance = Math.abs(x - track.centerX(z));
+        const coveredUntil = track.halfWidth(z) + STRIP_MARGIN - 8;
+        covered = Math.max(covered, 1 - smoothStep((distance - coveredUntil) / 6));
+    }
+    return y - 4 * covered;
 }
 
 function createMountain() {
@@ -361,7 +421,7 @@ function createBackdrop() {
 }
 
 export function createTerrain() {
-    createPisteStrip();
+    createPisteStrips();
     createMountain();
     createBackdrop();
 }

@@ -3,10 +3,9 @@ import { app } from './engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from './meshBuilder';
 import { liftMaterial } from './materials';
 import {
-    parkFeatures, featureX, featureTop, jumpRamps, surfaceHeight, pisteCenterX
+    parkFeatures, featureX, featureTop, jumpRamps, lipLines, surfaceHeight
 } from './world/heightfield';
-import type { ParkFeature } from './world/heightfield';
-import { activeMap, MEGA } from './world/maps';
+import type { PlacedFeature } from './world/heightfield';
 
 // --------------------------------------------------
 // SNOWPARK FEATURES
@@ -35,15 +34,15 @@ export function createParkFeatures() {
 
     for (const ramp of jumpRamps) {
         if (ramp.entryOnly) continue;
-        addLipLine(b, ramp.x, ramp.lip, ramp.width - 2);
-        addMarker(b, ramp.x - ramp.width - 0.6, ramp.lip);
-        addMarker(b, ramp.x + ramp.width + 0.6, ramp.lip);
+        addLipLine(b, ramp.centerX, ramp.x, ramp.lip, ramp.width - 2);
+        addMarker(b, ramp.centerX, ramp.x - ramp.width - 0.6, ramp.lip);
+        addMarker(b, ramp.centerX, ramp.x + ramp.width + 0.6, ramp.lip);
     }
 
-    // The Mega Jump's take-off edge
-    if (activeMap.id === 'mega') {
-        addLipLine(b, 0, MEGA.lip, 11);
-        for (const side of [-1, 1]) addMarker(b, side * 13.5, MEGA.lip);
+    // Take-off edges without a kicker (the Mega Jump)
+    for (const line of lipLines) {
+        addLipLine(b, line.centerX, 0, line.lip, line.halfWidth);
+        for (const side of [-1, 1]) addMarker(b, line.centerX, side * (line.halfWidth + 2.5), line.lip);
     }
 
     if (b.vertexCount === 0) return;   // maps without a park
@@ -57,7 +56,7 @@ export function createParkFeatures() {
 }
 
 // Points along a feature, every metre from start to end
-function samplesAlong(feature: ParkFeature): number[] {
+function samplesAlong(feature: PlacedFeature): number[] {
     const count = Math.max(2, Math.ceil(feature.length / SAMPLE_STEP) + 1);
     const result: number[] = [];
     for (let i = 0; i < count; i++) result.push(feature.z + (feature.length * i) / (count - 1));
@@ -65,7 +64,7 @@ function samplesAlong(feature: ParkFeature): number[] {
 }
 
 // A round steel rail on dark legs
-function addRail(b: MeshBuilder, feature: ParkFeature) {
+function addRail(b: MeshBuilder, feature: PlacedFeature) {
     const radius = 0.05;
     const zs = samplesAlong(feature);
     const path: Vec3Tuple[] = zs.map(z => [featureX(feature, z), featureTop(feature, z) - radius, z]);
@@ -91,7 +90,7 @@ function addRail(b: MeshBuilder, feature: ParkFeature) {
 }
 
 // A box: flat white top, coloured sides, follows the slope
-function addBox(b: MeshBuilder, feature: ParkFeature, sideColor: RGB) {
+function addBox(b: MeshBuilder, feature: PlacedFeature, sideColor: RGB) {
     const zs = samplesAlong(feature);
     const half = feature.width / 2;
     const bevel = 0.03;
@@ -142,7 +141,7 @@ function addBox(b: MeshBuilder, feature: ParkFeature, sideColor: RGB) {
 // A painted line across the lip of a kicker. It is a very thin slab
 // (top just above the snow, bottom just below) so it has a clear inside
 // and its top always faces up.
-function addLipLine(b: MeshBuilder, offsetX: number, lip: number, halfWidth: number) {
+function addLipLine(b: MeshBuilder, centerX: (z: number) => number, offsetX: number, lip: number, halfWidth: number) {
     const depth = 0.6;
     const rows = 3;
     const across = Math.max(2, Math.ceil(halfWidth * 2));   // points across the top
@@ -153,14 +152,14 @@ function addLipLine(b: MeshBuilder, offsetX: number, lip: number, halfWidth: num
         const k = c % columns;
         const onTop = k <= across;
         const i = onTop ? k : columns - 1 - k;
-        const x = pisteCenterX(z) + offsetX - halfWidth + (2 * halfWidth * i) / across;
+        const x = centerX(z) + offsetX - halfWidth + (2 * halfWidth * i) / across;
         return [x, surfaceHeight(x, z) + (onTop ? 0.04 : -0.05), z];
     }, { wrap: true, color: () => LIP_PAINT });
 }
 
 // An orange marker pole beside a kicker lip
-function addMarker(b: MeshBuilder, offsetX: number, z: number) {
-    const x = pisteCenterX(z) + offsetX;
+function addMarker(b: MeshBuilder, centerX: (z: number) => number, offsetX: number, z: number) {
+    const x = centerX(z) + offsetX;
     const y = surfaceHeight(x, z);
     b.addBeam([x, y - 0.3, z], [x, y + 1.6, z], 0.03, MARKER_ORANGE);
     b.addRoundedBox([x, y + 1.45, z], [0.06, 0.25, 0.4], 0.2, MARKER_ORANGE);
