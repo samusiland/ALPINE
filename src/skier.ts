@@ -495,12 +495,14 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
 
     // Tuck (W at speed): low crouch, hands in front, poles under the arms
     const tuck: Pose = { ankle: 32, thighBack: 62, spine: 64, armForward: 66, armOut: 6, elbow: 100, poleAngle: 80 };
-    const wantsTuck = player.tucking && player.speed > 6 && !player.airborne ? 1 : 0;
+    // (on a T-bar W only speeds the lift up: no tucking or pushing)
+    const skiing = player.tucking && !player.airborne && player.towed < 0;
+    const wantsTuck = skiing && player.speed > 6 ? 1 : 0;
     tuckAmount += (wantsTuck - tuckAmount) * Math.min(1, dt * 5);
     pose = blendPose(pose, tuck, tuckAmount);
 
     // Pushing off with both poles (W at low speed)
-    if (player.tucking && player.speed <= 6 && !player.airborne) {
+    if (skiing && player.speed <= 6) {
         pushCycle += dt * Math.PI * 2 * 1.3;
         const swing = Math.sin(pushCycle);
         pose.armForward = 40 + 35 * swing;
@@ -764,8 +766,14 @@ export function updateSkierModel(
     });
 
     // ---------- UPPER BODY ----------
-    // In turns the shoulders keep facing down the hill
-    const twistTarget = onSnow && crash === 0 ? Math.max(-25, Math.min(25, -player.heading * 0.3)) : 0;
+    // In turns the shoulders keep facing a little down the hill. Only a
+    // little, and only when moving properly: standing still or gliding
+    // slowly across the slope (like just after getting off the lift) the
+    // body stays square over the skis instead of looking bent sideways
+    const twistSpeed = Math.min(1, Math.max(0, (player.speed - 4) / 8));
+    const twistTarget = onSnow && crash === 0
+        ? Math.max(-12, Math.min(12, -player.heading * 0.2)) * twistSpeed
+        : 0;
     upperTwist = approach(upperTwist, twistTarget, 4, dt);
 
     upperBody.setLocalPosition(0, hipY, hipZ);

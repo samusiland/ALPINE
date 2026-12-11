@@ -239,7 +239,7 @@ function hitTrees() {
 
     const hardHit = player.speed > 4 && player.crashTimer <= 0;
     if (hardHit) {
-        showTrick('HIT A TREE!');
+        showTrick(`HIT ${tree.name ?? 'A TREE'}!`);
         player.crashTimer = CRASH_DURATION;
         player.airRotation = 0;
         player.flipRotation = 0;

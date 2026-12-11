@@ -149,7 +149,7 @@ function buildTowers(b: MeshBuilder) {
         }
 
         // Skiers can crash into the towers
-        addObstacle(p.x, p.z, 0.7);
+        addObstacle(p.x, p.z, 0.7, 'A LIFT TOWER');
     }
 
     b.transform = null;
@@ -209,13 +209,13 @@ function buildStation(b: MeshBuilder, distance: number, heading: number, hutSide
 
     // Skiers can crash into the column and the hut
     const column = linePoint(distance);
-    addObstacle(column.x, column.z, 0.8);
+    addObstacle(column.x, column.z, 0.8, 'THE LIFT STATION');
     const hut = new pc.Vec3();
     b.transform!.transformPoint(new pc.Vec3(hutX, 0, 5), hut);
-    addObstacle(hut.x, hut.z, 1.9);
+    addObstacle(hut.x, hut.z, 1.9, 'THE LIFT HUT');
     const sheavePost = new pc.Vec3();
     b.transform!.transformPoint(new pc.Vec3(0, 0, sheaveZ), sheavePost);
-    addObstacle(sheavePost.x, sheavePost.z, 0.5);
+    addObstacle(sheavePost.x, sheavePost.z, 0.5, 'THE LIFT STATION');
 
     b.transform = null;
 }

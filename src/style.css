@@ -551,6 +551,7 @@ body {
     position: absolute;
     inset: 0;
     display: none;
+    pointer-events: auto;   /* the HUD lets clicks through; the map must catch them */
     background: radial-gradient(ellipse at 60% 50%, transparent 55%, rgba(8, 14, 22, 0.45));
 }
 

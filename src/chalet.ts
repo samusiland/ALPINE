@@ -196,9 +196,9 @@ export function createChalet() {
     app.root.addChild(entity);
 
     // Solid walls and racks: a ring of collision circles
-    const solid = (x: number, z: number, radius: number) => {
+    const solid = (x: number, z: number, radius: number, name = 'THE CHALET') => {
         const p = placement.transformPoint(new pc.Vec3(x, 0, z));
-        addObstacle(p.x, p.z, radius);
+        addObstacle(p.x, p.z, radius, name);
     };
     for (let x = -WIDTH / 2; x <= WIDTH / 2; x += 2) {
         solid(x, -DEPTH / 2, 1.1);
@@ -208,5 +208,5 @@ export function createChalet() {
         solid(-WIDTH / 2, z, 1.1);
         solid(WIDTH / 2, z, 1.1);
     }
-    for (const x of [-4.2, 4.2]) for (let dx = -3; dx <= 3; dx += 1) solid(x + dx, rackZ, 0.45);
+    for (const x of [-4.2, 4.2]) for (let dx = -3; dx <= 3; dx += 1) solid(x + dx, rackZ, 0.45, 'THE SKI RACK');
 }

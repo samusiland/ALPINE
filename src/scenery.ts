@@ -51,6 +51,7 @@ interface TreeTrunk {
     x: number;
     z: number;
     radius: number;
+    name?: string;      // what it is, for the crash message (trees have none)
 }
 
 const COLLISION_CELL = 10;
@@ -61,8 +62,10 @@ function cellKey(cellX: number, cellZ: number): string {
 }
 
 // Other solid things the skier can hit (e.g. chairlift towers)
-export function addObstacle(x: number, z: number, radius: number) {
-    addCollisionTree({ x, z, radius });
+// Something solid that isn't a tree: `name` is shown when you crash into it
+// (e.g. "THE LIFT HUT" gives "HIT THE LIFT HUT!")
+export function addObstacle(x: number, z: number, radius: number, name: string) {
+    addCollisionTree({ x, z, radius, name });
 }
 
 function addCollisionTree(tree: TreeTrunk) {

@@ -96,7 +96,7 @@ function buildStructures(b: MeshBuilder, lift: Skilift) {
             }
             b.addBeam([cx, top, cz], [cx, y + 0.12, cz], 0.03, DARK);
         }
-        addObstacle(p.x, p.z, 0.45);
+        addObstacle(p.x, p.z, 0.45, 'A LIFT POLE');
     }
 
     // Stations: a frame holding the big horizontal wheel the cable goes
@@ -113,7 +113,7 @@ function buildStructures(b: MeshBuilder, lift: Skilift) {
             const legGround = surfaceHeight(lx, lz);
             b.addBeam([lx, legGround - 0.4, lz], [w.x, wheelY + 0.35, w.z], 0.14, YELLOW);
         }
-        addObstacle(w.x, w.z, 1.2);
+        addObstacle(w.x, w.z, 1.2, 'THE LIFT STATION');
 
         // Hut beside the loading/unloading spot
         const hut = skiliftPoint(lift, distance - wheelOut * 3, -lift.upSide * (TBAR_GAUGE / 2 + 4.5));
@@ -123,7 +123,7 @@ function buildStructures(b: MeshBuilder, lift: Skilift) {
         b.addRoundedBox([0, 2.35, 0], [2.9, 0.25, 2.9], 0.1, ROOF);
         b.addRoundedBox([0, 1.45, 1.22], [1.6, 0.8, 0.06], 0.1, [50, 66, 84]);   // window
         b.transform = null;
-        addObstacle(hut.x, hut.z, 1.7);
+        addObstacle(hut.x, hut.z, 1.7, 'THE LIFT HUT');
     }
 }
 
