@@ -97,6 +97,15 @@ const LOOKS: Record<Weather, WeatherLook> = {
 
 let current: Weather | null = null;
 
+// How thick the haze is compared with the classic valley (a real
+// mountain range is seen from much further away)
+let fogScale = 1;
+export function setWorldScale(scale: number) {
+    fogScale = scale;
+    current = null;         // apply again with the new haze
+    applyWeather();
+}
+
 // Sets up the weather saved in the settings (called once at the start)
 export function createWeather() {
     createSnowfall();
@@ -117,7 +126,7 @@ export function applyWeather() {
     light.castShadows = look.shadows;
 
     app.scene.fog.color = new pc.Color(...look.fogColor);
-    app.scene.fog.density = look.fogDensity;
+    app.scene.fog.density = look.fogDensity * fogScale;
     app.scene.exposure = look.exposure;
 
     setSnowfall(look.snow);

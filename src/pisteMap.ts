@@ -21,8 +21,8 @@ import { HAS_LIFT, linePoint, supports } from './world/liftLine';
 // Click a piste to go there. The game is paused while the map is open.
 // --------------------------------------------------
 
-const COLORS: Record<Difficulty, string> = { blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e' };
-const LEVEL_NAMES: Record<Difficulty, string> = { blue: 'EASY', red: 'INTERMEDIATE', black: 'DIFFICULT', park: 'SNOWPARK' };
+const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e' };
+const LEVEL_NAMES: Record<Difficulty, string> = { green: 'BEGINNER', blue: 'EASY', red: 'INTERMEDIATE', black: 'DIFFICULT', park: 'SNOWPARK', route: 'SKI ROUTE' };
 
 const VIEW_PITCH = 28;      // degrees the map camera looks down
 const VIEW_YAW = -55;       // degrees: looking at the mountain from the side, so long runs cross the screen diagonally
@@ -45,7 +45,17 @@ export function isPisteMapOpen(): boolean {
 // opening the pause menu, whichever of the two hears it first)
 const usedKeys = new WeakSet<KeyboardEvent>();
 export function isKeyForPisteMap(event: KeyboardEvent): boolean {
-    return open || usedKeys.has(event);
+    return open || usedKeys.has(event) || otherMapOpen();
+}
+
+// A real resort has its own map (resort/resortMap.ts): it tells the
+// pause menu about itself through these two
+let otherMapOpen = () => false;
+export function shareMapKeys(isOpen: () => boolean) {
+    otherMapOpen = isOpen;
+}
+export function claimMapKey(event: KeyboardEvent) {
+    usedKeys.add(event);
 }
 
 export function initPisteMap(canOpen: () => boolean) {

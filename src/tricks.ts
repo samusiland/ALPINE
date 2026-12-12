@@ -1,6 +1,6 @@
 import { showTrick, showScore } from './hud';
 import { playTrickChime } from './audio';
-import { activeMap } from './world/maps';
+import { worldId } from './world/ground';
 
 // --------------------------------------------------
 // TRICKS, LANDINGS AND SCORING
@@ -45,8 +45,13 @@ let runScore = 0;
 let comboCount = 0;
 let lastTrickTime = -100;
 
-const BEST_KEY = `alpine.best.${activeMap.id}`;
-let bestScore = Number(localStorage.getItem(BEST_KEY) ?? 0) || 0;
+// Best score, kept per world (read once the world is loaded)
+const bestKey = () => `alpine.best.${worldId}`;
+let bestScore = -1;
+function best(): number {
+    if (bestScore < 0) bestScore = Number(localStorage.getItem(bestKey()) ?? 0) || 0;
+    return bestScore;
+}
 
 function now(): number {
     return performance.now() / 1000;
@@ -84,7 +89,7 @@ function grabName(spinning: boolean, flipping: boolean): string {
 }
 
 function refreshScore() {
-    showScore(runScore, bestScore);
+    showScore(runScore, best());
 }
 
 // Adds points to the run, with the combo multiplier. Returns the text to show.
@@ -163,11 +168,16 @@ export function scoreSlide(name: string, metres: number, clean: boolean) {
     showTrick(award(`${name} ${Math.round(metres)} M`, points, !clean));
 }
 
+// Knocking over another skier (the NPCs on the resort map)
+export function scoreKnockdown(name: string, points: number) {
+    showTrick(award(name, points, false));
+}
+
 // Called when a run ends (restart or finish): remember the best score
 export function endRun() {
-    if (runScore > bestScore) {
+    if (runScore > best()) {
         bestScore = runScore;
-        localStorage.setItem(BEST_KEY, String(bestScore));
+        localStorage.setItem(bestKey(), String(bestScore));
         if (runScore > 0) showTrick(`NEW BEST: ${runScore}`, 3);
     }
     runScore = 0;

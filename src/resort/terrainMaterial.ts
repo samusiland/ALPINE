@@ -1,0 +1,281 @@
+import * as pc from 'playcanvas';
+import { snowMaterial, mountainMaterial } from '../materials';
+import { createWindSnowNormalMap } from '../snowTextures';
+import type { MacroMaps } from './macroMaps.ts';
+import type { RockTextures } from './rockTexture.ts';
+
+// --------------------------------------------------
+// ONE MATERIAL FOR THE WHOLE MOUNTAIN
+//
+// A real resort's ground is one big surface where groomed pistes,
+// untouched powder and bare rock meet. Each point of the terrain says how
+// groomed it is (the alpha of its vertex colour, 0..1) and this material
+// mixes:
+//   - groomed "corduroy" (texture coordinates set 1: follows the piste,
+//     one tile = one 4 m groomer pass)
+//   - powder (texture coordinates set 0: 8 m tiles laid on the map)
+//   - rock and the shape of the ground from the mountain-wide "macro
+//     maps" (see macroMaps.ts), so distant mountains stay sharp
+// The vertex colour's red/green/blue can also tint rock (the backdrop).
+//
+// This swaps four small pieces of PlayCanvas' standard shader ("chunks"):
+// the colour and the bumps (mixing several textures instead of one),
+// the sky light (hollows get less) and the sunlight (mountain shadows).
+// --------------------------------------------------
+
+// Uniforms and values shared by the pieces below (getAlbedo runs first,
+// so getNormal and getAO can use what it worked out)
+const SHARED = `
+uniform sampler2D macroNormalMap;
+uniform sampler2D macroRockMap;
+uniform vec4 macroArea;
+uniform float macroStrength;
+uniform sampler2D rockColorMap;
+uniform sampler2D rockNormalMap;
+
+float tRock;            // how much bare rock shows here, 0..1
+float tDistance;        // metres from the camera
+float tCorduroy;        // how visible the corduroy ridges can be (0 where they'd flicker)
+vec3 tBlend;            // how much each of the three rock projections counts
+
+// Rock is laid on from three sides ("triplanar"), so cliffs don't
+// show a texture stretched down them
+vec4 rockSample(sampler2D map, float scale) {
+    vec3 p = vPositionW * scale;
+    return texture2D(map, p.zy) * tBlend.x + texture2D(map, p.xz) * tBlend.y + texture2D(map, p.xy) * tBlend.z;
+}
+`;
+
+const ALBEDO = `
+uniform vec3 material_diffuse;
+${SHARED}
+void getAlbedo() {
+    tDistance = distance(vPositionW, view_position);
+    vec3 n = normalize(vNormalW);
+    tBlend = pow(abs(n), vec3(4.0));
+    tBlend /= dot(tBlend, vec3(1.0));
+
+    vec3 groomed = {STD_DIFFUSE_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, {STD_TEXTURE_BIAS})).{STD_DIFFUSE_TEXTURE_CHANNEL};
+    vec3 powder = {STD_DIFFUSEDETAIL_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSEDETAIL_TEXTURE_NAME}, {STD_DIFFUSEDETAIL_TEXTURE_UV}, {STD_TEXTURE_BIAS})).{STD_DIFFUSEDETAIL_TEXTURE_CHANNEL};
+    // The corduroy ridges are ~3 cm apart (128 per 4 m pass): where more
+    // than about one ridge falls in a pixel they'd show false patterns,
+    // so they fade into plain groomed snow there
+    float ridgesPerPixel = length(fwidth({STD_DIFFUSE_TEXTURE_UV})) * 128.0;
+    tCorduroy = 1.0 - smoothstep(0.2, 0.55, ridgesPerPixel);
+    groomed = mix(vec3(0.905, 0.93, 0.965), groomed, tCorduroy);
+    vec3 snow = mix(powder, groomed, vVertexColor.a);
+
+    // Where rock shows: the mountain-wide map says roughly where; the
+    // rock's own bumps make the edge crisp and natural (snow fills the
+    // hollows first and the knobs stick out)
+    vec4 macro = texture2D(macroRockMap, (vPositionW.xz - macroArea.xy) * macroArea.zw);
+    vec4 rockNear = rockSample(rockColorMap, 1.0 / 9.0);
+    vec4 rockFar = rockSample(rockColorMap, 1.0 / 53.0);
+    vec4 rockVast = rockSample(rockColorMap, 1.0 / 290.0);
+    float rockHeight = rockNear.a * 0.12 + rockFar.a * 0.5 + rockVast.a * 0.38;
+    // (the backdrop has no rock map: there, less red = more rock)
+    float rockAmount = mix(1.0 - vVertexColor.r, macro.r, macroStrength);
+    float edge = mix(0.04, 0.22, smoothstep(200.0, 5000.0, tDistance));
+    tRock = smoothstep(0.5 - edge, 0.5 + edge, rockAmount + (rockHeight - 0.5) * 1.3 * smoothstep(0.0, 0.25, rockAmount)) * (1.0 - vVertexColor.a);
+
+    // Rock colour: the texture (stored brighter, squared back to real
+    // values), weathered darker in places and on the sheerest cliffs
+    vec3 rockColor = rockNear.rgb * (0.55 + 0.9 * rockFar.rgb) * (0.6 + 0.8 * rockVast.a);
+    rockColor *= rockColor * 0.6;
+    rockColor *= mix(1.0, 0.55, macro.g * macroStrength);
+    rockColor *= mix(1.0, 0.65, smoothstep(0.55, 0.15, n.y));
+
+    // Snow dusting: on rock that isn't too steep, snow lies in the
+    // cracks and on the ledges (the low spots of the rock's bumps)
+    float ledge = smoothstep(0.35, 0.8, n.y);
+    float dusting = ledge * smoothstep(0.62, 0.3, rockFar.a * 0.6 + rockVast.a * 0.4 + (1.0 - ledge) * 0.25);
+    rockColor = mix(rockColor, snow * 0.92, dusting * 0.85);
+
+    dAlbedo = material_diffuse.rgb * mix(snow, rockColor, tRock);
+
+    // Snow on a forest floor lies in the trees' shade (close by, the
+    // trees cast real shadows; further than those reach, it's darkened)
+    dAlbedo *= 1.0 - 0.3 * macro.b * macroStrength * smoothstep(300.0, 600.0, tDistance);
+
+    // Forest beyond where trees are drawn: dark conifers with snow
+    // between them, in clumps
+    float forest = macro.b * macroStrength * smoothstep(1900.0, 2600.0, tDistance);
+    vec3 trees = vec3(0.028, 0.04, 0.032) * (0.7 + 0.6 * rockFar.a);
+    dAlbedo = mix(dAlbedo, trees, forest * smoothstep(0.25, 0.6, forest + (rockFar.a - 0.5) * 0.4) * 0.85);
+}
+`;
+
+const NORMAL = `
+uniform float material_bumpiness;
+uniform float material_normalDetailMapBumpiness;
+void getNormal() {
+    vec3 groomed = {STD_NORMAL_TEXTURE_DECODE}(texture2DBias({STD_NORMAL_TEXTURE_NAME}, {STD_NORMAL_TEXTURE_UV}, {STD_TEXTURE_BIAS}));
+    vec3 powder = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2DBias({STD_NORMALDETAIL_TEXTURE_NAME}, {STD_NORMALDETAIL_TEXTURE_UV}, {STD_TEXTURE_BIAS}));
+    // The corduroy lines are a few centimetres apart: further away than
+    // a few tens of metres they blur into the snow (and would shimmer)
+    float corduroy = material_bumpiness * tCorduroy;
+    groomed = mix(vec3(0.0, 0.0, 1.0), groomed, corduroy);
+    // (the snow's lumps also fade out at a distance, where they'd shimmer)
+    powder = mix(vec3(0.0, 0.0, 1.0), powder, material_normalDetailMapBumpiness * (1.0 - smoothstep(40.0, 160.0, tDistance)));
+    vec3 snowNormal = powder;
+    vec3 detailed = normalize(dTBN * normalize(mix(snowNormal, groomed, vVertexColor.a)));
+
+    // The ground's shape: close by, the terrain's own points are fine
+    // enough (and include the small bumps); further away the 10 m
+    // macro normal map keeps every ridge and gully sharp
+    vec3 macroNormal = normalize(texture2D(macroNormalMap, (vPositionW.xz - macroArea.xy) * macroArea.zw).xyz * 2.0 - 1.0);
+    float far = smoothstep(120.0, 350.0, tDistance) * macroStrength;
+    vec3 base = normalize(mix(dVertexNormalW, macroNormal, far));
+
+    // the snow's little bumps, on top of the ground's shape
+    vec3 snowN = normalize(base + (detailed - dVertexNormalW));
+
+    // Rock: the blocks' faces from the three sides ("whiteout" blend)
+    vec3 p = vPositionW / 9.0;
+    vec3 nx = texture2D(rockNormalMap, p.zy).xyz * 2.0 - 1.0;
+    vec3 ny = texture2D(rockNormalMap, p.xz).xyz * 2.0 - 1.0;
+    vec3 nz = texture2D(rockNormalMap, p.xy).xyz * 2.0 - 1.0;
+    vec3 rockN = normalize(
+        vec3(nx.xy + base.zy, abs(nx.z) * base.x).zyx * tBlend.x +
+        vec3(ny.xy + base.xz, abs(ny.z) * base.y).xzy * tBlend.y +
+        vec3(nz.xy + base.xy, abs(nz.z) * base.z) * tBlend.z);
+    // (the blocks' bumps fade out far away, where they'd only shimmer)
+    rockN = normalize(mix(rockN, base, smoothstep(150.0, 900.0, tDistance)));
+
+    dNormalW = normalize(mix(snowN, rockN, tRock));
+}
+`;
+
+// Snow sparkles (glossy crystals); rock is matte
+const GLOSS = `
+void getGlossiness() {
+    dGlossiness = texture2DBias({STD_GLOSS_TEXTURE_NAME}, {STD_GLOSS_TEXTURE_UV}, {STD_TEXTURE_BIAS}).{STD_GLOSS_TEXTURE_CHANNEL};
+    dGlossiness = mix(dGlossiness, 0.12, tRock) + 0.0000001;
+}
+`;
+
+// Light from the sky is blocked in hollows and gullies (terrainLight.ts,
+// kept in the macro normal map's alpha)
+const AO = `
+void getAO() {
+    dAo = texture2D(macroNormalMap, (vPositionW.xz - macroArea.xy) * macroArea.zw).a;
+}
+`;
+
+// The sun is blocked by the mountains (terrainLight.ts, kept in the macro
+// rock map's alpha). This
+// replaces the sun's brightness on a surface ("Lambert": brighter the
+// more it faces the sun), multiplied by whether the sun is seen at all.
+// (the lighting code comes after getAlbedo's, so it can use its uniforms)
+const SUN = `
+float getLightDiffuse(vec3 worldNormal, vec3 viewDir, vec3 lightDirNorm) {
+    float seen = texture2D(macroRockMap, (vPositionW.xz - macroArea.xy) * macroArea.zw).a;
+    return max(dot(worldNormal, -lightDirNorm), 0.0) * seen;
+}
+`;
+
+let windSnow: pc.Texture | undefined;     // (made once, shared)
+
+// `macroStrength` 1 = use the macro maps fully (the resort's terrain),
+// 0 = only their light (the backdrop: rock from the vertex colour)
+export function createTerrainMaterial(macro: MacroMaps, rock: RockTextures, macroStrength = 1): pc.StandardMaterial {
+    const material = new pc.StandardMaterial();
+    material.useMetalness = true;
+    material.metalness = 0;
+    material.diffuse = new pc.Color(1, 1, 1);
+    material.diffuseVertexColor = true;
+
+    // Groomed corduroy (UV set 1)
+    material.diffuseMap = snowMaterial.diffuseMap;
+    material.diffuseMapUv = 1;
+    material.normalMap = snowMaterial.normalMap;
+    material.normalMapUv = 1;
+    material.bumpiness = 0.55;
+
+    // Powder (UV set 0) in the "detail" slots
+    material.diffuseDetailMap = mountainMaterial.diffuseMap;
+    material.diffuseDetailMapUv = 0;
+    material.normalDetailMap = windSnow ??= createWindSnowNormalMap();
+    material.normalDetailMapUv = 0;
+    material.normalDetailMapBumpiness = 0.8;
+
+    // Matte snow with sparkles
+    material.glossMap = mountainMaterial.glossMap;
+    material.glossMapUv = 0;
+    material.gloss = 1;
+
+    const chunks = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
+    chunks.set('diffusePS', ALBEDO);
+    chunks.set('normalMapPS', NORMAL);
+    chunks.set('aoPS', AO);
+    chunks.set('glossPS', GLOSS);
+    chunks.set('lightDiffuseLambertPS', SUN);
+    // (switches the "ao" step on; our version of it ignores the colour)
+    material.aoVertexColor = true;
+    material.aoVertexColorChannel = 'r';
+    // (written for the current shader chunk format)
+    material.shaderChunksVersion = '2.8';
+
+    material.setParameter('rockColorMap', rock.color);
+    material.setParameter('rockNormalMap', rock.normal);
+
+    material.setParameter('macroNormalMap', macro.normal);
+    material.setParameter('macroRockMap', macro.rock);
+    material.setParameter('macroArea', macro.area);
+    material.setParameter('macroStrength', macroStrength);
+    material.update();
+    return material;
+}
+
+// --------------------------------------------------
+// MOUNTAIN LIGHT FOR OTHER THINGS (trees)
+// Things standing on the mountain share its shadows: a tree in a valley
+// the sun can't reach shouldn't be sunlit. Far away, a forest is mostly
+// its dark, shaded inside: far trees get darker and show less snow.
+// --------------------------------------------------
+
+const OBJECT_SUN = `
+uniform sampler2D mountainSunMap;
+uniform vec4 mountainSunArea;
+float getLightDiffuse(vec3 worldNormal, vec3 viewDir, vec3 lightDirNorm) {
+    float seen = texture2D(mountainSunMap, (vPositionW.xz - mountainSunArea.xy) * mountainSunArea.zw).a;
+    return max(dot(worldNormal, -lightDirNorm), 0.0) * seen;
+}
+`;
+
+const FAR_FOLIAGE = `
+uniform vec3 material_diffuse;
+void getAlbedo() {
+    vec3 color = {STD_DIFFUSE_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, {STD_TEXTURE_BIAS})).{STD_DIFFUSE_TEXTURE_CHANNEL};
+    color *= saturate(vVertexColor.rgb);
+    float far = smoothstep(100.0, 1400.0, distance(vPositionW, view_position));
+    float snowy = smoothstep(0.25, 0.6, dot(color, vec3(0.333)));
+    color = mix(color, vec3(0.03, 0.045, 0.035), far * snowy * 0.75);
+    dAlbedo = material_diffuse.rgb * color * mix(1.0, 0.6, far);
+}
+`;
+
+// Far away, the picture of a tree is shrunk and its see-through edges
+// blur: so much of it becomes "half see-through" that most of the tree
+// would vanish. Making it more solid with distance keeps whole trees.
+const FAR_OPACITY = `
+uniform float material_opacity;
+uniform float material_alphaDitherScale;
+void getOpacity() {
+    dAlpha = material_opacity * texture2DBias({STD_OPACITY_TEXTURE_NAME}, {STD_OPACITY_TEXTURE_UV}, {STD_TEXTURE_BIAS}).{STD_OPACITY_TEXTURE_CHANNEL};
+    dAlpha = clamp(dAlpha * mix(1.0, 2.8, smoothstep(60.0, 900.0, distance(vPositionW, view_position))), 0.0, 1.0);
+}
+`;
+
+export function applyMountainLight(material: pc.StandardMaterial, macro: MacroMaps, farFoliage = false) {
+    const chunks = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
+    chunks.set('lightDiffuseLambertPS', OBJECT_SUN);
+    if (farFoliage) {
+        chunks.set('diffusePS', FAR_FOLIAGE);
+        chunks.set('opacityPS', FAR_OPACITY);
+    }
+    material.shaderChunksVersion = '2.8';
+    material.setParameter('mountainSunMap', macro.rock);
+    material.setParameter('mountainSunArea', macro.area);
+    material.update();
+}

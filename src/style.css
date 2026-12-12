@@ -632,3 +632,70 @@ body.piste-map-open #hud > :not(.piste-map):not(.screen-fade) {
     letter-spacing: 3px;
     opacity: 0.7;
 }
+
+/* ---------- LOADING SCREEN ---------- */
+.loading-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    background: radial-gradient(ellipse at 50% 40%, #2b4a6b, #0c1722);
+    color: white;
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+.loading-title {
+    font-size: 54px;
+    font-weight: bold;
+    letter-spacing: 10px;
+}
+
+.loading-title span {
+    color: #f5bd35;
+}
+
+.loading-text {
+    font-size: 13px;
+    letter-spacing: 3px;
+    color: rgba(255, 255, 255, 0.7);
+    max-width: 70vw;
+    text-align: center;
+}
+
+/* ---------- RESORT PISTE MAP ---------- */
+.resort-map canvas {
+    cursor: grab;
+}
+
+.legend-lift-dark {
+    border-top-color: #141414;
+    box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+}
+
+.resort-map-tag {
+    position: absolute;
+    display: none;
+    pointer-events: none;
+    padding: 7px 12px;
+    background: rgba(12, 18, 26, 0.9);
+    border-radius: 6px;
+    font-size: 11px;
+    letter-spacing: 1.5px;
+    line-height: 1.6;
+    white-space: nowrap;
+    text-shadow: none;
+}
+
+.resort-map-tag b {
+    font-size: 13px;
+    letter-spacing: 1px;
+}
+
+.resort-map-tag span {
+    color: #f5bd35;
+    margin-left: 6px;
+}

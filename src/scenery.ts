@@ -18,6 +18,7 @@ import type { PisteTrack } from './world/heightfield';
 import type { Difficulty } from './world/maps';
 import { distanceFromLiftLine, LIFT_LENGTH, HAS_LIFT } from './world/liftLine';
 import { nearSkilift } from './world/skiliftLines';
+import { addObstacle, addTreeTrunk } from './world/obstacles';
 import { CHALET } from './world/heightfield';
 import { activeMap } from './world/maps';
 
@@ -44,58 +45,8 @@ function random(): number {
 }
 
 // ---------- TREE COLLISION ----------
-// Trees near the piste are stored in a grid of 10 m cells,
-// so we only need to check the few trees close to the skier.
-
-interface TreeTrunk {
-    x: number;
-    z: number;
-    radius: number;
-    name?: string;      // what it is, for the crash message (trees have none)
-}
-
-const COLLISION_CELL = 10;
-const collisionGrid = new Map<string, TreeTrunk[]>();
-
-function cellKey(cellX: number, cellZ: number): string {
-    return `${cellX},${cellZ}`;
-}
-
-// Other solid things the skier can hit (e.g. chairlift towers)
-// Something solid that isn't a tree: `name` is shown when you crash into it
-// (e.g. "THE LIFT HUT" gives "HIT THE LIFT HUT!")
-export function addObstacle(x: number, z: number, radius: number, name: string) {
-    addCollisionTree({ x, z, radius, name });
-}
-
-function addCollisionTree(tree: TreeTrunk) {
-    const key = cellKey(Math.floor(tree.x / COLLISION_CELL), Math.floor(tree.z / COLLISION_CELL));
-    const list = collisionGrid.get(key);
-
-    if (list) list.push(tree);
-    else collisionGrid.set(key, [tree]);
-}
-
-// Returns the tree the skier is touching, or null
-export function findTreeCollision(x: number, z: number, skierRadius: number): TreeTrunk | null {
-    const cellX = Math.floor(x / COLLISION_CELL);
-    const cellZ = Math.floor(z / COLLISION_CELL);
-
-    for (let dx = -1; dx <= 1; dx++) {
-        for (let dz = -1; dz <= 1; dz++) {
-            const trees = collisionGrid.get(cellKey(cellX + dx, cellZ + dz));
-            if (!trees) continue;
-
-            for (const tree of trees) {
-                if (Math.hypot(x - tree.x, z - tree.z) < tree.radius + skierRadius) {
-                    return tree;
-                }
-            }
-        }
-    }
-
-    return null;
-}
+// (lives in world/obstacles.ts so every world can use it)
+export { addObstacle };
 
 // ---------- FORESTS ----------
 
@@ -155,7 +106,7 @@ function createForests() {
 
             // Only trees the skier can realistically reach need collision
             if (offPiste < 80) {
-                addCollisionTree({ x, z, radius: TRUNK_RADIUS * size });
+                addTreeTrunk(x, z, TRUNK_RADIUS * size);
             }
         }
     }
@@ -175,10 +126,12 @@ const MARKER_SPACING = 25;
 
 // Linear vertex colours (see materials.ts)
 export const DIFFICULTY_COLORS: Record<Difficulty, RGB> = {
+    green: [20, 140, 50],
     blue: [10, 60, 210],
     red: [190, 28, 24],
     black: [14, 14, 16],
-    park: [235, 95, 10]
+    park: [235, 95, 10],
+    route: [240, 170, 20]
 };
 
 function createPisteMarkers() {
@@ -225,7 +178,7 @@ function createPisteMarkers() {
 // Where a side piste splits off, a signpost stands in the fork between
 // the two runs: one board per piste, with its colour, name and an arrow.
 
-const SIGN_COLORS: Record<Difficulty, string> = { blue: '#1f5fd6', red: '#d42a1e', black: '#111', park: '#f07818' };
+const SIGN_COLORS: Record<Difficulty, string> = { green: '#1f9a3a', blue: '#1f5fd6', red: '#d42a1e', black: '#111', park: '#f07818', route: '#f0aa14' };
 
 function drawSign(rows: { track: PisteTrack; arrow: 'left' | 'right' }[]): pc.Texture {
     const canvas = document.createElement('canvas');

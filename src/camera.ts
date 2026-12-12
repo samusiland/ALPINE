@@ -2,9 +2,8 @@ import * as pc from 'playcanvas';
 import { cameraEntity } from './engine';
 import { player } from './player';
 import { skier } from './skier';
-import { surfaceHeight } from './world/heightfield';
+import { surfaceHeight, liftUpSide } from './world/ground';
 import { settings } from './settings';
-import { UP_SIDE } from './world/liftLine';
 
 // --------------------------------------------------
 // THIRD-PERSON CHASE CAMERA
@@ -117,8 +116,8 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     const travel = player.heading * Math.PI / 180;
     const travelX = Math.sin(travel);
     const travelZ = Math.cos(travel);
-    const outsideX = Math.cos(travel) * -UP_SIDE;
-    const outsideZ = -Math.sin(travel) * -UP_SIDE;
+    const outsideX = Math.cos(travel) * -liftUpSide;
+    const outsideZ = -Math.sin(travel) * -liftUpSide;
 
     ridePosition.set(
         feet.x + outsideX * 4.5 - travelX * 4,

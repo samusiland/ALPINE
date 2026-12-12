@@ -4,7 +4,7 @@ import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
 import type { Outfit, ShadowQuality, Weather } from './settings';
 import { WEATHERS, applyWeather } from './weather';
-import { activeMap } from './world/maps';
+import { worldName } from './world/ground';
 import { isKeyForPisteMap } from './pisteMap';
 import {
     jacketMaterial,
@@ -425,7 +425,7 @@ export function initMenu(onRestart: () => void) {
 
     // Show the map's name in the corner
     const status = document.querySelector('.status');
-    if (status) status.innerHTML = `${activeMap.name.toUpperCase()} &nbsp; • &nbsp; ALPINE`;
+    if (status) status.innerHTML = `${worldName.toUpperCase()} &nbsp; • &nbsp; ALPINE`;
 
     applyAll();
 }

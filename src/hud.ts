@@ -57,7 +57,7 @@ export function showSpeed(speed: number, visible = true) {
 
 // Which piste the skier is on: a coloured dot and the name,
 // or OFF-PISTE (null) in the powder between the runs
-const PISTE_DOT_COLORS = { blue: '#2f6fe8', red: '#e0352a', black: '#111', park: '#f28a1e' };
+const PISTE_DOT_COLORS = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#111', park: '#f28a1e', route: '#f2b21e' };
 let shownPiste = '';
 export function showPiste(piste: { name: string; difficulty: keyof typeof PISTE_DOT_COLORS } | null) {
     const key = piste ? piste.name : 'OFF';

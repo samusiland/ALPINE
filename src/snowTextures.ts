@@ -18,7 +18,7 @@ import { app } from './engine';
 const TEXTURE_SIZE = 512;
 
 // Seeded random numbers, so textures are the same every time
-function seededRandom(seed: number) {
+export function seededRandom(seed: number) {
     return () => {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 4294967296;
@@ -27,7 +27,7 @@ function seededRandom(seed: number) {
 
 // Smooth random pattern that wraps around at the edges.
 // `cells` = how many blobs across the texture.
-function tileableNoise(size: number, cells: number, seed: number): Float32Array {
+export function tileableNoise(size: number, cells: number, seed: number): Float32Array {
     const random = seededRandom(seed);
     const grid = new Float32Array(cells * cells);
     for (let i = 0; i < grid.length; i++) grid[i] = random();
@@ -55,7 +55,7 @@ function tileableNoise(size: number, cells: number, seed: number): Float32Array 
 }
 
 // Several noise layers added together (big blobs + small detail), range 0..1
-function layeredNoise(size: number, seed: number, cellSizes: number[]): Float32Array {
+export function layeredNoise(size: number, seed: number, cellSizes: number[]): Float32Array {
     const out = new Float32Array(size * size);
     let total = 0;
 
@@ -70,7 +70,7 @@ function layeredNoise(size: number, seed: number, cellSizes: number[]): Float32A
     return out;
 }
 
-function makeTexture(pixels: Uint8ClampedArray, name: string): pc.Texture {
+export function makeTexture(pixels: Uint8ClampedArray, name: string): pc.Texture {
     const texture = new pc.Texture(app.graphicsDevice, {
         name,
         width: TEXTURE_SIZE,
@@ -95,7 +95,7 @@ function makeTexture(pixels: Uint8ClampedArray, name: string): pc.Texture {
 
 // Turns a height pattern into a normal map.
 // `strength` = how deep the bumps look.
-function heightToNormalMap(height: Float32Array, strength: number): Uint8ClampedArray {
+export function heightToNormalMap(height: Float32Array, strength: number): Uint8ClampedArray {
     const size = TEXTURE_SIZE;
     const pixels = new Uint8ClampedArray(size * size * 4);
 
@@ -335,4 +335,26 @@ export function createGarmentFoldMap(): pc.Texture {
     }
 
     return makeTexture(heightToNormalMap(height, 3.2), 'Garment Folds');
+}
+
+// --------------------------------------------------
+// WIND-PACKED SNOW (real resorts, off-piste)
+// Mountain snow away from the pistes is shaped by the wind into soft
+// lumps and low, irregular drifts. Unlike the classic powder there are
+// no evenly spaced ripples (seen from afar those turn into stripes).
+// Only a normal map: the colour comes from the powder texture.
+// --------------------------------------------------
+
+export function createWindSnowNormalMap(): pc.Texture {
+    const size = TEXTURE_SIZE;
+    const lumps = layeredNoise(size, 613, [2, 5, 11]);
+    const drifts = layeredNoise(size, 719, [4, 9]);
+    const grain = layeredNoise(size, 823, [64, 128]);
+    const height = new Float32Array(size * size);
+    for (let i = 0; i < height.length; i++) {
+        // drifts: soft crests where the noise crosses its middle
+        const crest = 1 - Math.abs(drifts[i] - 0.5) * 2;
+        height[i] = lumps[i] * 1.4 + Math.pow(crest, 3) * 0.35 + grain[i] * 0.08;
+    }
+    return makeTexture(heightToNormalMap(height, 2.2), 'Wind Snow Normals');
 }

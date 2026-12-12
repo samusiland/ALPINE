@@ -24,8 +24,8 @@
 
 import { player, type PlayerFrame } from './player';
 import { settings } from './settings';
-import { offPisteAmount } from './world/heightfield';
-import { findTreeCollision } from './scenery';
+import { offPisteAmount } from './world/ground';
+import { findTreeCollision } from './world/obstacles';
 
 let context: AudioContext | null = null;
 let master: GainNode;

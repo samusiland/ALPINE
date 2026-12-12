@@ -1,0 +1,649 @@
+import type { Lift, Piste, PisteDifficulty, Point } from './types.ts';
+import type { LoadedGrid, LoadedResort } from './load.ts';
+import { gridHeight } from './load.ts';
+import { insidePolygon } from './osm.ts';
+import { SimplexNoise } from '../world/noise';
+import { setGround } from '../world/ground';
+import type { PisteInfo } from '../world/ground';
+import type { Difficulty } from '../world/maps';
+
+// --------------------------------------------------
+// THE GROUND OF A REAL RESORT
+//
+// Heights come from the satellite height map (10 m apart, smoothly
+// interpolated in between). On top of that:
+//   - pistes are groomed: their snow is smoothed out, like the piste
+//     machines do every night
+//   - off the pistes the snow has small natural bumps and drifts
+// Pistes are OpenStreetMap lines (with a typical width) or outlines.
+// --------------------------------------------------
+
+// Half the width of a piste drawn as a line on the map, by difficulty
+const HALF_WIDTH: Record<PisteDifficulty, number> = {
+    novice: 22, easy: 20, intermediate: 18, advanced: 15, expert: 13, freeride: 10, unknown: 17
+};
+const PATH_HALF_WIDTH = 4;        // a path across a steep slope: ~8 m wide
+const BENCH_KEEP = 0.25;          // how much of the hillside's sideways tilt a levelled piste keeps
+const BENCH_REACH = 6;            // metres past the piste edge the levelling blends out over
+const OVERLAP_BLEND = 25;         // metres over which overlapping pistes share their level
+export const DRAWN_SPACING = 2.5;  // metres between the points of the finest terrain squares
+const WIDTH_CHANGE = 15;          // metres over which a piste's width changes at a corner
+const CENTRE_STEP = 2;            // metres between the centre-line points bench() averages
+const CENTRE_SPREAD = 3;          // metres: how far that average reaches (bell-curve width)
+const CENTRE_REACH = 12;          // metres: points further along than this are ignored
+const BEND_REACH = 12;           // metres: nearby pieces of a piste line within this count in a bend
+const EDGE_FEATHER = 3;           // metres over which groomed snow fades into powder
+const GROOM_SMOOTHING = 2;        // grid cells: how much the groomers even out the snow
+
+const DIFFICULTY_TO_COLOUR: Record<PisteDifficulty, Difficulty> = {
+    novice: 'green', easy: 'blue', intermediate: 'red', advanced: 'black', expert: 'black', freeride: 'route', unknown: 'blue'
+};
+
+// ---------- PISTE SHAPES ----------
+
+export interface PisteShape {
+    piste: Piste;
+    info: PisteInfo;
+    groomed: boolean;
+    half: number;               // the widest half-width (lines)
+    halves: number[];           // half-width of each piece (index = its end point)
+    points: Point[];
+    along: number[];            // metres from the start, at each point (lines)
+}
+
+// What is at a point: the piste, how much of the snow is groomed there
+// (0..1) and where the point is in the piste's own frame
+export interface PisteHit {
+    shape: PisteShape;
+    coverage: number;
+    across: number;             // metres from the centre line (+ = right of travel)
+    along: number;              // metres down the piste
+    dirX: number;               // the piste's direction there
+    dirZ: number;
+}
+
+const CELL = 64;                // spatial index cell (metres)
+const AREA = 65535;             // index entry for a whole piste outline
+
+// The half-width of a piste line at a point of one piece (t = 0..1 along
+// it). Each piece has its own width (narrow where it is a path across a
+// steep slope), but the width changes gradually over WIDTH_CHANGE metres
+// around a corner: a sudden step would make a step in the snow.
+export function halfAt(shape: PisteShape, segment: number, t: number): number {
+    const halves = shape.halves, last = shape.points.length - 1;
+    const here = halves[segment];
+    const length = shape.along[segment] - shape.along[segment - 1];
+    const a = t * length, b = length - a;           // metres from each end
+    const ramp = Math.min(WIDTH_CHANGE, length / 2);
+    let half = here;
+    if (segment > 1 && a < ramp) {
+        const corner = (halves[segment - 1] + here) / 2;
+        half += (corner - here) * (1 - smoothStep(a / ramp));
+    }
+    if (segment < last && b < ramp) {
+        const corner = (halves[segment + 1] + here) / 2;
+        half += (corner - here) * (1 - smoothStep(b / ramp));
+    }
+    return half;
+}
+
+export class ResortGround {
+    readonly resort: LoadedResort;
+    readonly shapes: PisteShape[] = [];
+    private centreHeights: Float32Array[] = [];
+    // (scratch space for bench(), reused so it makes no garbage)
+    private readonly benchShapes = new Map<number, { stamp: number; nearest: number; half: number; sum: number; middle: number }>();
+    private benchStamp = 0;
+    private readonly index = new Map<number, number[]>();     // cell -> index entries
+    private readonly terrain: LoadedGrid;
+    private readonly groomedMask: Float32Array;               // per terrain grid point, 0..1
+    private readonly noise = new SimplexNoise(2026);
+
+    constructor(resort: LoadedResort) {
+        this.resort = resort;
+        this.terrain = resort.terrain;
+
+        const seen = new Set<string>();
+        for (const piste of resort.pistes) {
+            if (piste.points.length < (piste.area ? 3 : 2)) continue;
+            const info: PisteInfo = {
+                name: pisteLabel(piste),
+                difficulty: DIFFICULTY_TO_COLOUR[piste.difficulty]
+            };
+            const along = [0];
+            for (let i = 1; i < piste.points.length; i++) {
+                const [ax, az] = piste.points[i - 1], [bx, bz] = piste.points[i];
+                along.push(along[i - 1] + Math.hypot(bx - ax, bz - az));
+            }
+            // (the same run is sometimes on the map twice: as a route and
+            // as its pieces)
+            const key = `${piste.points.length}:${piste.points[0]}:${piste.points[piste.points.length - 1]}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const halves = piste.area ? [] : this.segmentWidths(piste.points, HALF_WIDTH[piste.difficulty]);
+            this.addShape({ piste, info, groomed: piste.groomed, half: Math.max(0, ...halves), halves, points: piste.points, along });
+        }
+
+        // How groomed every grid point is, then the groomers' work:
+        // blend the snow towards a smoothed version of itself on pistes
+        this.groomedMask = new Float32Array(this.terrain.columns * this.terrain.rows);
+        this.groom();
+        this.measureCentres();
+    }
+
+    // ---------- SPATIAL INDEX ----------
+    // Every piste is filed under the 64 m squares it touches, so a
+    // question about one spot only looks at the few pistes nearby.
+
+    private cellKey(cx: number, cz: number): number {
+        return (cz + 1000) * 4000 + (cx + 1000);
+    }
+
+    // Index entries: shape number * 65536 + segment number (AREA = whole outline)
+    private addShape(shape: PisteShape) {
+        const id = this.shapes.length;
+        this.shapes.push(shape);
+        const reach = shape.piste.area ? EDGE_FEATHER : shape.half + Math.max(EDGE_FEATHER, BENCH_REACH) + BEND_REACH;
+        const file = (code: number, minX: number, minZ: number, maxX: number, maxZ: number) => {
+            for (let cz = Math.floor((minZ - reach) / CELL); cz <= Math.floor((maxZ + reach) / CELL); cz++) {
+                for (let cx = Math.floor((minX - reach) / CELL); cx <= Math.floor((maxX + reach) / CELL); cx++) {
+                    const key = this.cellKey(cx, cz);
+                    const list = this.index.get(key);
+                    if (!list) this.index.set(key, [code]);
+                    else list.push(code);
+                }
+            }
+        };
+        if (shape.piste.area) {
+            let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+            for (const [x, z] of shape.points) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+            file(id * 65536 + AREA, minX, minZ, maxX, maxZ);
+        } else {
+            for (let i = 1; i < shape.points.length; i++) {
+                const [ax, az] = shape.points[i - 1], [bx, bz] = shape.points[i];
+                file(id * 65536 + i, Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz));
+            }
+        }
+    }
+
+    // The most-covering piste at a point (null if none)
+    pisteHit(x: number, z: number): PisteHit | null {
+        const list = this.index.get(this.cellKey(Math.floor(x / CELL), Math.floor(z / CELL)));
+        if (!list) return null;
+        let best: PisteHit | null = null;
+        let bestMargin = Infinity;      // distance beyond the piste's half-width
+        for (const code of list) {
+            const id = Math.floor(code / 65536), segment = code - id * 65536;
+            const shape = this.shapes[id];
+            if (segment === AREA) {
+                const hit = this.areaHit(shape, x, z);
+                if (hit && (!best || hit.coverage > best.coverage)) { best = hit; bestMargin = -1; }
+                continue;
+            }
+            // distance to this piece of the piste's centre line
+            const p = shape.points;
+            const ax = p[segment - 1][0], az = p[segment - 1][1];
+            const dx = p[segment][0] - ax, dz = p[segment][1] - az;
+            const length2 = dx * dx + dz * dz;
+            if (length2 < 1e-6) continue;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
+            const distance = Math.hypot(x - ax - dx * t, z - az - dz * t);
+            const margin = distance - halfAt(shape, segment, t);
+            if (margin >= EDGE_FEATHER) continue;
+            const coverage = 1 - smoothStep(margin / EDGE_FEATHER);
+            if (best && (coverage < best.coverage || (coverage === best.coverage && margin >= bestMargin))) continue;
+            const length = Math.sqrt(length2);
+            const dirX = dx / length, dirZ = dz / length;
+            best = {
+                shape, coverage,
+                // (+ = to the right when looking along the piste)
+                across: (x - ax) * -dirZ + (z - az) * dirX,
+                along: shape.along[segment - 1] + t * length,
+                dirX, dirZ
+            };
+            bestMargin = margin;
+        }
+        return best;
+    }
+
+    private areaHit(shape: PisteShape, x: number, z: number): PisteHit | null {
+        const inside = insidePolygon([x, z], shape.points);
+        // distance to the outline, for a soft edge
+        const p = shape.points;
+        let edge = Infinity;
+        for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+            const ax = p[j][0], az = p[j][1], dx = p[i][0] - ax, dz = p[i][1] - az;
+            const length2 = dx * dx + dz * dz || 1;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
+            edge = Math.min(edge, Math.hypot(x - ax - dx * t, z - az - dz * t));
+        }
+        const signed = inside ? -edge : edge;
+        const coverage = 1 - smoothStep(signed / EDGE_FEATHER);
+        if (coverage <= 0) return null;
+        // (areas have no direction: grooming lines follow the fall line,
+        // worked out where needed)
+        return { shape, coverage, across: x, along: z, dirX: 0, dirZ: 1 };
+    }
+
+    // How wide each piece of a piste is. Where a run crosses a steep
+    // hillside, it's really a narrow path cut into the slope (a "Skiweg"),
+    // not a wide piste: those pieces are made path-wide.
+    private segmentWidths(points: Point[], full: number): number[] {
+        const halves = [full];
+        for (let i = 1; i < points.length; i++) {
+            const [ax, az] = points[i - 1], [bx, bz] = points[i];
+            const length = Math.hypot(bx - ax, bz - az) || 1;
+            const nx = -(bz - az) / length, nz = (bx - ax) / length;
+            // the steepest sideways tilt along this piece
+            let side = 0;
+            for (let t = 0.1; t < 1; t += 0.2) {
+                const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+                const h1 = this.baseHeight(x + nx * 12, z + nz * 12), h2 = this.baseHeight(x - nx * 12, z - nz * 12);
+                side = Math.max(side, Math.abs(h1 - h2) / 24);
+            }
+            halves.push(full + (PATH_HALF_WIDTH - full) * smoothStep((side - 0.3) / 0.2));
+        }
+        return halves;
+    }
+
+    // Pistes are levelled across ("benched"), like the bulldozers and
+    // groomers do: the snow across a run is brought towards the height of
+    // its middle, keeping only a little of the hillside's sideways tilt.
+    // Where pistes meet, their levelling is blended, so there's no step.
+    private bench(x: number, z: number, h: number): number {
+        const list = this.index.get(this.cellKey(Math.floor(x / CELL), Math.floor(z / CELL)));
+        if (!list) return h;
+        // The height of the piste's middle here is a soft average of the
+        // ground at the centre-line points near this spot (points every
+        // CENTRE_STEP metres; nearer ones count more, in a bell curve).
+        // Snapping to the nearest point of the line instead leaves a
+        // little crest at every corner of the line, enough to throw a
+        // fast skier into the air.
+        let pieces = 0;
+        for (const code of list) {
+            const id = Math.floor(code / 65536), segment = code - id * 65536;
+            if (segment === AREA) continue;
+            const shape = this.shapes[id];
+            if (!shape.groomed) continue;
+            const p = shape.points;
+            const ax = p[segment - 1][0], az = p[segment - 1][1];
+            const dx = p[segment][0] - ax, dz = p[segment][1] - az;
+            const length2 = dx * dx + dz * dz;
+            if (length2 < 1e-6) continue;
+            const length = Math.sqrt(length2);
+            const tRaw = ((x - ax) * dx + (z - az) * dz) / length2;
+            const t = Math.max(0, Math.min(1, tRaw));
+            const distance = Math.hypot(x - ax - dx * t, z - az - dz * t);
+            const half = halfAt(shape, segment, t);
+            if (distance - half >= BENCH_REACH + BEND_REACH) continue;
+
+            let entry = this.benchShapes.get(id);
+            if (!entry || entry.stamp !== this.benchStamp) {
+                entry = { stamp: this.benchStamp, nearest: Infinity, half: 0, sum: 0, middle: 0 };
+                this.benchShapes.set(id, entry);
+            }
+            if (distance < entry.nearest) { entry.nearest = distance; entry.half = half; }
+
+            // centre points on this piece, within reach of the projection
+            const startAlong = shape.along[segment - 1];
+            const heights = this.centreHeights[id];
+            const from = Math.max(0, Math.ceil((startAlong + t * length - CENTRE_REACH) / CENTRE_STEP));
+            const to = Math.min(heights.length - 1, Math.floor((startAlong + t * length + CENTRE_REACH) / CENTRE_STEP));
+            for (let k = from; k <= to; k++) {
+                const a = k * CENTRE_STEP - startAlong;
+                // each point belongs to exactly one piece (the last one gets its end too)
+                if (a < 0 || (a >= length && segment < p.length - 1) || a > length + 1e-6) continue;
+                const f = a / length;
+                const ex = x - ax - dx * f, ez = z - az - dz * f;
+                const w = Math.exp(-(ex * ex + ez * ez) / (2 * CENTRE_SPREAD * CENTRE_SPREAD));
+                entry.sum += w;
+                entry.middle += w * heights[k];
+            }
+            pieces++;
+        }
+        if (pieces === 0) {
+            this.benchStamp++;
+            return h;
+        }
+
+        // Then blend the pistes by how much each covers this spot
+        let total = 0, weights = 0, strongest = 0;
+        for (const entry of this.benchShapes.values()) {
+            if (entry.stamp !== this.benchStamp || entry.sum <= 0) continue;
+            const middle = entry.middle / entry.sum;
+            const margin = entry.nearest - entry.half;
+            // (the levelling reaches a little past the edge, so the
+            // hillside meets it in a bank, not a wall)
+            if (margin >= BENCH_REACH) continue;
+            // how much of the levelling is done here (none past the edge)
+            const weight = 1 - smoothStep((margin + EDGE_FEATHER) / (BENCH_REACH + EDGE_FEATHER));
+            // where pistes overlap, whose level to use: shared over a
+            // wide distance, so two pistes at different heights side by
+            // side meet in a gentle roll, not a ledge
+            const share = smoothStep((BENCH_REACH - margin) / (BENCH_REACH + OVERLAP_BLEND));
+            total += share * (middle + (h - middle) * BENCH_KEEP - h);
+            weights += share;
+            strongest = Math.max(strongest, weight);
+        }
+        this.benchStamp++;
+        return weights > 0 ? h + (total / weights) * strongest : h;
+    }
+
+    // The ground height at points every CENTRE_STEP metres along each
+    // piste line (after grooming), for bench()
+    private measureCentres() {
+        this.centreHeights = this.shapes.map(shape => {
+            if (shape.piste.area) return new Float32Array(0);
+            const total = shape.along[shape.along.length - 1];
+            const count = Math.floor(total / CENTRE_STEP) + 1;
+            const heights = new Float32Array(count);
+            let segment = 1;
+            for (let k = 0; k < count; k++) {
+                const d = k * CENTRE_STEP;
+                while (segment < shape.points.length - 1 && shape.along[segment] < d) segment++;
+                const [ax, az] = shape.points[segment - 1], [bx, bz] = shape.points[segment];
+                const piece = shape.along[segment] - shape.along[segment - 1] || 1;
+                const f = Math.max(0, Math.min(1, (d - shape.along[segment - 1]) / piece));
+                heights[k] = this.baseHeight(ax + (bx - ax) * f, az + (bz - az) * f);
+            }
+            return heights;
+        });
+    }
+
+    // ---------- GROOMING ----------
+
+    private groom() {
+        const g = this.terrain;
+        const { columns, rows, spacing } = g;
+        for (let r = 0; r < rows; r++) {
+            const z = g.minZ + r * spacing;
+            for (let c = 0; c < columns; c++) {
+                const hit = this.pisteHit(g.minX + c * spacing, z);
+                if (hit && hit.shape.groomed) this.groomedMask[r * columns + c] = hit.coverage;
+            }
+        }
+        // Smoothed heights (a box blur, twice = close to a soft bell shape)
+        const smoothed = new Float32Array(g.heights);
+        const temp = new Float32Array(smoothed.length);
+        const k = GROOM_SMOOTHING;
+        for (let pass = 0; pass < 2; pass++) {
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < columns; c++) {
+                    let sum = 0, n = 0;
+                    for (let i = -k; i <= k; i++) { const cc = c + i; if (cc >= 0 && cc < columns) { sum += smoothed[r * columns + cc]; n++; } }
+                    temp[r * columns + c] = sum / n;
+                }
+            }
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < columns; c++) {
+                    let sum = 0, n = 0;
+                    for (let i = -k; i <= k; i++) { const rr = r + i; if (rr >= 0 && rr < rows) { sum += temp[rr * columns + c]; n++; } }
+                    smoothed[r * columns + c] = sum / n;
+                }
+            }
+        }
+        // (a slightly wider mask, so the smoothing blends in beside the piste)
+        for (let i = 0; i < g.heights.length; i++) {
+            const m = this.groomedMask[i];
+            if (m > 0) g.heights[i] += (smoothed[i] - g.heights[i]) * m;
+        }
+    }
+
+    // 0..1: how groomed the snow is (bilinear between grid points)
+    groomedAmount(x: number, z: number): number {
+        const g = this.terrain;
+        const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
+        if (fc < 0 || fr < 0 || fc >= g.columns - 1 || fr >= g.rows - 1) return 0;
+        const c = Math.floor(fc), r = Math.floor(fr), tc = fc - c, tr = fr - r;
+        const m = this.groomedMask, i = r * g.columns + c;
+        return (m[i] * (1 - tc) + m[i + 1] * tc) * (1 - tr) + (m[i + g.columns] * (1 - tc) + m[i + g.columns + 1] * tc) * tr;
+    }
+
+    // ---------- HEIGHT ----------
+
+    // The big shape of the land (no small bumps)
+    baseHeight(x: number, z: number): number {
+        const h = gridHeight(this.terrain, x, z);
+        if (!Number.isNaN(h)) return h;
+        const far = gridHeight(this.resort.backdrop, x, z);
+        return Number.isNaN(far) ? 0 : far;
+    }
+
+    // The satellite heights have one point every 10 m, which smooths
+    // mountains into round blobs. Real slopes are carved by erosion into
+    // rocky ribs and gullies, and open snowfields roll gently. This adds
+    // that missing detail: "ridged" noise (sharp crests, rounded
+    // hollows), strongest on steep ground, none on the groomed pistes.
+    erosion(x: number, z: number): number {
+        const offPiste = 1 - this.groomedAmount(x, z);
+        if (offPiste <= 0) return 0;
+        const [gx, gz] = this.gradient(x, z);
+        const steep = smoothStep((Math.hypot(gx, gz) - 0.3) / 0.6);
+        const n = this.noise;
+        // (crests rounded off a little, so they never get steeper than
+        // you can push up: sqrt(n² + k) instead of |n|)
+        const ridged = (f: number, seed: number) => {
+            const v = n.noise(x * f + seed, z * f - seed);
+            const crest = 1 - Math.sqrt(v * v + 0.03);
+            return crest * crest - 0.4;
+        };
+        const rolls = n.noise(x / 70 + 300, z / 70) * 1.4 + n.noise(x / 23 - 90, z / 23) * 0.4;
+        const ribs = steep > 0 ? steep * (ridged(1 / 95, 11) * 9 + ridged(1 / 38, 57) * 2.6 + ridged(1 / 17, 91) * 0.6) : 0;
+        return (rolls + ribs) * offPiste;
+    }
+
+    // The land: satellite heights plus erosion (what the terrain shows)
+    landHeight(x: number, z: number): number {
+        const base = this.baseHeight(x, z);
+        return this.bench(x, z, base) + this.erosion(x, z);
+    }
+
+    // How steep the satellite heights are (rise per metre east, south),
+    // smoothly blended between the height points
+    private gradient(x: number, z: number): [number, number] {
+        const g = this.terrain, h = g.heights;
+        const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
+        if (fc < 1 || fr < 1 || fc >= g.columns - 2 || fr >= g.rows - 2) return [0, 0];
+        const c = Math.floor(fc), r = Math.floor(fr), tc = fc - c, tr = fr - r;
+        const W = g.columns, s2 = 2 * g.spacing;
+        const gxAt = (i: number) => (h[i + 1] - h[i - 1]) / s2;
+        const gzAt = (i: number) => (h[i + W] - h[i - W]) / s2;
+        const i = r * W + c;
+        const blend = (f: (i: number) => number) =>
+            (f(i) * (1 - tc) + f(i + 1) * tc) * (1 - tr) + (f(i + W) * (1 - tc) + f(i + W + 1) * tc) * tr;
+        return [blend(gxAt), blend(gzAt)];
+    }
+
+    // The snow surface as it is DRAWN up close: the terrain mesh has a
+    // point every DRAWN_SPACING metres and flat triangles in between, so
+    // small bumps between the points are cut off. (The physics uses the
+    // smooth surfaceHeight(): skiing over flat facets would feel like
+    // tiny steps. This is only for drawing people on top of the snow.)
+    drawnHeight(x: number, z: number): number {
+        const g = this.terrain;
+        const fx = (x - g.minX) / DRAWN_SPACING, fz = (z - g.minZ) / DRAWN_SPACING;
+        const i = Math.floor(fx), j = Math.floor(fz);
+        const u = fx - i, v = fz - j;
+        const x0 = g.minX + i * DRAWN_SPACING, z0 = g.minZ + j * DRAWN_SPACING;
+        const b = this.surfaceHeight(x0 + DRAWN_SPACING, z0);
+        const c = this.surfaceHeight(x0, z0 + DRAWN_SPACING);
+        // (each square is split along the diagonal from b to c, as in resortTerrain.ts)
+        if (u + v <= 1) {
+            const a = this.surfaceHeight(x0, z0);
+            return a + (b - a) * u + (c - a) * v;
+        }
+        const d = this.surfaceHeight(x0 + DRAWN_SPACING, z0 + DRAWN_SPACING);
+        return d + (c - d) * (1 - u) + (b - d) * (1 - v);
+    }
+
+    // How far to raise a person so their skis are never inside the
+    // drawn snow (0 where the drawn snow is lower than the real surface)
+    drawnLift(x: number, z: number): number {
+        return Math.max(0, this.drawnHeight(x, z) - this.surfaceHeight(x, z));
+    }
+
+    // The snow surface: the land plus natural bumps off the piste
+    surfaceHeight(x: number, z: number): number {
+        const base = this.landHeight(x, z);
+        const powder = 1 - this.groomedAmount(x, z);
+        if (powder <= 0) return base;
+        // wind-blown drifts and buried rocks (a few tens of cm)
+        const bumps = this.noise.noise(x * 0.11, z * 0.11) * 0.28 + this.noise.noise(x * 0.27 + 40, z * 0.27) * 0.1;
+        return base + bumps * powder;
+    }
+
+    // ---------- START ----------
+
+    // Where to begin: the top of a lift with a view, facing down a piste
+    startPoint(): { x: number; z: number; heading: number } {
+        const chosen = START_SPOTS[this.resort.slug];
+        if (chosen) return this.skiSpotNear(chosen[0], chosen[1]);
+        const lifts = this.resort.lifts.filter(l => !l.underground && l.type !== 'goods' && l.points.length > 1);
+        const preferred = lifts.find(l => /rothorn/i.test(l.name) && l.type === 'cable_car') ??
+            lifts.sort((a, b) => this.topOf(b)[2] - this.topOf(a)[2])[0];
+        const [x, z] = preferred ? this.topOf(preferred) : [0, 0];
+        return this.skiSpotNear(x, z);
+    }
+
+    // The nearest spot on a groomed piste (within 400 m), facing downhill,
+    // with room around it: not in or right next to a building (lift
+    // stations stand on the pistes), so you and the camera are outside
+    skiSpotNear(x: number, z: number): { x: number; z: number; heading: number } {
+        const buildings = this.buildingsNear(x, z, 500);
+        let found = false, bx = x, bz = z;
+        for (let r = 0; r <= 400 && !found; r += 5) {
+            for (let a = 0; a < Math.PI * 2; a += r ? 0.1 : 7) {
+                const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+                const hit = this.pisteHit(px, pz);
+                if (hit && hit.coverage >= 1 && hit.shape.groomed && clearOf(buildings, px, pz, ROOM_AROUND)) {
+                    found = true; bx = px; bz = pz; break;
+                }
+            }
+        }
+        return { x: bx, z: bz, heading: this.pisteHeading(bx, bz) };
+    }
+
+    // Which way to face: down the piste you're on (whichever way along it
+    // goes downhill), or straight downhill off the pistes
+    pisteHeading(x: number, z: number): number {
+        const hit = this.pisteHit(x, z);
+        if (hit && !hit.shape.piste.area) {
+            let { dirX, dirZ } = hit;
+            if (this.baseHeight(x + dirX * 15, z + dirZ * 15) > this.baseHeight(x - dirX * 15, z - dirZ * 15)) {
+                dirX = -dirX; dirZ = -dirZ;
+            }
+            return Math.atan2(dirX, dirZ) * 180 / Math.PI;
+        }
+        return this.downhillHeading(x, z);
+    }
+
+    // Is this spot clear of buildings? (else: the nearest groomed spot that is)
+    hasRoom(x: number, z: number): boolean {
+        return clearOf(this.buildingsNear(x, z, ROOM_AROUND + 100), x, z, ROOM_AROUND);
+    }
+
+    // Buildings filed under the 100 m squares their outline touches
+    private buildingGrid: Map<number, Point[][]> | null = null;
+
+    private buildingsNear(x: number, z: number, radius: number): Point[][] {
+        if (!this.buildingGrid) {
+            this.buildingGrid = new Map();
+            for (const { outline } of this.resort.buildings) {
+                const keys = new Set(outline.map(([bx, bz]) => this.cellKey(Math.floor(bx / 100), Math.floor(bz / 100))));
+                for (const key of keys) {
+                    const list = this.buildingGrid.get(key);
+                    if (list) list.push(outline); else this.buildingGrid.set(key, [outline]);
+                }
+            }
+        }
+        const found = new Set<Point[]>();
+        for (let cz = Math.floor((z - radius) / 100); cz <= Math.floor((z + radius) / 100); cz++) {
+            for (let cx = Math.floor((x - radius) / 100); cx <= Math.floor((x + radius) / 100); cx++) {
+                for (const outline of this.buildingGrid.get(this.cellKey(cx, cz)) ?? []) found.add(outline);
+            }
+        }
+        return [...found];
+    }
+
+    // Which way is straight downhill (degrees, the player's heading)
+    downhillHeading(x: number, z: number): number {
+        const downX = this.baseHeight(x - 5, z) - this.baseHeight(x + 5, z);
+        const downZ = this.baseHeight(x, z - 5) - this.baseHeight(x, z + 5);
+        return Math.atan2(downX, downZ) * 180 / Math.PI;
+    }
+
+    // [x, z, height] of a lift's top station (whichever end is higher)
+    topOf(lift: Lift): [number, number, number] {
+        const a = lift.points[0], b = lift.points[lift.points.length - 1];
+        const ha = this.baseHeight(a[0], a[1]), hb = this.baseHeight(b[0], b[1]);
+        return ha > hb ? [a[0], a[1], ha] : [b[0], b[1], hb];
+    }
+
+    // ---------- REGISTER ----------
+
+    register() {
+        const b = this.resort.bounds;
+        const margin = 60;
+        setGround({
+            surfaceHeight: (x, z) => this.surfaceHeight(x, z),
+            drawnLift: (x, z) => this.drawnLift(x, z),
+            slopeAlong: (x, z, dirX, dirZ) =>
+                // (rise per metre along the direction: negative = downhill,
+                // the same as the classic mountain's slopeAlong)
+                this.surfaceHeight(x + dirX * 0.5, z + dirZ * 0.5) - this.surfaceHeight(x - dirX * 0.5, z - dirZ * 0.5),
+            offPisteAmount: (x, z) => 1 - this.groomedAmount(x, z),
+            pisteAt: (x, z) => {
+                const hit = this.pisteHit(x, z);
+                return hit && hit.coverage > 0.5 ? hit.shape.info : null;
+            },
+            start: () => this.startPoint(),
+            clampPosition: (x, z) => [
+                Math.max(b.minX + margin, Math.min(b.maxX - margin, x)),
+                Math.max(b.minZ + margin, Math.min(b.maxZ - margin, z))
+            ],
+            pastFinish: () => false,
+            features: [],
+            featureTop: () => 0,
+            liftUpSide: 1,
+            freeHeading: true,
+            id: this.resort.slug,
+            name: this.resort.name
+        });
+    }
+}
+
+export function smoothStep(t: number): number {
+    t = Math.max(0, Math.min(1, t));
+    return t * t * (3 - 2 * t);
+}
+
+// "Stafelalp 52", "Kelle", "Piste 7"...
+function pisteLabel(piste: Piste): string {
+    if (piste.name && piste.ref && !piste.name.includes(piste.ref)) return `${piste.name} ${piste.ref}`;
+    if (piste.name) return piste.name;
+    if (piste.ref) return `Piste ${piste.ref}`;
+    return piste.groomed ? 'Piste' : 'Ski route';
+}
+
+// Hand-picked places to begin, per resort (else: the top of a big lift).
+// Zermatt: the top of the Gornergrat railway (3089 m), skiing west
+// towards Riffelberg with the Matterhorn straight ahead.
+const START_SPOTS: Record<string, Point> = {
+    zermatt: [4653, -2177]
+};
+
+// Metres of space wanted between you and any building when placed somewhere
+const ROOM_AROUND = 18;
+
+function clearOf(outlines: Point[][], x: number, z: number, room: number): boolean {
+    for (const outline of outlines) {
+        if (insidePolygon([x, z], outline)) return false;
+        for (let i = 0; i < outline.length; i++) {
+            const [ax, az] = outline[i], [bx, bz] = outline[(i + 1) % outline.length];
+            const sx = bx - ax, sz = bz - az, lengthSq = sx * sx + sz * sz || 1;
+            const t = Math.max(0, Math.min(1, ((x - ax) * sx + (z - az) * sz) / lengthSq));
+            if (Math.hypot(x - ax - sx * t, z - az - sz * t) < room) return false;
+        }
+    }
+    return true;
+}

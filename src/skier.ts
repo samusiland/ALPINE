@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
 import { player, CRASH_DURATION } from './player';
-import { slopeAlong } from './world/heightfield';
+import { slopeAlong, headingFromFallLine, drawnLift } from './world/ground';
 import { MeshBuilder } from './meshBuilder';
 import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
 import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
@@ -630,7 +630,9 @@ function crashPose(): number {
 }
 
 export function updateSkierPosition() {
-    skier.setPosition(player.x, player.y, player.z);
+    // (raised a little where the drawn snow is higher than the real
+    // surface, so the skis never disappear into it)
+    skier.setPosition(player.x, player.y + drawnLift(player.x, player.z), player.z);
 }
 
 function approach(value: number, target: number, rate: number, dt: number): number {
@@ -662,7 +664,7 @@ export function updateSkierModel(
     flipOffset.sub2(BODY_MIDDLE, flipOffset);
     yawRotation.transformVector(flipOffset, flipOffset);
 
-    skier.setPosition(player.x + flipOffset.x, player.y + crash * 0.12 + flipOffset.y, player.z + flipOffset.z);
+    skier.setPosition(player.x + flipOffset.x, player.y + drawnLift(player.x, player.z) + crash * 0.12 + flipOffset.y, player.z + flipOffset.z);
 
     // Lean into turns (smoothed so it doesn't snap)
     const leanSpeedFactor = Math.min(player.speed / 14, 1.5);
@@ -772,7 +774,7 @@ export function updateSkierModel(
     // body stays square over the skis instead of looking bent sideways
     const twistSpeed = Math.min(1, Math.max(0, (player.speed - 4) / 8));
     const twistTarget = onSnow && crash === 0
-        ? Math.max(-12, Math.min(12, -player.heading * 0.2)) * twistSpeed
+        ? Math.max(-12, Math.min(12, -headingFromFallLine(player.heading, player.x, player.z) * 0.2)) * twistSpeed
         : 0;
     upperTwist = approach(upperTwist, twistTarget, 4, dt);
 

@@ -2,15 +2,17 @@ import {
     surfaceHeight,
     slopeAlong,
     offPisteAmount,
-    pisteCenterX,
-    RUN_START_Z,
-    RUN_END_Z,
+    groundStart,
+    clampPosition,
+    pastFinish as skiedPastFinish,
     parkFeatures,
-    featureX,
-    featureTop
-} from './world/heightfield';
-import { findTreeCollision } from './scenery';
-import { HAS_LIFT } from './world/liftLine';
+    featureTop,
+    freeHeading,
+    headingFromFallLine,
+    fallLineHeading
+} from './world/ground';
+import type { GroundFeature } from './world/ground';
+import { findTreeCollision } from './world/obstacles';
 import { judgeLanding, endRun, scoreSlide } from './tricks';
 import { showTrick } from './hud';
 import type { PlayerInput } from './input';
@@ -56,12 +58,13 @@ const SPIN_RATE = 360;            // degrees per second while spinning in the ai
 const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spin speed
 const FLIP_RATE = 380;            // degrees per second while flipping (W/S in the air)
 const AIR_SETTLE_MIN = 90;        // deg/s: slowest the skier straightens out after letting go of A/D or W/S
-const WORLD_HALF_WIDTH = 700;     // how far from the main run you can go (the whole resort)
 const SKIER_RADIUS = 0.35;        // for bumping into trees
 export const CRASH_DURATION = 1.8; // seconds on the ground after a crash
 
-const START_X = pisteCenterX(RUN_START_Z);
-const START_Z = RUN_START_Z;
+// Where a rail/box is across the slope at a given z
+function featureX(feature: GroundFeature, z: number): number {
+    return feature.centerX(z) + feature.x;
+}
 
 // Physics runs in small fixed steps so it behaves the same at any frame rate
 const PHYSICS_STEP = 1 / 120;
@@ -70,9 +73,10 @@ const PHYSICS_STEP = 1 / 120;
 // Everything we know about the skier right now.
 // Other files (camera, tracks, spray, model) read from this.
 export const player = {
-    x: START_X,
-    z: START_Z,
-    y: surfaceHeight(START_X, START_Z), // height of the skier's feet
+    // (resetPlayer() puts the skier at the start once the world is loaded)
+    x: 0,
+    z: 0,
+    y: 0,                     // height of the skier's feet
     speed: 0,                 // m/s along the snow, in the heading direction
     heading: 0,               // degrees, 0 = straight downhill
 
@@ -134,11 +138,12 @@ export function placePlayer(x: number, z: number, heading: number) {
 }
 
 export function resetPlayer() {
-    player.x = START_X;
-    player.z = START_Z;
-    player.y = surfaceHeight(START_X, START_Z);
+    const start = groundStart();
+    player.x = start.x;
+    player.z = start.z;
+    player.y = surfaceHeight(start.x, start.z);
     player.speed = 0;
-    player.heading = 0;
+    player.heading = start.heading;
     player.airborne = false;
     player.airTime = 0;
     player.verticalVelocity = 0;
@@ -272,11 +277,12 @@ function hitTrees() {
     dirZ -= into * normalZ;
     let along = Math.hypot(dirX, dirZ);
     if (along < 0.2) {
-        // Head-on: pick the side of the trunk that goes downhill (+z)
+        // Head-on: pick the side of the trunk that goes downhill
         const side = normalX >= 0 ? 1 : -1;
         dirX = -normalZ * side;
         dirZ = normalX * side;
-        if (dirZ < 0) { dirX = -dirX; dirZ = -dirZ; }
+        const fall = fallLineHeading(player.x, player.z) * Math.PI / 180;
+        if (dirX * Math.sin(fall) + dirZ * Math.cos(fall) < 0) { dirX = -dirX; dirZ = -dirZ; }
         along = 1;
     } else {
         dirX /= along;
@@ -460,7 +466,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // Carving: a clean turn (skis on edge, not braking, roughly
         // downhill) pumps speed; skidding sideways scrubs it off
         const carving = steering !== 0 && !frame.braking && !crashed
-            && Math.abs(player.heading) < CARVE_MAX_HEADING && player.speed > 4;
+            && Math.abs(headingFromFallLine(player.heading, player.x, player.z)) < CARVE_MAX_HEADING && player.speed > 4;
         if (carving) {
             acceleration += CARVE_PUMP * Math.abs(steering);
         } else {
@@ -484,7 +490,11 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         const turnRate = (frame.braking ? 1.6 : 1) * 95 / (1 + player.speed / 25);
 
         player.heading += steering * turnRate * dt;
-        player.heading = clamp(player.heading, -MAX_HEADING, MAX_HEADING);
+        // (the classic mountain keeps you facing down the hill; on a real
+        // one you can face anywhere: gravity slows you going uphill)
+        player.heading = freeHeading
+            ? ((player.heading % 360) + 540) % 360 - 180
+            : clamp(player.heading, -MAX_HEADING, MAX_HEADING);
     } else {
         // In the air there is only air resistance
         const airDrag = player.tucking ? AIR_DRAG_TUCK : AIR_DRAG_UPRIGHT;
@@ -534,8 +544,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         player.z -= sin * slideSpeed * dt;
     }
 
-    const centerX = pisteCenterX(player.z);
-    player.x = clamp(player.x, centerX - WORLD_HALF_WIDTH, centerX + WORLD_HALF_WIDTH);
+    [player.x, player.z] = clampPosition(player.x, player.z);
 
     hitTrees();
 
@@ -583,11 +592,7 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     const resetPressed = input.reset && !resetWasPressed;
     resetWasPressed = input.reset;
 
-    // (maps with a chairlift have a finish area to stop in; the others
-    // restart once you are through the finish)
-    const pastFinish = HAS_LIFT
-        ? player.z > RUN_END_Z + 350
-        : player.z > RUN_END_Z && (player.speed < 4 || player.z > RUN_END_Z + 150);
+    const pastFinish = skiedPastFinish(player.x, player.z, player.speed);
 
     if (resetPressed || pastFinish) {
         if (!resetPressed) showTrick('END OF RUN');

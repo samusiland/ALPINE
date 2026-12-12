@@ -2,6 +2,7 @@ import { SimplexNoise } from './noise';
 import { activeMap } from './maps';
 import type { JumpRamp, ParkFeature, PisteName, SidePiste } from './maps';
 export type { ParkFeature } from './maps';
+import { setGround } from './ground';
 
 // --------------------------------------------------
 // THE MOUNTAIN'S SHAPE (pure maths, no graphics)
@@ -704,3 +705,31 @@ export function featureHeight(feature: ParkFeature, z: number): number {
     }
     return profile[profile.length - 1][1];
 }
+
+// ---------- REGISTER AS THE GAME'S GROUND ----------
+// (the skier, camera and effects read the ground through world/ground.ts)
+const WORLD_HALF_WIDTH = 700;     // how far from the main run you can go (the whole resort)
+// which side of the chairlift the up-going chairs are on
+const liftGoesUp = activeMap.lift ? activeMap.lift.top.z < activeMap.lift.bottom.z : true;
+setGround({
+    surfaceHeight,
+    slopeAlong,
+    offPisteAmount,
+    pisteAt,
+    start: () => ({ x: pisteCenterX(RUN_START_Z), z: RUN_START_Z, heading: 0 }),
+    clampPosition: (x, z) => {
+        const centerX = pisteCenterX(z);
+        return [Math.max(centerX - WORLD_HALF_WIDTH, Math.min(centerX + WORLD_HALF_WIDTH, x)), z];
+    },
+    // (maps with a chairlift have a finish area to stop in; the others
+    // restart once you are through the finish)
+    pastFinish: (_x, z, speed) => activeMap.lift
+        ? z > RUN_END_Z + 350
+        : z > RUN_END_Z && (speed < 4 || z > RUN_END_Z + 150),
+    features: parkFeatures,
+    featureTop,
+    liftUpSide: liftGoesUp ? -1 : 1,
+    freeHeading: false,
+    id: activeMap.id,
+    name: activeMap.name
+});

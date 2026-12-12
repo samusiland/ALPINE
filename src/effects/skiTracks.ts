@@ -1,6 +1,6 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
-import { groundHeight, offPisteAmount } from '../world/heightfield';
+import { groundHeight, offPisteAmount } from '../world/ground';
 import { player } from '../player';
 import { trackMaterial } from '../materials';
 

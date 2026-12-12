@@ -723,3 +723,30 @@ function updateTreeDetail() {
         }
     }
 }
+
+// ---------- FOR OTHER WORLDS ----------
+// The tree models and materials, for worlds that place their own trees
+// (a real resort streams its forests in and out as you move)
+export interface TreeKit {
+    nearMaterial: pc.Material;
+    farMaterial: pc.Material;
+    nearMeshes: pc.Mesh[];
+    farMesh: pc.Mesh;
+    shapeOf(tree: TreePlacement): number;
+    instanced(mesh: pc.Mesh, material: pc.Material, matrices: number[]): pc.MeshInstance;
+    variants: number;
+    height: number;
+}
+
+export function createTreeKit(): TreeKit {
+    return {
+        nearMaterial: foliageMaterial(createNearTexture()),
+        farMaterial: foliageMaterial(createFarTexture()),
+        nearMeshes: Array.from({ length: VARIANTS }, (_, v) => buildNearTree(v)),
+        farMesh: buildFarTree(),
+        shapeOf,
+        instanced,
+        variants: VARIANTS,
+        height: BASE_HEIGHT
+    };
+}

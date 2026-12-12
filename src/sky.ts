@@ -76,7 +76,7 @@ function skyRadiance(dx: number, dy: number, dz: number, sunDir: pc.Vec3, withSu
     // Glow around the sun (scattering in the air): a wide soft halo
     // and a tight bright one
     const around = Math.max(0, cosSun);
-    const glow = look.sunGlow * (0.35 * Math.pow(around, 6) + 1.6 * Math.pow(around, 60) + (withSunDisc ? 6 * Math.pow(around, 600) : 0));
+    const glow = look.sunGlow * (0.16 * Math.pow(around, 8) + 0.7 * Math.pow(around, 90) + (withSunDisc ? 5 * Math.pow(around, 900) : 0));
     r += SUN_GLOW[0] * glow;
     g += SUN_GLOW[1] * glow;
     b += SUN_GLOW[2] * glow;
