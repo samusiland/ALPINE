@@ -34,7 +34,7 @@ import { addObstacle } from '../world/obstacles';
 import { slopeAlong } from '../world/ground';
 import { player } from '../player';
 import { stowSkis } from '../skier';
-import { showHint, showTrick, setFade } from '../hud';
+import { showHint, showTrick, setFade, setRideControls } from '../hud';
 import { snapCamera } from '../camera';
 import type { PlayerInput } from '../input';
 import type { ResortGround } from './resortGround.ts';
@@ -1552,7 +1552,7 @@ export class ResortLifts {
                 this.carpet = null;           // (moved off it: restart, map)
                 this.beltSpeed = CARPET_SPEED;
             }
-            if (!player.airborne && !player.riding && player.towed < 0 && !player.onCarpet) {
+            if (!player.airborne && !player.riding && player.towed < 0 && !player.onCarpet && !player.onFoot) {
                 this.slideAlongNets();
                 if (this.enterCarpet()) return;
             }
@@ -1615,6 +1615,16 @@ export class ResortLifts {
                 return;
             }
         }
+        // On foot you can walk into a gondola or cable car, but a chair or
+        // drag lift needs skis
+        if (player.onFoot && best && !best.spec.enclosed) {
+            this.setHint(`PUT YOUR SKIS ON (F) TO TAKE THE ${best.name}`);
+            return;
+        }
+        if (player.onFoot && gates && !best) {
+            this.setHint(`PUT YOUR SKIS ON (F) TO TAKE THE ${gates.line.name}`);
+            return;
+        }
         if (gates && (!best || best === gates.line)) {
             this.setHint(`${gates.line.name}: SKI THROUGH THE GATES ONTO THE MOVING CARPET`);
         } else if (best) {
@@ -1627,6 +1637,7 @@ export class ResortLifts {
 
     private board(line: LiftLine, chair = -1) {
         this.ride = line;
+        setRideControls(line.kind === 'chair' ? (line.bubble ? 'bubble' : 'chair') : line.spec.seated ? 'cabin' : 'tow', line.name);
         this.waiting = true;
         // (a cable car: wait at the door until a cabin is in; others: at the loading spot)
         const spot = line.kind === 'tram' ? this.boardingSpot(line) : this.loadingSpot(line);

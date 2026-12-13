@@ -412,7 +412,7 @@ export function updateChairlift(dt: number, input: PlayerInput) {
 
     if (!player.riding) {
         const distance = Math.hypot(player.x - loadingPoint.x, player.z - loadingPoint.z);
-        const canBoard = distance < BOARDING_DISTANCE && !player.airborne && player.crashTimer <= 0 && player.speed < 8;
+        const canBoard = distance < BOARDING_DISTANCE && !player.airborne && !player.onFoot && player.crashTimer <= 0 && player.speed < 8;
 
         if (canBoard && boardPressed) boardChair();
 

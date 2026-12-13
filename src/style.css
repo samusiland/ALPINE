@@ -61,6 +61,27 @@ body {
     text-shadow: 0 2px 8px #263b50;
 }
 
+.gauges {
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-end;
+    gap: 34px;
+}
+
+.altitude-number {
+    font-size: 30px;
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.altitude-trend {
+    font-size: 13px;
+    margin-right: 6px;
+    vertical-align: 5px;
+    opacity: 0.85;
+}
+
 .speed-number {
     font-size: 55px;
     font-weight: 800;
@@ -130,6 +151,21 @@ body {
     line-height: 2;
     letter-spacing: 1px;
     text-shadow: 0 2px 8px #263b50;
+}
+
+.controls-title {
+    font-weight: 800;
+    letter-spacing: 3px;
+    opacity: 0.75;
+}
+
+.controls-change {
+    animation: controls-fade 0.35s ease-out;
+}
+
+@keyframes controls-fade {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
 }
 
 .status {
@@ -762,4 +798,688 @@ body.piste-map-open #hud > :not(.piste-map):not(.screen-fade) {
 /* (the song's name would cover the piste map's title) */
 body.piste-map-open .now-playing {
     display: none;
+}
+
+/* ---------- CAREER ---------- */
+/* Under the logo: money, level and the bar to the next level */
+.career-badge {
+    position: absolute;
+    top: 84px;
+    left: 37px;
+    width: 210px;
+    text-shadow: 0 2px 6px rgba(20, 35, 50, 0.8);
+}
+
+.career-money {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: #f5bd35;
+}
+
+.career-rank {
+    margin-top: 3px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+
+.career-bar {
+    height: 4px;
+    margin-top: 6px;
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.career-bar span {
+    display: block;
+    height: 100%;
+    background: #f5bd35;
+    transition: width 0.6s ease;
+}
+
+.career-bar.large {
+    height: 8px;
+    margin: 12px 0 8px;
+    border-radius: 4px;
+}
+
+/* Messages sliding in on the right */
+.career-toasts {
+    position: absolute;
+    top: 190px;
+    right: 35px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.career-toast {
+    padding: 8px 14px;
+    background: rgba(12, 20, 30, 0.62);
+    border-right: 3px solid #f5bd35;
+    border-radius: 4px;
+    text-align: right;
+    animation: career-in 0.35s ease-out;
+    transition: opacity 0.5s, transform 0.5s;
+}
+
+.career-toast.big {
+    padding: 12px 18px;
+    background: rgba(245, 189, 53, 0.92);
+    color: #10161d;
+    border-right-color: white;
+}
+
+.career-toast.leaving {
+    opacity: 0;
+    transform: translateX(30px);
+}
+
+.career-toast-title {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 2px;
+}
+
+.career-toast.big .career-toast-title {
+    font-size: 16px;
+}
+
+.career-toast-detail {
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #f5bd35;
+}
+
+.career-toast.big .career-toast-detail {
+    color: #10161d;
+}
+
+@keyframes career-in {
+    from { opacity: 0; transform: translateX(40px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* In the pause menu */
+.career-button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin: 6px 0 4px;
+    padding: 14px 16px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: white;
+    background: rgba(245, 189, 53, 0.1);
+    border: 2px solid rgba(245, 189, 53, 0.45);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.career-button:hover {
+    background: rgba(245, 189, 53, 0.2);
+}
+
+.career-card {
+    margin: 22px 0 8px;
+    padding: 18px 20px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+}
+
+.career-card-level {
+    font-size: 12px;
+    letter-spacing: 3px;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.career-card-title {
+    margin-top: 4px;
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: 2px;
+}
+
+.career-card-next {
+    font-size: 12px;
+    letter-spacing: 1px;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.career-card-money {
+    margin-top: 12px;
+    font-size: 28px;
+    font-weight: 900;
+    color: #f5bd35;
+}
+
+.career-value {
+    font-weight: 700;
+}
+
+.career-help {
+    margin-bottom: 14px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: rgba(255, 255, 255, 0.75);
+}
+
+.menu-button.danger {
+    width: 100%;
+    color: #ff8f80;
+    border-color: rgba(255, 120, 100, 0.4);
+}
+
+/* ---------- RACES ---------- */
+
+.legend-race {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.5px solid #141414;
+    background: #fff linear-gradient(135deg, #d61e22 0 45%, #fff 45%);
+    margin-right: 12px;
+}
+
+/* the clock at the top while racing */
+.race-hud {
+    position: absolute;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    text-align: center;
+    pointer-events: none;
+}
+
+.race-hud.open {
+    display: block;
+}
+
+.race-hud-title {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    color: #f5bd35;
+    text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.7);
+}
+
+.race-hud-clock {
+    margin-top: 2px;
+    padding: 4px 18px;
+    font-size: 38px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 1px;
+    background: rgba(12, 20, 30, 0.62);
+    border-radius: 4px;
+}
+
+.race-hud-gates {
+    margin-top: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.race-hud-split {
+    margin-top: 8px;
+    font-size: 26px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 1px 1px 5px rgba(0, 0, 0, 0.7);
+}
+
+.race-hud-split.good { color: #4fe07a; }
+.race-hud-split.bad { color: #ff5a4f; }
+
+.race-countdown {
+    position: fixed;
+    top: 34vh;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 96px;
+    font-weight: 900;
+    color: #fff;
+    text-shadow: 2px 3px 12px rgba(0, 0, 0, 0.6);
+}
+
+/* "PRESS ENTER TO START" near a start */
+.race-hint {
+    position: absolute;
+    bottom: 104px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    padding: 10px 20px;
+    white-space: pre-line;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    line-height: 1.6;
+    background: rgba(12, 20, 30, 0.62);
+    border-bottom: 3px solid #d61e22;
+    border-radius: 4px;
+    pointer-events: none;
+}
+
+/* the results board at the finish */
+.race-results {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: none;
+    width: 460px;
+    padding: 22px 26px 18px;
+    background: rgba(12, 20, 30, 0.86);
+    border-top: 4px solid #d61e22;
+    border-radius: 6px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.race-results.open {
+    display: block;
+}
+
+.race-results.brief {
+    top: 30%;
+    width: auto;
+    padding: 14px 26px;
+}
+
+.race-results-title {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    color: #f5bd35;
+}
+
+.race-results-piste {
+    margin-top: 2px;
+    font-size: 13px;
+    letter-spacing: 1px;
+    opacity: 0.8;
+}
+
+.race-results-place {
+    margin-top: 10px;
+    font-size: 40px;
+    font-weight: 900;
+    letter-spacing: 3px;
+}
+
+.race-results-place.place-1 { color: #f5bd35; }
+.race-results-place.place-2 { color: #d9dee6; }
+.race-results-place.place-3 { color: #d39a5c; }
+.race-results-place.place-4 { color: #fff; font-size: 26px; }
+
+.race-results-time {
+    font-size: 22px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.race-results-time span {
+    font-size: 12px;
+    font-weight: 700;
+    color: #ff8a80;
+    letter-spacing: 1px;
+}
+
+.race-board {
+    margin: 14px 0 10px;
+    text-align: left;
+    font-size: 13px;
+}
+
+.race-board-row {
+    display: flex;
+    gap: 10px;
+    padding: 3px 8px;
+    font-variant-numeric: tabular-nums;
+    border-radius: 3px;
+}
+
+.race-board-row:nth-child(odd) {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.race-board-row.you {
+    background: rgba(245, 189, 53, 0.9);
+    color: #10161d;
+    font-weight: 800;
+}
+
+.race-board-place { width: 20px; text-align: right; font-weight: 800; }
+.race-board-name { flex: 1; }
+.race-board-nation { width: 34px; opacity: 0.7; }
+.race-board-time { width: 70px; text-align: right; }
+.race-board-gap { width: 52px; text-align: right; opacity: 0.7; }
+
+.race-results-prize {
+    font-size: 15px;
+    font-weight: 800;
+    color: #f5bd35;
+}
+
+.race-results-keys {
+    margin-top: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    opacity: 0.75;
+}
+
+/* races on the career page */
+.race-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.race-row.locked {
+    opacity: 0.45;
+}
+
+.race-medal {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.race-medal.gold { background: #f5bd35; border-color: #f5bd35; }
+.race-medal.silver { background: #c9ced6; border-color: #c9ced6; }
+.race-medal.bronze { background: #c58a4a; border-color: #c58a4a; }
+
+.race-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.race-title {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #f5bd35;
+}
+
+.race-name {
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.race-detail {
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+.race-result {
+    font-size: 12px;
+    font-weight: 700;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.race-go {
+    padding: 6px 12px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #10161d;
+    background: #f5bd35;
+    border: none;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+/* ---------- SKI SHOPS ---------- */
+
+.shop-hint {
+    border-bottom-color: #2f6fe8;
+}
+
+.shop-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin: 4px 0 10px;
+    padding: 12px 16px;
+    background: rgba(255, 255, 255, 0.06);
+    border-left: 3px solid #2f6fe8;
+    border-radius: 4px;
+}
+
+.shop-name {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+.shop-money {
+    font-size: 18px;
+    font-weight: 800;
+    color: #f5bd35;
+}
+
+.shop-message {
+    margin-bottom: 10px;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 700;
+    background: rgba(245, 189, 53, 0.15);
+    border-radius: 4px;
+}
+
+.shop-item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.shop-item.worn .shop-item-name {
+    color: #f5bd35;
+}
+
+.shop-item.locked {
+    opacity: 0.45;
+}
+
+.shop-item-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.shop-item-name {
+    font-size: 14px;
+    font-weight: 800;
+}
+
+.shop-item-name small {
+    margin-left: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    opacity: 0.6;
+}
+
+.shop-item-description {
+    margin-top: 2px;
+    font-size: 12px;
+    opacity: 0.75;
+}
+
+.shop-effects {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.shop-effects span {
+    padding: 2px 7px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: #4fe07a;
+    background: rgba(79, 224, 122, 0.12);
+    border-radius: 3px;
+}
+
+.shop-effects span.plain {
+    color: rgba(255, 255, 255, 0.6);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.shop-button {
+    flex: none;
+    min-width: 96px;
+    padding: 8px 12px;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.12);
+    border: none;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.shop-button.buy {
+    color: #10161d;
+    background: #f5bd35;
+}
+
+.shop-button.buy.poor {
+    color: rgba(255, 255, 255, 0.5);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.shop-worn,
+.shop-locked {
+    flex: none;
+    min-width: 96px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    text-align: center;
+    opacity: 0.7;
+}
+
+.shop-worn {
+    color: #f5bd35;
+    opacity: 1;
+}
+
+/* ---------- PROPERTIES ---------- */
+
+.legend-property {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.5px solid #141414;
+    background: #fff;
+    margin-right: 12px;
+    position: relative;
+}
+
+.legend-property::after {
+    content: '';
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 8px;
+    height: 7px;
+    background: #c8161d;
+    clip-path: polygon(50% 0, 100% 45%, 85% 45%, 85% 100%, 15% 100%, 15% 45%, 0 45%);
+}
+
+.property-hint {
+    border-bottom-color: #f5bd35;
+}
+
+.property-card {
+    margin: 4px 0 12px;
+    padding: 16px 18px;
+    background: linear-gradient(135deg, rgba(122, 79, 44, 0.45), rgba(12, 20, 30, 0.3));
+    border-left: 3px solid #f5bd35;
+    border-radius: 4px;
+}
+
+.property-kind {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    color: #f5bd35;
+}
+
+.property-name {
+    margin-top: 4px;
+    font-size: 24px;
+    font-weight: 800;
+}
+
+.property-where {
+    font-size: 13px;
+    opacity: 0.8;
+}
+
+.property-price {
+    margin-top: 8px;
+    font-size: 22px;
+    font-weight: 800;
+    color: #f5bd35;
+}
+
+.property-status {
+    margin-bottom: 10px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #f5bd35;
+}
+
+.property-status.locked {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.menu-button.poor {
+    opacity: 0.5;
+}
+
+.property-dot {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    border-radius: 3px;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.property-dot.mine {
+    background: #f5bd35;
+    border-color: #f5bd35;
+}
+
+.property-dot.home {
+    box-shadow: 0 0 0 3px rgba(245, 189, 53, 0.35);
 }

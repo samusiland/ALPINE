@@ -448,6 +448,25 @@ export class ResortGround {
         return (map[i] * (1 - tc) + map[i + 1] * tc) * (1 - tr) + (map[i + W] * (1 - tc) + map[i + W + 1] * tc) * tr;
     }
 
+    // The village: its streets and the ground between its houses are
+    // trodden and cleared, not deep powder (no drifts, full walking
+    // speed). Only the snow changes, not the shape of the land.
+    markVillage(points: Point[], radius: number) {
+        const g = this.terrain;
+        const reach = Math.ceil(radius / g.spacing);
+        for (const [x, z] of points) {
+            const pc = (x - g.minX) / g.spacing, pr = (z - g.minZ) / g.spacing;
+            for (let r = Math.max(0, Math.floor(pr) - reach); r <= Math.min(g.rows - 1, Math.ceil(pr) + reach); r++) {
+                for (let c = Math.max(0, Math.floor(pc) - reach); c <= Math.min(g.columns - 1, Math.ceil(pc) + reach); c++) {
+                    const d = Math.hypot(c - pc, r - pr) * g.spacing;
+                    const amount = 1 - smoothStep((d - radius * 0.6) / (radius * 0.4));
+                    const i = r * g.columns + c;
+                    if (amount > this.groomedMask[i]) this.groomedMask[i] = amount;
+                }
+            }
+        }
+    }
+
     groomedAmount(x: number, z: number): number {
         const g = this.terrain;
         const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
@@ -553,7 +572,13 @@ export class ResortGround {
     // ---------- START ----------
 
     // Where to begin: the top of a lift with a view, facing down a piste
+    // Your home (a property you bought): where the game starts, and where
+    // "restart run" brings you back to (null: the resort's start)
+    home: (() => { x: number; z: number; heading: number } | null) | null = null;
+
     startPoint(): { x: number; z: number; heading: number } {
+        const home = this.home?.();
+        if (home) return home;
         const chosen = START_SPOTS[this.resort.slug];
         if (chosen) return this.skiSpotNear(chosen[0], chosen[1]);
         const lifts = this.resort.lifts.filter(l => !l.underground && l.type !== 'goods' && l.points.length > 1);

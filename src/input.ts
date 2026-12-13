@@ -34,6 +34,8 @@ export interface PlayerInput {
     reset: boolean;
     board: boolean;         // get on the chairlift
     grab: boolean;          // grab the skis in the air
+    glide: boolean;         // open (or let go of) the speed-flying wing in the air
+    feet: boolean;          // take the skis off (walk) or put them back on
 }
 
 export function readInput(): PlayerInput {
@@ -45,6 +47,8 @@ export function readInput(): PlayerInput {
         jump: !!keys[' '],
         reset: !!keys['r'],
         board: !!keys['e'],
-        grab: !!keys['shift']
+        grab: !!keys['shift'],
+        glide: !!keys['g'],
+        feet: !!keys['f']
     };
 }

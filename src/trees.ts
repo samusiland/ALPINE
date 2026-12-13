@@ -24,6 +24,9 @@ export interface TreePlacement {
     stretch: number;    // extra height scale (slim or squat trees)
     angle: number;      // degrees around the trunk
     variant: number;    // which of the tree shapes to use
+    // (real resorts) which kind of tree: Norway spruce, slim fir, larch
+    // (bare in winter) or Swiss stone pine ("Arve"); overrides `variant`
+    species?: 'spruce' | 'fir' | 'larch' | 'pine';
 }
 
 const BASE_HEIGHT = 9;          // metres, before scaling
@@ -31,6 +34,8 @@ const BASE_RADIUS = 2.6;        // widest branches, before scaling
 const CELL_SIZE = 75;           // metres per forest cell
 const NEAR_DISTANCE = 70;       // closer than this: full 3D trees
 const VARIANTS = 4;             // 3 spruces of different build + 1 slim fir
+const KIT_VARIANTS = 6;         // ...+ a bare winter larch + a Swiss stone pine (real resorts)
+const LARCH = 4, PINE = 5;
 
 // The shape of each kind of tree
 interface TreeShape {
@@ -40,12 +45,22 @@ interface TreeShape {
     taper: number;        // crown outline: <1 = full and round, >1 = narrow spire
     curtains: number;     // share of branches with hanging side twigs
     snow: number;         // how much snow lies on the branches
+    core?: boolean;       // a dense dark middle (evergreens; not a bare larch)
+    leader?: boolean;     // a pointed upright tip (not the round-topped pine)
+    trunk?: number;       // trunk thickness at the foot (m)
+    tint?: [number, number, number];    // colour of the needles (1 = as painted)
 }
 const SHAPES: TreeShape[] = [
     { droopiness: 1.0, radius: 1.0, tiers: 19, taper: 0.85, curtains: 0.6, snow: 1.0 },    // full Norway spruce
     { droopiness: 0.85, radius: 0.9, tiers: 17, taper: 1.0, curtains: 0.45, snow: 0.8 },  // average spruce
     { droopiness: 1.1, radius: 1.08, tiers: 16, taper: 0.75, curtains: 0.7, snow: 1.2 },  // old, heavy, snow-laden
-    { droopiness: 0.4, radius: 0.62, tiers: 20, taper: 1.35, curtains: 0.1, snow: 0.7 }   // slim subalpine fir
+    { droopiness: 0.4, radius: 0.62, tiers: 20, taper: 1.35, curtains: 0.1, snow: 0.7 },   // slim subalpine fir
+    // European larch in winter: it sheds its needles, so a see-through
+    // cone of short grey twiggy branches up a straight reddish trunk
+    { droopiness: 0.5, radius: 0.88, tiers: 26, taper: 1.05, curtains: 0, snow: 0.55, core: false, trunk: 0.26 },
+    // Swiss stone pine: dense, round-topped, dark blue-green, branches
+    // curving upwards, low and bushy (grows right up to the tree line)
+    { droopiness: -0.35, radius: 0.95, tiers: 14, taper: 0.5, curtains: 0, snow: 1.1, leader: false, trunk: 0.28, tint: [0.78, 0.9, 1.0] }
 ];
 
 // ---------- PAINTED TEXTURES ----------
@@ -134,6 +149,57 @@ function paintFrond(ctx: CanvasRenderingContext2D, x: number, y: number, angle: 
                 ctx.stroke();
             }
         }
+    }
+}
+
+// A bare larch branch in winter: grey-brown twigs, forking, with the
+// little knobbly short shoots where next spring's needles will grow
+function paintBareBranch(ctx: CanvasRenderingContext2D, x: number, y: number, angle: number, length: number, scale = 1) {
+    const twig = (x0: number, y0: number, a: number, len: number, width: number, depth: number) => {
+        let px = x0, py = y0, heading = a;
+        const steps = Math.max(2, Math.round(len / (16 * scale)));
+        for (let i = 0; i < steps; i++) {
+            const t = i / steps;
+            heading += (random() - 0.5) * 0.35;                    // twigs zig-zag a little
+            const nx = px + Math.cos(heading) * len / steps, ny = py + Math.sin(heading) * len / steps;
+            const v = 78 + random() * 30;
+            ctx.strokeStyle = `rgb(${v + 22 | 0}, ${v + 8 | 0}, ${v - 4 | 0})`;
+            ctx.lineWidth = Math.max(1, width * (1 - 0.7 * t) * scale);
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(nx, ny);
+            ctx.stroke();
+            // short shoots: small dark knobs along the older twigs
+            if (depth < 2 && random() < 0.55) {
+                ctx.fillStyle = 'rgb(70, 58, 48)';
+                ctx.beginPath();
+                ctx.arc(nx + (random() - 0.5) * 4 * scale, ny + (random() - 0.5) * 4 * scale, (1.2 + random() * 1.3) * scale, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            // side twigs fork off both ways, swept forwards; they fork
+            // again into fine twiglets, so the crown is a dense grey haze
+            if (depth < 3 && i > 0) {
+                for (const side of [-1, 1]) {
+                    if (random() > [1, 0.85, 0.6][depth]) continue;
+                    const share = [0.42, 0.5, 0.55][depth];
+                    twig(nx, ny, heading + side * (0.5 + random() * 0.45), len * share * (1 - 0.55 * t) * (0.7 + random() * 0.5),
+                        width * 0.55, depth + 1);
+                }
+            }
+            px = nx; py = ny;
+        }
+    };
+    twig(x, y, angle, length, 5, 0);
+}
+
+// Larch bark: thick, cracked into reddish-brown plates with grey ridges
+function paintLarchBark(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+    ctx.fillStyle = 'rgb(96, 66, 52)';
+    ctx.fillRect(x, y, w, h);
+    for (let i = 0; i < 140; i++) {
+        const v = random();
+        ctx.fillStyle = v > 0.6 ? `rgb(${120 + v * 30 | 0}, ${112 + v * 26 | 0}, ${104 + v * 20 | 0})` : `rgb(${60 + v * 40 | 0}, ${40 + v * 24 | 0}, ${32 + v * 16 | 0})`;
+        ctx.fillRect(x + random() * w, y + random() * h, 1 + random() * 3, 2 + random() * 7);
     }
 }
 
@@ -354,6 +420,49 @@ function createFarTexture(): pc.Texture {
     return canvasToTexture(canvas, 'Spruce Far');
 }
 
+// The bare larch, same layout as the spruce atlas (so the same branch
+// cards fit): twigs on the left, the snow lying on them on the right
+function createLarchTexture(): pc.Texture {
+    const canvas = document.createElement('canvas');
+    canvas.width = ATLAS;
+    canvas.height = ATLAS;
+    const ctx = canvas.getContext('2d')!;
+    ctx.lineCap = 'round';
+    paintBareBranch(ctx, HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH);
+    // only a thin line of snow can lie on bare twigs
+    paintSnow(ctx, HALF + HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH * 0.8, HALF * 0.22, 0.6);
+    paintLarchBark(ctx, BARK_BOX[0], BARK_BOX[1], BARK_BOX[2], BARK_BOX[3]);
+    return canvasToTexture(canvas, 'Larch Branches');
+}
+
+// A whole bare larch from the side, for far-away trees
+function createLarchFarTexture(): pc.Texture {
+    const width = 256, height = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.lineCap = 'round';
+    const centre = width / 2;
+    const top = 4, bottom = height - 4;
+    const crownBottom = bottom - height * 1.4 / BASE_HEIGHT;
+    paintLarchBark(ctx, centre - 5, top + 20, 10, bottom - top - 20);
+    const tiers = 30;
+    for (let i = 0; i < tiers; i++) {
+        const t = i / tiers;
+        const y = crownBottom - (crownBottom - top) * t;
+        const fullReach = (width / 2 - 4) * Math.pow(1 - t, 1.0) + 6;
+        for (const side of [-1, 1]) {
+            const reach = fullReach * (0.7 + random() * 0.3);
+            const droop = 0.15 + 0.2 * random();
+            const angle = side > 0 ? droop : Math.PI - droop;
+            paintBareBranch(ctx, centre, y, angle, reach, 0.6);
+            paintSnow(ctx, centre, y - 2, angle, reach * 0.7, 6, 0.3);
+        }
+    }
+    return canvasToTexture(canvas, 'Larch Far');
+}
+
 function foliageMaterial(texture: pc.Texture): pc.StandardMaterial {
     const material = new pc.StandardMaterial();
     material.useMetalness = true;
@@ -380,12 +489,18 @@ class TreeBuilder {
     colors: number[] = [];
     indices: number[] = [];
 
-    vertex(p: pc.Vec3, n: pc.Vec3, u: number, v: number, shade: number) {
+    // colour of the needles/bark (snow is never tinted)
+    tint: [number, number, number] = [1, 1, 1];
+
+    vertex(p: pc.Vec3, n: pc.Vec3, u: number, v: number, shade: number, plain = false) {
         this.positions.push(p.x, p.y, p.z);
         this.normals.push(n.x, n.y, n.z);
         this.uvs.push(u, v);
-        const c = Math.round(255 * Math.min(1, shade));
-        this.colors.push(c, c, c, 255);
+        const t = plain ? [1, 1, 1] : this.tint;
+        this.colors.push(
+            Math.round(255 * Math.min(1, shade * t[0])),
+            Math.round(255 * Math.min(1, shade * t[1])),
+            Math.round(255 * Math.min(1, shade * t[2])), 255);
         return this.positions.length / 3 - 1;
     }
 
@@ -417,13 +532,14 @@ function buildNearTree(variant: number): pc.Mesh {
     const shape = SHAPES[variant];
     const droopiness = shape.droopiness;
     const radius = BASE_RADIUS * shape.radius;
+    b.tint = shape.tint ?? [1, 1, 1];
 
     // --- Trunk: a tapering tube with bark ---
     const sides = 7;
-    const trunkTop = BASE_HEIGHT * 0.94;
+    const trunkTop = BASE_HEIGHT * (shape.leader === false ? 0.8 : 0.94);
     for (let ring = 0; ring <= 1; ring++) {
         const y = ring ? trunkTop : -0.3;
-        const r = ring ? 0.03 : 0.2;
+        const r = ring ? 0.03 : shape.trunk ?? 0.2;
         for (let s = 0; s <= sides; s++) {
             const a = (s / sides) * Math.PI * 2;
             const n = new pc.Vec3(Math.cos(a), 0, Math.sin(a));
@@ -434,6 +550,7 @@ function buildNearTree(variant: number): pc.Mesh {
     for (let s = 0; s < sides; s++) b.quad(s, s + sides + 1, s + sides + 2, s + 1);
 
     // --- Dense dark core (stops the sky showing through the middle) ---
+    if (shape.core !== false) {
     const coreStart = b.positions.length / 3;
     const coreBottom = 1.1, coreTop = BASE_HEIGHT * 0.72;
     for (let ring = 0; ring <= 1; ring++) {
@@ -449,6 +566,7 @@ function buildNearTree(variant: number): pc.Mesh {
         }
     }
     for (let s = 0; s < sides; s++) b.quad(coreStart + s, coreStart + s + sides + 1, coreStart + s + sides + 2, coreStart + s + 1);
+    }
 
     // --- Branch whorls ---
     // Real trees are never perfectly regular: the rings are unevenly
@@ -488,7 +606,15 @@ function buildNearTree(variant: number): pc.Mesh {
     }
 
     // --- Leader: the upright tip of the tree ---
-    for (let k = 0; k < 2; k++) {
+    // (a stone pine has a round top instead: two or three short upright
+    // branches in the crown)
+    if (shape.leader === false) {
+        for (let k = 0; k < 3; k++) {
+            const a = random() * Math.PI * 2;
+            addBranch(b, a, BASE_HEIGHT * 0.82, radius * 0.35, -0.9, 1, up, shape.snow, false, false);
+        }
+    }
+    for (let k = 0; k < (shape.leader === false ? 0 : 2); k++) {
         const a = k * Math.PI / 2;
         const side = new pc.Vec3(Math.cos(a), 0, Math.sin(a));
         const n = new pc.Vec3(-side.z, 0, side.x);
@@ -550,9 +676,10 @@ function addBranch(b: TreeBuilder, angle: number, height: number, length: number
             // (snow on top makes a white ridge you can see from the side)
             const hang = layerWidth * (layer === 'snow' ? 0.18 : 0.28) * (0.4 + 0.6 * d);
             const uMid = (uLeft + uRight) / 2;
-            b.vertex(new pc.Vec3(centre.x - across.x * layerWidth / 2, centre.y - tilt / 2 - hang, centre.z - across.z * layerWidth / 2), normal, uLeft, v, vertexShade * 0.88);
-            b.vertex(new pc.Vec3(centre.x, centre.y, centre.z), normal, uMid, v, vertexShade);
-            b.vertex(new pc.Vec3(centre.x + across.x * layerWidth / 2, centre.y + tilt / 2 - hang, centre.z + across.z * layerWidth / 2), normal, uRight, v, vertexShade * 0.88);
+            const plain = layer === 'snow';
+            b.vertex(new pc.Vec3(centre.x - across.x * layerWidth / 2, centre.y - tilt / 2 - hang, centre.z - across.z * layerWidth / 2), normal, uLeft, v, vertexShade * 0.88, plain);
+            b.vertex(new pc.Vec3(centre.x, centre.y, centre.z), normal, uMid, v, vertexShade, plain);
+            b.vertex(new pc.Vec3(centre.x + across.x * layerWidth / 2, centre.y + tilt / 2 - hang, centre.z + across.z * layerWidth / 2), normal, uRight, v, vertexShade * 0.88, plain);
         }
         for (let s = 0; s < segments; s++) {
             const i = first + s * 3;
@@ -594,9 +721,10 @@ function addBranch(b: TreeBuilder, angle: number, height: number, length: number
 // whose insides are shaded by their own branches
 const FAR_SHADE = 0.62;
 
-function buildFarTree(): pc.Mesh {
+function buildFarTree(width = 1, tint: [number, number, number] = [1, 1, 1]): pc.Mesh {
     const b = new TreeBuilder();
-    const halfWidth = BASE_RADIUS * 1.05;
+    b.tint = tint;
+    const halfWidth = BASE_RADIUS * 1.05 * width;
 
     for (let k = 0; k < 3; k++) {
         const a = (k / 3) * Math.PI;
@@ -728,33 +856,61 @@ function updateTreeDetail() {
 // The tree models and materials, for worlds that place their own trees
 // (a real resort streams its forests in and out as you move)
 export interface TreeKit {
-    nearMaterial: pc.Material;
-    farMaterial: pc.Material;
-    nearMeshes: pc.Mesh[];
-    farMesh: pc.Mesh;
+    nearMeshes: pc.Mesh[];          // one per tree shape (see shapeOf)
+    nearMaterials: pc.Material[];
+    farMeshes: pc.Mesh[];           // spruce/fir, larch, stone pine (see farOf)
+    farMaterials: pc.Material[];
+    materials: pc.StandardMaterial[];       // every material once (near, far)
+    farFlags: boolean[];                    // ...and which of them are far pictures
     shapeOf(tree: TreePlacement): number;
+    farOf(tree: TreePlacement): number;
     instanced(mesh: pc.Mesh, material: pc.Material, matrices: number[]): pc.MeshInstance;
     variants: number;
+    farVariants: number;
     height: number;
 }
 
+function kitShapeOf(tree: TreePlacement): number {
+    if (tree.species === 'larch') return LARCH;
+    if (tree.species === 'pine') return PINE;
+    if (tree.species === 'fir') return 3;
+    if (tree.species === 'spruce') return Math.floor((((tree.angle % 360) + 360) % 360) / 120) % 3;
+    return shapeOf(tree);
+}
+
+function kitFarOf(tree: TreePlacement): number {
+    return tree.species === 'larch' ? 1 : tree.species === 'pine' ? 2 : 0;
+}
+
 export function createTreeKit(): TreeKit {
-    const nearMeshes = Array.from({ length: VARIANTS }, (_, v) => buildNearTree(v));
-    const farMesh = buildFarTree();
+    const nearMeshes = Array.from({ length: KIT_VARIANTS }, (_, v) => buildNearTree(v));
+    const farMeshes = [
+        buildFarTree(),
+        buildFarTree(0.85),
+        buildFarTree(1.2, SHAPES[PINE].tint)
+    ];
     // The tree shapes are shared by every patch of forest. PlayCanvas
     // deletes a shape when the last thing using it is destroyed: when all
     // the patches with one kind of tree had been removed (skiing far, a
     // teleport), the next patches drew a deleted shape and every frame
     // failed (the game froze). This keeps one use for ever.
-    for (const mesh of [...nearMeshes, farMesh]) mesh.incRefCount();
+    for (const mesh of [...nearMeshes, ...farMeshes]) mesh.incRefCount();
+    const spruce = foliageMaterial(createNearTexture());
+    const larch = foliageMaterial(createLarchTexture());
+    const spruceFar = foliageMaterial(createFarTexture());
+    const larchFar = foliageMaterial(createLarchFarTexture());
     return {
-        nearMaterial: foliageMaterial(createNearTexture()),
-        farMaterial: foliageMaterial(createFarTexture()),
         nearMeshes,
-        farMesh,
-        shapeOf,
+        nearMaterials: nearMeshes.map((_, v) => v === LARCH ? larch : spruce),
+        farMeshes,
+        farMaterials: [spruceFar, larchFar, spruceFar],
+        materials: [spruce, larch, spruceFar, larchFar],
+        farFlags: [false, false, true, true],
+        shapeOf: kitShapeOf,
+        farOf: kitFarOf,
         instanced,
-        variants: VARIANTS,
+        variants: KIT_VARIANTS,
+        farVariants: farMeshes.length,
         height: BASE_HEIGHT
     };
 }

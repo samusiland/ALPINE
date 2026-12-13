@@ -2,7 +2,10 @@ import './style.css';
 import { app, sun } from './engine';
 import { createWeather } from './weather';
 import { createPostEffects, cameraFrame } from './postEffects';
-import { showSpeed, showPiste } from './hud';
+import { showSpeed, showPiste, showAltitude, showControls } from './hud';
+import { updateGlider } from './glider';
+import { career, updateCareer } from './career';
+import { rideName } from './hud';
 import { pisteAt } from './world/ground';
 import type { World } from './worldModule';
 import { createSkier, updateSkierModel, updateSkierPosition, skier } from './skier';
@@ -75,6 +78,7 @@ app.on('update', (dt: number) => {
 
     if (isMenuOpen()) {
         updateCamera(dt, true);
+        updateGlider(0);         // (the wing's lines are drawn every frame: keep them, frozen)
         updateAudio(dt, null);   // paused: sounds fade out
         return;
     }
@@ -97,8 +101,9 @@ app.on('update', (dt: number) => {
     }
 
     updateSkierModel(dt, frame.steering, frame.braking, frame.hockeyStopping);
+    updateGlider(dt);
 
-    const onSnow = !player.airborne && !player.riding && player.sliding < 0;
+    const onSnow = !player.airborne && !player.riding && player.sliding < 0 && !player.onFoot;
 
     if (onSnow) {
         updateSkiTracks(frame.braking, frame.hockeyStopping);
@@ -108,8 +113,19 @@ app.on('update', (dt: number) => {
 
     updateCamera(dt, false);
     // The speedometer is only for skiing, not for the lift or the carpet
-    showSpeed(player.speed, !player.riding && !player.onCarpet && player.towed < 0);
-    showPiste(pisteAt(player.x, player.z));
+    const onRide = player.riding || player.onCarpet || player.towed >= 0;
+    showSpeed(player.speed, !onRide);
+    showControls(onRide ? 'ride' : player.gliding ? 'fly' : player.onFoot ? 'walk' : 'ski');
+    const piste = pisteAt(player.x, player.z);
+    showPiste(piste, world.placeAt?.(player.x, player.z) ?? '');
+    // The career: kilometres skied, top speed, pistes and lifts discovered
+    updateCareer(dt, {
+        skiing: onSnow && !onRide,
+        speed: player.speed,
+        piste: onSnow && piste ? piste.name : '',
+        lift: onRide ? rideName() : ''
+    });
+    showAltitude(player.y + world.altitudeOffset, dt);
     updateAudio(dt, frame);
 });
 
@@ -119,7 +135,7 @@ updateSkierPosition();
 // Developer helper: lets test scripts read the game state in `npm run dev`.
 // It is left out of the real build.
 if (import.meta.env.DEV) {
-    (window as unknown as { alpine: unknown }).alpine = { player, skier, app, cameraFrame, sun, audioLevels, ...world.devHelpers };
+    (window as unknown as { alpine: unknown }).alpine = { player, skier, app, cameraFrame, sun, audioLevels, career, ...world.devHelpers };
 }
 
 // Start the game after everything is initialized

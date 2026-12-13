@@ -15,25 +15,23 @@ appElement.innerHTML = `
     <div id="hud">
         <div class="screen-fade" id="fade"></div>
         <div class="logo">ALPINE<span>.</span></div>
-        <div class="speed-panel" id="speedPanel">
-            <div class="speed-number" id="speed">0</div>
-            <div class="speed-unit">KM/H</div>
+        <div class="speed-panel">
+            <div class="gauges">
+                <div class="altitude-gauge">
+                    <div class="altitude-number"><span class="altitude-trend" id="altitudeTrend"></span><span id="altitude">0</span></div>
+                    <div class="speed-unit">M ALTITUDE</div>
+                </div>
+                <div class="speed-gauge" id="speedGauge">
+                    <div class="speed-number" id="speed">0</div>
+                    <div class="speed-unit">KM/H</div>
+                </div>
+            </div>
             <div class="piste-name" id="pisteName"></div>
         </div>
         <div class="trick-display" id="trick"></div>
         <div class="score-display" id="score"></div>
         <div class="hint-display" id="hint"></div>
-        <div class="instructions">
-            W / ↑ &nbsp; TUCK / PUSH<br>
-            S / ↓ &nbsp; BRAKE (+ TURN = HOCKEY STOP)<br>
-            A D / ← → &nbsp; TURN<br>
-            SPACE &nbsp; HOLD TO LOAD, RELEASE TO JUMP<br>
-            IN THE AIR: &nbsp; A D SPIN · W FRONTFLIP · S BACKFLIP · SHIFT GRAB<br>
-            E &nbsp; RIDE A LIFT (E AGAIN TO SKIP THE RIDE)<br>
-            M &nbsp; PISTE MAP<br>
-            R &nbsp; RESTART RUN<br>
-            ESC &nbsp; MENU
-        </div>
+        <div class="instructions" id="controls"></div>
         <div class="status">MOUNTAIN RUN &nbsp; • &nbsp; PROTOTYPE 01</div>
     </div>
 `;
@@ -42,7 +40,9 @@ appElement.innerHTML = `
 export const canvas = document.querySelector<HTMLCanvasElement>('#gameCanvas')!;
 
 const speedDisplay = document.querySelector<HTMLDivElement>('#speed')!;
-const speedPanel = document.querySelector<HTMLDivElement>('#speedPanel')!;
+const speedGauge = document.querySelector<HTMLDivElement>('#speedGauge')!;
+const altitudeDisplay = document.querySelector<HTMLSpanElement>('#altitude')!;
+const altitudeTrend = document.querySelector<HTMLSpanElement>('#altitudeTrend')!;
 const pisteNameDisplay = document.querySelector<HTMLDivElement>('#pisteName')!;
 const fadeLayer = document.querySelector<HTMLDivElement>('#fade')!;
 const trickDisplay = document.querySelector<HTMLDivElement>('#trick')!;
@@ -51,21 +51,49 @@ const scoreDisplay = document.querySelector<HTMLDivElement>('#score')!;
 // speed is in metres per second; the display shows km/h
 // (hidden while riding the lift: the chair's speed isn't skiing speed)
 export function showSpeed(speed: number, visible = true) {
-    speedPanel.style.visibility = visible ? 'visible' : 'hidden';
+    speedGauge.style.visibility = visible ? 'visible' : 'hidden';
     speedDisplay.textContent = Math.round(speed * 3.6).toString();
+}
+
+// Altitude in metres above sea level, like a ski watch: shown everywhere
+// (it's fun to watch it climb on a lift), with a small arrow while you
+// are clearly going up or down.
+let smoothedClimb = 0;          // metres per second, smoothed
+let lastAltitude: number | null = null;
+let shownAltitude = '';
+let shownTrend = '';
+export function showAltitude(metres: number, dt: number) {
+    if (lastAltitude !== null && dt > 0) {
+        const climb = (metres - lastAltitude) / dt;
+        // A teleport (restart, map click) is not a climb: ignore big jumps
+        if (Math.abs(climb) < 200) smoothedClimb += (climb - smoothedClimb) * Math.min(1, dt * 2);
+    }
+    lastAltitude = metres;
+
+    const text = Math.round(metres).toLocaleString('en-US');
+    if (text !== shownAltitude) altitudeDisplay.textContent = shownAltitude = text;
+    const trend = smoothedClimb > 0.4 ? '▲' : smoothedClimb < -0.4 ? '▼' : '';
+    if (trend !== shownTrend) altitudeTrend.textContent = shownTrend = trend;
 }
 
 // Which piste the skier is on: a coloured dot and the name,
 // or OFF-PISTE (null) in the powder between the runs
 const PISTE_DOT_COLORS = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#111', park: '#f28a1e', route: '#f2b21e' };
 let shownPiste = '';
-export function showPiste(piste: { name: string; difficulty: keyof typeof PISTE_DOT_COLORS } | null) {
-    const key = piste ? piste.name : 'OFF';
+// (in the village: the street's name instead)
+export function showPiste(piste: { name: string; difficulty: keyof typeof PISTE_DOT_COLORS } | null, street = '') {
+    const key = piste ? piste.name : street ? 'STREET ' + street : 'OFF';
     if (key === shownPiste) return;
     shownPiste = key;
-    pisteNameDisplay.innerHTML = piste
-        ? `<span class="piste-dot" style="background:${PISTE_DOT_COLORS[piste.difficulty]}"></span>${piste.name.toUpperCase()}`
-        : 'OFF-PISTE';
+    pisteNameDisplay.textContent = '';
+    if (piste) {
+        const dot = document.createElement('span');
+        dot.className = 'piste-dot';
+        dot.style.background = PISTE_DOT_COLORS[piste.difficulty];
+        pisteNameDisplay.append(dot, piste.name.toUpperCase());
+    } else {
+        pisteNameDisplay.textContent = street ? street.toUpperCase() : 'OFF-PISTE';
+    }
 }
 
 // Darkens the whole screen: 0 = normal, 1 = fully black
@@ -97,4 +125,100 @@ export function showScore(runScore: number, bestScore: number) {
     scoreDisplay.textContent = runScore > 0 || bestScore > 0
         ? `SCORE ${runScore}   ·   BEST ${bestScore}`
         : '';
+}
+
+// --------------------------------------------------
+// CONTROLS (bottom left)
+// Only the keys that do something right now: skiing keys while you ski,
+// the ride's own keys while a lift, carpet or train carries you.
+// --------------------------------------------------
+
+export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train' | 'lift';
+
+type Control = [key: string, what: string];
+
+const ALWAYS: Control[] = [
+    ['M', 'PISTE MAP'],
+    ['R', 'RESTART RUN'],
+    ['ESC', 'MENU']
+];
+
+const SKI_CONTROLS: Control[] = [
+    ['W / ↑', 'TUCK / PUSH'],
+    ['S / ↓', 'BRAKE (+ TURN = HOCKEY STOP)'],
+    ['A D / ← →', 'TURN'],
+    ['SPACE', 'HOLD TO LOAD, RELEASE TO JUMP'],
+    ['IN THE AIR:', 'A D SPIN · W FRONTFLIP · S BACKFLIP · SHIFT GRAB'],
+    ['G', 'OPEN THE SPEED-FLYING WING (IN THE AIR)'],
+    ['F', 'TAKE YOUR SKIS OFF AND WALK (WHEN STOPPED)'],
+    ['E', 'GET ON A LIFT (AT ITS BOTTOM STATION)']
+];
+
+const FLY_CONTROLS: Control[] = [
+    ['A D / ← →', 'TURN (PULLS ONE BRAKE, BANKS THE WING)'],
+    ['W / ↑', 'SPEED BAR: FASTER, SINKS MORE'],
+    ['S / ↓', 'BRAKES: SLOWER · FLARE JUST BEFORE LANDING'],
+    ['G', 'LET GO OF THE WING']
+];
+
+const WALK_CONTROLS: Control[] = [
+    ['W / S', 'WALK FORWARDS / BACK'],
+    ['A D / ← →', 'TURN'],
+    ['SHIFT', 'HOLD TO JOG'],
+    ['F', 'PUT YOUR SKIS ON'],
+    ['E', 'TAKE A GONDOLA OR TRAIN (WALK IN)']
+];
+
+const SPEED_UP: Control = ['W', 'HOLD TO SPEED UP THE RIDE'];
+const SKIP: Control = ['E', 'SKIP TO THE TOP'];
+
+const RIDE_CONTROLS: Record<RideKind, Control[]> = {
+    chair: [SPEED_UP, SKIP],
+    bubble: [SPEED_UP, ['S', 'CLOSE / OPEN THE BUBBLE'], SKIP],
+    cabin: [SPEED_UP, SKIP],
+    tow: [SPEED_UP, SKIP],
+    carpet: [SPEED_UP],
+    train: [SPEED_UP, ['E', 'SKIP TO THE NEXT STOP · GET OFF AT A STATION']],
+    lift: [SPEED_UP, SKIP]
+};
+
+const RIDE_NAMES: Record<RideKind, string> = {
+    chair: 'ON THE CHAIRLIFT', bubble: 'ON THE CHAIRLIFT', cabin: 'IN THE CABIN',
+    tow: 'ON THE DRAG LIFT', carpet: 'ON THE MAGIC CARPET', train: 'ON THE TRAIN', lift: 'ON THE LIFT'
+};
+
+const controlsDisplay = document.querySelector<HTMLDivElement>('#controls')!;
+let rideKind: RideKind = 'lift';
+let rideTitle = '';
+let shownControls = '';
+
+// A lift, carpet or train says what it is when you get on
+// (the name is shown above its keys, e.g. the lift's real name)
+// The ride you're on (its name), for the career's discoveries
+export function rideName(): string {
+    return rideTitle;
+}
+
+export function setRideControls(kind: RideKind, name = '') {
+    rideKind = kind;
+    rideTitle = name ? name.toUpperCase() : RIDE_NAMES[kind];
+}
+
+// Every frame: skiing, flying under the wing, or carried by a ride?
+export function showControls(mode: 'ski' | 'fly' | 'walk' | 'ride') {
+    const key = mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode;
+    if (key === shownControls) return;
+    shownControls = key;
+    const list = mode === 'ride' ? [...RIDE_CONTROLS[rideKind], ...ALWAYS]
+        : mode === 'fly' ? [...FLY_CONTROLS, ...ALWAYS]
+        : mode === 'walk' ? [...WALK_CONTROLS, ...ALWAYS]
+        : [...SKI_CONTROLS, ...ALWAYS];
+    const title = mode === 'ride' ? `<div class="controls-title">${rideTitle || RIDE_NAMES[rideKind]}</div>`
+        : mode === 'fly' ? '<div class="controls-title">SPEED FLYING</div>'
+        : mode === 'walk' ? '<div class="controls-title">ON FOOT</div>' : '';
+    controlsDisplay.innerHTML = title + list.map(([k, what]) => `${k} &nbsp; ${what}`).join('<br>');
+    // a short fade so the change is noticed, not a jump
+    controlsDisplay.classList.remove('controls-change');
+    void controlsDisplay.offsetWidth;
+    controlsDisplay.classList.add('controls-change');
 }

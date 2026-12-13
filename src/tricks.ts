@@ -1,4 +1,5 @@
 import { showTrick, showScore } from './hud';
+import { careerTrick } from './career';
 import { playTrickChime } from './audio';
 import { worldId } from './world/ground';
 
@@ -155,6 +156,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
         // Bonus for big air
         points += Math.round(Math.max(0, trick.airTime - 1) * 60);
         showTrick(award(parts.join(' '), points, quality === 'sketchy'));
+        careerTrick(quality === 'sketchy' ? points / 2 : points);
     } else if (quality === 'sketchy') {
         showTrick('SKETCHY LANDING');
     }
@@ -166,6 +168,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
 export function scoreSlide(name: string, metres: number, clean: boolean) {
     const points = 100 + Math.round(metres * 25);
     showTrick(award(`${name} ${Math.round(metres)} M`, points, !clean));
+    careerTrick(clean ? points : points / 2);
 }
 
 // Knocking over another skier (the NPCs on the resort map)

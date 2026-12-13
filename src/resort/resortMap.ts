@@ -7,6 +7,11 @@ import { shareMapKeys, claimMapKey } from '../pisteMap';
 import type { Difficulty } from '../world/maps';
 import type { ResortGround, PisteShape } from './resortGround.ts';
 import type { Lift, Point, Polygon } from './types.ts';
+import type { Place, PlaceKind, Street } from './villageData.ts';
+import type { Race, ResortRaces } from './resortRaces.ts';
+import { formatChf, formatTime, placeName, career } from '../career';
+import { allProperties, ownsProperty, type Property } from '../properties';
+import type { ResortProperties } from './resortProperties.ts';
 
 // --------------------------------------------------
 // THE RESORT'S PISTE MAP (M)
@@ -18,7 +23,9 @@ import type { Lift, Point, Polygon } from './types.ts';
 //   - every piste in its colour with its number, every lift, the peaks
 //   - you, as an arrow pointing where you ski
 // Drag to move it, scroll to zoom, click a piste to ski it from there
-// or a lift to go to its top station.
+// or a lift to go to its top station. Zoomed in on the village it turns
+// into a town plan: every street and house drawn sharp, the streets'
+// names along them and, closer still, the shops, restaurants and hotels.
 // --------------------------------------------------
 
 const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e' };
@@ -30,12 +37,17 @@ const LIFT_NAMES: Record<string, string> = {
 };
 
 const MIN_SCALE = 0.04;     // screen pixels per metre: whole resort
-const MAX_SCALE = 3;        // close up
+const MAX_SCALE = 8;        // close up (a street plan)
+const TOWN_PLAN = 0.6;      // pixels per metre: from here the streets and houses are drawn sharp
+const STREET_NAMES = 1.1;   // ... and their names
+const PLACE_NAMES = 2.4;    // ... and the shops, restaurants and hotels
 const HIT_PIXELS = 10;      // how close the mouse must be to a piste or lift
 
 type Hover =
     | { kind: 'piste'; shape: PisteShape; x: number; z: number; dirX: number; dirZ: number }
-    | { kind: 'lift'; lift: Lift; x: number; z: number };
+    | { kind: 'lift'; lift: Lift; x: number; z: number }
+    | { kind: 'race'; race: Race; x: number; z: number }
+    | { kind: 'property'; property: Property; x: number; z: number };
 
 export class ResortMap {
     private readonly ground: ResortGround;
@@ -54,6 +66,10 @@ export class ResortMap {
     private scale = 0.25;
 
     private hover: Hover | null = null;
+    private streets: Street[] = [];
+    private places: Place[] = [];
+    private races: ResortRaces | null = null;
+    private properties: ResortProperties | null = null;
     private dragging = false;
     private dragMoved = 0;
     private lastPointer = [0, 0];
@@ -73,9 +89,11 @@ export class ResortMap {
                 <div class="piste-map-legend">
                     ${this.legendRows()}
                     <div><span class="legend-lift legend-lift-dark"></span>LIFT</div>
+                    <div><span class="legend-race"></span>RACE START</div>
+                    <div><span class="legend-property"></span>PROPERTY</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
-                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
+                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
             </div>
             <div class="resort-map-tag"></div>
         `;
@@ -85,6 +103,22 @@ export class ResortMap {
 
         this.listen();
         shareMapKeys(() => this.open);
+    }
+
+    // The village's streets and places (for the town plan when zoomed in)
+    setVillage(streets: Street[], places: Place[]) {
+        this.streets = streets;
+        this.places = places.filter(p => p.name);
+    }
+
+    // The race starts (a flag each; click one to go to its start)
+    setRaces(races: ResortRaces) {
+        this.races = races;
+    }
+
+    // The properties for sale (a house symbol each; yours: click to go there)
+    setProperties(properties: ResortProperties) {
+        this.properties = properties;
     }
 
     isOpen(): boolean {
@@ -170,6 +204,16 @@ export class ResortMap {
         const reach = HIT_PIXELS / this.scale;
         let best: Hover | null = null, bestDistance = reach;
 
+        // properties and race flags first: they sit on top
+        for (const property of allProperties()) {
+            const [px, py] = this.toScreen(property.x, property.z);
+            if (Math.hypot(px - sx, py - sy) < 13) return { kind: 'property', property, x: property.x, z: property.z };
+        }
+        for (const race of this.races?.races ?? []) {
+            const [sx0, sy0] = this.toScreen(race.start.x, race.start.z);
+            if (Math.hypot(sx0 - sx, sy0 - sy) < 13) return { kind: 'race', race, x: race.start.x, z: race.start.z };
+        }
+
         // lifts first get a small head start: they are thin lines
         for (const lift of this.lifts) {
             const near = nearestOnLine(lift.points, x, z);
@@ -195,6 +239,18 @@ export class ResortMap {
     }
 
     private goTo(hit: Hover) {
+        if (hit.kind === 'race') {
+            this.races?.goToStart(hit.race);
+            this.setOpen(false);
+            return;
+        }
+        // (fast travel: only to your own properties)
+        if (hit.kind === 'property') {
+            if (!ownsProperty(hit.property.id)) return;
+            this.properties?.goTo(hit.property);
+            this.setOpen(false);
+            return;
+        }
         let spot: { x: number; z: number; heading: number };
         if (hit.kind === 'lift') {
             const [tx, tz] = this.ground.topOf(hit.lift);
@@ -387,11 +443,16 @@ export class ResortMap {
         }
         // the painted mountains
         this.drawMountains();
+        this.drawTownPlan();
 
         this.drawPistes();
         this.drawLifts();
+        this.drawStreetNames();
+        this.drawPlaces();
         this.drawPeaks();
         this.drawPisteNumbers();
+        this.drawRaces();
+        this.drawProperties();
         this.drawPlayer();
         this.drawHover();
     }
@@ -520,6 +581,208 @@ export class ResortMap {
         }
     }
 
+
+    // ---------- THE TOWN PLAN (zoomed in on the village) ----------
+
+    // How much of the town plan shows: 0 zoomed out, 1 from a little past TOWN_PLAN
+    private townAmount(): number {
+        return Math.max(0, Math.min(1, (this.scale - TOWN_PLAN) / (TOWN_PLAN * 0.6)));
+    }
+
+    private drawTownPlan() {
+        const amount = this.townAmount();
+        if (!amount) return;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.globalAlpha = amount;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        // streets: a darker edge, then the street itself (footpaths thinner)
+        const main = (st: Street) => st.width >= 3.5 && st.kind !== 'footway' && st.kind !== 'steps' && st.kind !== 'path';
+        const visible = this.streets.filter(st => this.inView(st.points));
+        for (const pass of [0, 1]) {
+            for (const st of visible) {
+                const width = Math.max(main(st) ? 3 : 1.5, st.width * this.scale);
+                this.pathLine(st.points);
+                ctx.strokeStyle = pass ? (main(st) ? '#fbfaf6' : '#eeeae2') : 'rgba(90, 84, 78, 0.75)';
+                ctx.lineWidth = pass ? width : width + 2;
+                ctx.setLineDash(!main(st) && pass ? [Math.max(2, 3 * this.scale), Math.max(2, 2 * this.scale)] : []);
+                ctx.stroke();
+            }
+        }
+        ctx.setLineDash([]);
+        // houses: sharp outlines
+        ctx.fillStyle = 'rgb(196, 170, 150)';
+        ctx.strokeStyle = 'rgb(120, 96, 82)';
+        ctx.lineWidth = 1;
+        for (const b of this.ground.resort.buildings) {
+            if (!this.inView(b.outline)) continue;
+            this.pathLine(b.outline);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    // Street names along the streets (each name once per stretch of screen)
+    private drawStreetNames() {
+        if (this.scale < STREET_NAMES || !this.streets.length) return;
+        const ctx = this.ctx;
+        const size = Math.round(Math.min(14, 9 + this.scale * 1.2));
+        ctx.font = `bold ${size}px Arial, Helvetica, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const placed: { x: number; y: number; name: string; r: number }[] = [];
+        // (longest streets first: they get the best spots)
+        const named = this.streets.filter(st => st.name && this.inView(st.points))
+            .map(st => ({ st, length: lineLength(st.points) }))
+            .sort((a, b) => b.length - a.length);
+        for (const { st, length } of named) {
+            const width = ctx.measureText(st.name).width;
+            // a label every 400 px along the street, if it fits
+            const every = 400 / this.scale;
+            for (let at = Math.min(length / 2, every / 2); at < length; at += every) {
+                const spot = pointAlong(st.points, at);
+                if (!spot) continue;
+                const [sx, sy] = this.toScreen(spot.x, spot.z);
+                if (sx < 0 || sy < 0 || sx > this.canvas.width || sy > this.canvas.height) continue;
+                // (the straight stretch around it must be long enough for the name)
+                if (spot.segment * this.scale < width * 0.6) continue;
+                const r = width / 2 + 6;
+                if (placed.some(p => Math.hypot(p.x - sx, p.y - sy) < p.r + r * 0.5 || (p.name === st.name && Math.hypot(p.x - sx, p.y - sy) < 300))) continue;
+                placed.push({ x: sx, y: sy, name: st.name, r });
+                let angle = Math.atan2(spot.dirZ, spot.dirX);
+                if (angle > Math.PI / 2) angle -= Math.PI;
+                if (angle < -Math.PI / 2) angle += Math.PI;
+                ctx.save();
+                ctx.translate(sx, sy);
+                ctx.rotate(angle);
+                ctx.lineWidth = 3.5;
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+                ctx.strokeText(st.name, 0, 0);
+                ctx.fillStyle = '#3c3530';
+                ctx.fillText(st.name, 0, 0);
+                ctx.restore();
+            }
+        }
+    }
+
+    // Shops, restaurants, hotels...: a coloured dot and the name
+    private drawPlaces() {
+        // (the sports shops show as soon as the town plan does: that's
+        // where you buy your gear; everything else closer in)
+        if (this.scale < TOWN_PLAN || !this.places.length) return;
+        const ctx = this.ctx;
+        ctx.font = '11px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const placed: [number, number, number][] = [];
+        const shopsFirst = [...this.places].sort((a, b) => (b.kind === 'sports' ? 1 : 0) - (a.kind === 'sports' ? 1 : 0));
+        for (const place of shopsFirst) {
+            if (this.scale < PLACE_NAMES && place.kind !== 'sports') continue;
+            const [sx, sy] = this.toScreen(place.point[0], place.point[1]);
+            if (sx < -10 || sy < -10 || sx > this.canvas.width + 10 || sy > this.canvas.height + 10) continue;
+            const width = ctx.measureText(place.name).width;
+            if (placed.some(([px, py, pw]) => sy > py - 14 && sy < py + 14 && sx < px + pw + 10 && sx + width + 14 > px)) continue;
+            placed.push([sx, sy, width + 14]);
+            ctx.beginPath();
+            ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+            ctx.fillStyle = PLACE_COLORS[place.kind] ?? '#666';
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#fff';
+            ctx.stroke();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+            ctx.strokeText(place.name, sx + 8, sy);
+            ctx.fillStyle = '#2a2420';
+            ctx.fillText(place.name, sx + 8, sy);
+        }
+    }
+
+
+    // Race starts: a flag in a circle (gold, silver or bronze once you've
+    // won a medal there, grey while it's locked); the hovered race's course
+    private drawRaces() {
+        if (!this.races) return;
+        const ctx = this.ctx;
+        const hovered = this.hover?.kind === 'race' ? this.hover.race : null;
+        if (hovered) {
+            this.pathLine(hovered.line);
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+            ctx.lineWidth = 7;
+            ctx.setLineDash([]);
+            ctx.stroke();
+            this.pathLine(hovered.line);
+            ctx.strokeStyle = '#f5bd35';
+            ctx.lineWidth = 3.5;
+            ctx.setLineDash([10, 6]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            const [fx, fy] = this.toScreen(hovered.line[hovered.line.length - 1][0], hovered.line[hovered.line.length - 1][1]);
+            ctx.fillStyle = '#141414';
+            ctx.fillRect(fx - 6, fy - 6, 12, 12);
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(fx - 6, fy - 6, 6, 6);
+            ctx.fillRect(fx, fy, 6, 6);
+        }
+        for (const { race, locked, record } of this.races.mapRaces()) {
+            const [sx, sy] = this.toScreen(race.start.x, race.start.z);
+            if (sx < -20 || sy < -20 || sx > this.canvas.width + 20 || sy > this.canvas.height + 20) continue;
+            const medal = record ? ['#f5bd35', '#c9ced6', '#c58a4a'][record.place - 1] : undefined;
+            ctx.beginPath();
+            ctx.arc(sx, sy, race === hovered ? 12 : 10, 0, Math.PI * 2);
+            ctx.fillStyle = locked ? '#8a9099' : medal ?? '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#141414';
+            ctx.stroke();
+            // the flag
+            ctx.strokeStyle = '#141414';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(sx - 3, sy + 6);
+            ctx.lineTo(sx - 3, sy - 6);
+            ctx.stroke();
+            ctx.fillStyle = locked ? '#3a3f46' : '#d61e22';
+            ctx.beginPath();
+            ctx.moveTo(sx - 3, sy - 6);
+            ctx.lineTo(sx + 6, sy - 3);
+            ctx.lineTo(sx - 3, sy);
+            ctx.closePath();
+            ctx.fill();
+        }
+    }
+
+
+    // Properties: a little house (gold: yours, white: for sale)
+    private drawProperties() {
+        const ctx = this.ctx;
+        for (const p of allProperties()) {
+            const [sx, sy] = this.toScreen(p.x, p.z);
+            if (sx < -20 || sy < -20 || sx > this.canvas.width + 20 || sy > this.canvas.height + 20) continue;
+            const mine = ownsProperty(p.id);
+            const hovered = this.hover?.kind === 'property' && this.hover.property === p;
+            ctx.beginPath();
+            ctx.arc(sx, sy, hovered ? 12 : 10, 0, Math.PI * 2);
+            ctx.fillStyle = mine ? '#f5bd35' : '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#141414';
+            ctx.stroke();
+            // the house
+            ctx.fillStyle = mine ? '#141414' : '#c8161d';
+            ctx.beginPath();
+            ctx.moveTo(sx - 6, sy - 0.5);
+            ctx.lineTo(sx, sy - 6.5);
+            ctx.lineTo(sx + 6, sy - 0.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillRect(sx - 4.2, sy - 1, 8.4, 6.5);
+        }
+    }
+
     private drawPeaks() {
         const ctx = this.ctx;
         ctx.font = 'bold 12px Arial, Helvetica, sans-serif';
@@ -621,6 +884,14 @@ export class ResortMap {
         if (hit.kind === 'piste') {
             const kind = LEVEL_NAMES[hit.shape.info.difficulty] ?? '';
             text = `<b>${hit.shape.info.name || 'Piste'}</b> <span>${kind}</span><br>CLICK TO SKI FROM HERE`;
+        } else if (hit.kind === 'property') {
+            const p = hit.property;
+            const mine = ownsProperty(p.id);
+            text = `<b>${p.name}</b> <span>${p.kind}</span><br>${p.where} · ${mine ? `YOURS${career.home === p.id ? ' · HOME' : ''}` : formatChf(p.price)}<br>${mine ? 'CLICK TO GO THERE' : 'FOR SALE: GO THERE TO VIEW IT'}`;
+        } else if (hit.kind === 'race') {
+            const info = this.races!.mapRaces().find(r => r.race === hit.race)!;
+            const record = info.record ? `<br>YOUR BEST ${formatTime(info.record.best)} · ${placeName(info.record.place).toUpperCase()}` : '';
+            text = `<b>${info.row.title}</b> <span>${info.row.name}</span><br>${info.row.detail}${record}<br>${info.locked ? `REACH LEVEL ${info.row.level} TO ENTER` : 'CLICK TO GO TO THE START'}`;
         } else {
             const top = Math.round(this.ground.topOf(hit.lift)[2]);
             text = `<b>${hit.lift.name || 'Lift'}</b> <span>${LIFT_NAMES[hit.lift.type] ?? 'Lift'} · top ${top} m</span><br>CLICK TO GO TO THE TOP`;
@@ -641,7 +912,33 @@ export class ResortMap {
     }
 }
 
+// Dot colours of the places on the town plan
+const PLACE_COLORS: Partial<Record<PlaceKind, string>> = {
+    shop: '#8a4fd0', sports: '#2f6fe8', restaurant: '#e0352a', cafe: '#c8742a', bar: '#d4317a',
+    bank: '#2aa84a', hotel: '#1f4e8c', hut: '#7a4a24', museum: '#555'
+};
+
 // ---------- GEOMETRY HELPERS ----------
+
+function lineLength(points: Point[]): number {
+    let total = 0;
+    for (let i = 1; i < points.length; i++) total += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
+    return total;
+}
+
+// The point `distance` metres along a line, its direction and the length of that piece
+function pointAlong(points: Point[], distance: number) {
+    for (let i = 1; i < points.length; i++) {
+        const [ax, az] = points[i - 1], [bx, bz] = points[i];
+        const length = Math.hypot(bx - ax, bz - az);
+        if (distance <= length || i === points.length - 1) {
+            const t = length ? Math.min(1, distance / length) : 0;
+            return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, dirX: (bx - ax) / (length || 1), dirZ: (bz - az) / (length || 1), segment: length };
+        }
+        distance -= length;
+    }
+    return null;
+}
 
 // The nearest point on a line through `points`, with the line's direction there
 function nearestOnLine(points: Point[], x: number, z: number) {

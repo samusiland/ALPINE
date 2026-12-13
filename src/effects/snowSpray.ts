@@ -15,11 +15,13 @@ import { player } from '../player';
 //   carving       -> a fan of spray off the outside ski, stronger when faster
 //   braking       -> spray pushed ahead of the skis
 //   hockey stop   -> a big billowing cloud
-//   deep powder   -> a constant plume behind the skier
+//   deep powder   -> a plume behind the skier, and on every turn a big
+//                    billowing cloud thrown off the outside of the turn,
+//                    up to the face in deep fast turns ("face shots")
 //   landing/crash -> a burst of snow
 // --------------------------------------------------
 
-const MAX_PARTICLES = 900;
+const MAX_PARTICLES = 1800;
 const GRAVITY = 3.5;        // snow dust falls slowly
 const AIR_DRAG = 2.2;       // and quickly loses its speed in the air
 
@@ -41,7 +43,7 @@ const uvs = new Float32Array(MAX_PARTICLES * 4 * 2);
 const colors = new Uint8Array(MAX_PARTICLES * 4 * 4);
 let mesh: pc.Mesh;
 
-const emitTimers = { carve: 0, brake: 0, powder: 0 };
+const emitTimers = { carve: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0 };
 let lastCrashTimer = 0;
 
 // ---------- THE PUFF PICTURE ----------
@@ -253,14 +255,42 @@ export function updateSnowSpray(
 
     // --- Deep powder: a plume kicked up behind the skier ---
     const powder = offPisteAmount(player.x, player.z);
-    emit('powder', onSnow && speed > 3 ? powder * 55 * speedFactor : 0, dt, () => {
-        const sx = player.x + random(-0.3, 0.3) - forwardX * 0.4;
-        const sz = player.z + random(-0.3, 0.3) - forwardZ * 0.4;
+    emit('powder', onSnow && speed > 3 ? powder * 80 * speedFactor : 0, dt, () => {
+        const sx = player.x + random(-0.35, 0.35) - forwardX * 0.4;
+        const sz = player.z + random(-0.35, 0.35) - forwardZ * 0.4;
 
         spawn(
             sx, groundHeight(sx, sz) + 0.1, sz,
-            carryX * 0.6 + random(-0.8, 0.8), random(0.8, 2.2), carryZ * 0.6 + random(-0.8, 0.8),
-            random(1, 2), random(0.2, 0.35), random(3, 5), random(0.45, 0.7)
+            carryX * 0.6 + random(-1, 1), random(1, 2.8) * (0.6 + speedFactor), carryZ * 0.6 + random(-1, 1),
+            random(1.3, 2.4), random(0.25, 0.4), random(3.5, 6), random(0.45, 0.7)
+        );
+    });
+
+    // Powder turns: the outside of the skis throws a wave of snow up and
+    // out, which hangs in the air as a cloud
+    const turning = onSnow && steering !== 0 && speed > 5;
+    emit('powderTurn', turning ? powder * 170 * speedFactor : 0, dt, () => {
+        const outside = -steering;
+        const sx = player.x + leftX * 0.35 * outside + forwardX * random(-0.6, 0.3);
+        const sz = player.z + leftZ * 0.35 * outside + forwardZ * random(-0.6, 0.3);
+        const out = random(1.5, 4.5) * speedFactor;
+
+        spawn(
+            sx, groundHeight(sx, sz) + 0.15, sz,
+            carryX * 0.7 + leftX * out * outside, random(1.8, 4.6) * speedFactor + 0.6, carryZ * 0.7 + leftZ * out * outside,
+            random(1.8, 3.2), random(0.3, 0.55), random(4, 7), random(0.4, 0.65)
+        );
+    });
+
+    // Face shots: deep and fast, snow puffs up in front of the chest
+    emit('faceShot', turning && speed > 9 ? powder * 45 * speedFactor : 0, dt, () => {
+        const sx = player.x + forwardX * random(0.6, 1.4) + leftX * random(-0.5, 0.5);
+        const sz = player.z + forwardZ * random(0.6, 1.4) + leftZ * random(-0.5, 0.5);
+
+        spawn(
+            sx, groundHeight(sx, sz) + random(0.6, 1.4), sz,
+            forwardX * speed * 0.8, random(0.5, 1.6), forwardZ * speed * 0.8,
+            random(0.6, 1.1), random(0.3, 0.5), random(2, 3.5), random(0.35, 0.55)
         );
     });
 

@@ -31,7 +31,9 @@ const FADE_POINTS = 250;            // the oldest points fade out over this many
 const CARVE = { halfWidth: 0.025, color: [150, 168, 196], alpha: 0.75 };
 const SKID = { halfWidth: 0.16, color: [212, 222, 236], alpha: 0.5 };
 const HOCKEY = { halfWidth: 0.6, color: [205, 216, 232], alpha: 0.6 };
-const POWDER = { halfWidth: 0.09, color: [150, 170, 200], alpha: 0.8 };
+// deep powder: feet together, both skis plough ONE wide blue-shadowed furrow
+const POWDER = { halfWidth: 0.2, color: [128, 150, 188], alpha: 0.78 };
+const POWDER_SKI_OFFSET = 0.05;
 // on rock: the edges scratch thin pale lines; falling leaves a scuffed smear
 const ROCK_SCRATCH = { halfWidth: 0.012, color: [196, 190, 182], alpha: 0.5 };
 const ROCK_SMEAR = { halfWidth: 0.32, color: [150, 144, 136], alpha: 0.28 };
@@ -170,7 +172,7 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
     const look = currentLook(braking, hockeyStopping);
 
     // In a hockey stop both skis scrape one wide band
-    const skiOffset = hockeyStopping ? 0.1 : SKI_OFFSET;
+    const skiOffset = hockeyStopping ? 0.1 : look === POWDER ? POWDER_SKI_OFFSET : SKI_OFFSET;
 
     // The track begins behind the skis (at the tails), never on top of them
     const trackX = player.x - forwardX * TAIL_OFFSET;

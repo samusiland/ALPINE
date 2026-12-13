@@ -30,10 +30,12 @@ import type { Point } from './types.ts';
 // How many, for each step of the menu's "Other skiers" slider
 const CROWDS = [
     { adults: 0, classes: 0 },        // none
-    { adults: 6, classes: 1 },        // few
-    { adults: 16, classes: 3 },       // normal
-    { adults: 32, classes: 5 },       // many
-    { adults: 56, classes: 8 }        // lots
+    { adults: 10, classes: 1 },       // few
+    { adults: 28, classes: 3 },       // normal
+    { adults: 60, classes: 5 },       // many
+    { adults: 110, classes: 8 },      // lots
+    { adults: 180, classes: 12 },     // crowded
+    { adults: 260, classes: 16 }      // peak season (February holidays)
 ];
 const KIDS_PER_CLASS = 5;
 const KID_SCALE = 0.62;
@@ -699,7 +701,7 @@ export class ResortSkiers {
         const dx = person.x - player.x, dz = person.z - player.z;
         if (dx * dx + dz * dz > person.radius * person.radius) return;
         if (Math.abs(player.y - person.y) > 1.6) return;      // jumped over them
-        if (player.speed < HIT_MIN_SPEED) return;
+        if (player.speed < HIT_MIN_SPEED || player.onFoot) return;
 
         const rad = player.heading * Math.PI / 180;
         const vx = Math.sin(rad) * player.speed, vz = Math.cos(rad) * player.speed;

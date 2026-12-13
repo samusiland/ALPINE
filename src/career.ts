@@ -1,0 +1,380 @@
+// --------------------------------------------------
+// CAREER
+// You are an emerging professional skier. Everything you do on the
+// mountain builds your career:
+//
+//   CHF (Swiss francs)  money: sponsors pay for tricks, for every
+//                       kilometre you ski, for discovering the resort,
+//                       and a bonus each time you level up. Later you
+//                       spend it on equipment and properties.
+//   REPUTATION          how well known you are. Enough of it and you
+//                       move up a level, from ROOKIE to LEGEND OF ZERMATT.
+//
+// Discoveries (like the roads in an open-world racing game): the first
+// time you ski a piste or ride a lift it's added to your career.
+//
+// The career is saved in the browser (localStorage) every few seconds,
+// so it's still there next time you play.
+// --------------------------------------------------
+
+const SAVE_KEY = 'alpine.career.v1';
+const KM_PAY = 30;                   // CHF per kilometre skied
+const KM_REPUTATION = 15;
+
+// [reputation needed, title]
+export const LEVELS: [number, string][] = [
+    [0, 'Rookie'],
+    [400, 'Local Ripper'],
+    [1200, 'Club Racer'],
+    [2800, 'Regional Talent'],
+    [5500, 'National Junior'],
+    [9500, 'National Team'],
+    [15000, 'Europa Cup'],
+    [23000, 'World Cup Rookie'],
+    [34000, 'World Cup Podium'],
+    [50000, 'Legend of Zermatt']
+];
+
+export interface CareerSave {
+    version: 1;
+    chf: number;
+    reputation: number;
+    pistes: string[];               // discovered (by name)
+    lifts: string[];
+    stats: {
+        metres: number;             // skied (not riding lifts)
+        topSpeed: number;           // m/s
+        tricks: number;             // landed
+        bestTrick: number;          // points
+        flights: number;            // speed-flying flights
+    };
+    owned: { equipment: string[]; properties: string[] };    // (stages 5 and 6)
+    races: Record<string, RaceRecord>;                         // by race id
+    equipped: Record<string, string>;                          // gear worn: slot -> item id
+    wax: { id: string; km: number };                           // the wax on your skis, and how long it lasts
+    home: string;                                              // the property you start from ('' = the resort's start)
+}
+
+// Your best result in one race
+export interface RaceRecord {
+    best: number;                   // seconds (including penalties)
+    place: number;                  // best finishing place (1 = won)
+    entries: number;                // times finished
+}
+
+function fresh(): CareerSave {
+    return {
+        version: 1, chf: 250, reputation: 0, pistes: [], lifts: [],
+        stats: { metres: 0, topSpeed: 0, tricks: 0, bestTrick: 0, flights: 0 },
+        owned: { equipment: [], properties: [] },
+        races: {},
+        equipped: {},
+        wax: { id: '', km: 0 },
+        home: ''
+    };
+}
+
+function load(): CareerSave {
+    try {
+        const text = localStorage.getItem(SAVE_KEY);
+        if (text) {
+            const saved = JSON.parse(text) as Partial<CareerSave>;
+            const base = fresh();
+            // (an older save may lack newer parts: fill them in)
+            return { ...base, ...saved, stats: { ...base.stats, ...saved.stats }, owned: { ...base.owned, ...saved.owned }, races: { ...saved.races }, equipped: { ...saved.equipped }, wax: { ...base.wax, ...saved.wax } } as CareerSave;
+        }
+    } catch {
+        // a broken save: start again
+    }
+    return fresh();
+}
+
+export const career: CareerSave = load();
+
+let dirty = false;
+export function saveCareer() {
+    save();
+}
+function save() {
+    dirty = false;
+    try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(career));
+    } catch {
+        // (storage full or blocked: keep playing)
+    }
+}
+window.addEventListener('beforeunload', () => { if (dirty) save(); });
+
+// ---------- LEVELS ----------
+
+export function levelOf(reputation: number) {
+    let index = 0;
+    while (index + 1 < LEVELS.length && reputation >= LEVELS[index + 1][0]) index++;
+    const [from, title] = LEVELS[index];
+    const next = LEVELS[index + 1]?.[0] ?? from;
+    return { level: index + 1, title, progress: next > from ? (reputation - from) / (next - from) : 1, next };
+}
+
+// Swiss style: CHF 12'500
+export function formatChf(amount: number): string {
+    return `CHF ${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '’')}`;
+}
+
+// ---------- EARNING ----------
+
+// Money and reputation, with a little message on screen
+export function earn(chf: number, reputation: number, reason: string) {
+    const before = levelOf(career.reputation).level;
+    career.chf += chf;
+    career.reputation += reputation;
+    dirty = true;
+    const parts = [chf ? `+${formatChf(chf)}` : '', reputation ? `+${reputation} REP` : ''].filter(Boolean).join('   ');
+    toast(reason, parts);
+    const after = levelOf(career.reputation);
+    if (after.level > before) {
+        // a new sponsor deal comes with every level
+        const bonus = after.level * 250;
+        career.chf += bonus;
+        toast(`LEVEL ${after.level}: ${after.title.toUpperCase()}`, `SPONSOR BONUS +${formatChf(bonus)}`, true);
+    }
+    refreshBadge();
+}
+
+// Spending (shops, properties): false if you can't afford it
+export function spend(chf: number): boolean {
+    if (career.chf < chf) return false;
+    career.chf -= chf;
+    dirty = true;
+    save();
+    refreshBadge();
+    return true;
+}
+
+// A trick landed (points as the trick system gave them)
+export function careerTrick(points: number) {
+    career.stats.tricks++;
+    career.stats.bestTrick = Math.max(career.stats.bestTrick, points);
+    earn(Math.max(5, Math.round(points / 25)), Math.max(5, Math.round(points / 8)), 'TRICK');
+}
+
+export function careerFlight() {
+    career.stats.flights++;
+    earn(40, 30, 'FLIGHT');
+}
+
+// A race finished: keep the best result and save at once
+export function careerRace(id: string, time: number, place: number) {
+    const old = career.races[id];
+    career.races[id] = {
+        best: old ? Math.min(old.best, time) : time,
+        place: old ? Math.min(old.place, place) : place,
+        entries: (old?.entries ?? 0) + 1
+    };
+    save();
+}
+
+// The races of the world loaded (the resort registers them), for the
+// career page: one row each, and how to get to a race's start
+export interface RaceRow {
+    id: string;
+    title: string;                  // e.g. "CLUB RACE"
+    name: string;                   // e.g. "Giant slalom · Riffelalp 6"
+    detail: string;                 // length, drop, gates
+    level: number;                  // career level needed to enter
+}
+let raceList: { rows: () => RaceRow[]; go: (id: string) => void } | null = null;
+
+export function registerRaces(list: { rows: () => RaceRow[]; go: (id: string) => void }) {
+    raceList = list;
+}
+
+export function goToRace(id: string) {
+    raceList?.go(id);
+}
+
+// m:ss.hh (a race time)
+export function formatTime(seconds: number): string {
+    const minutes = Math.floor(seconds / 60);
+    const rest = seconds - minutes * 60;
+    return `${minutes}:${rest.toFixed(2).padStart(5, '0')}`;
+}
+
+export function placeName(place: number): string {
+    const suffix = place % 10 === 1 && place % 100 !== 11 ? 'st' : place % 10 === 2 && place % 100 !== 12 ? 'nd' : place % 10 === 3 && place % 100 !== 13 ? 'rd' : 'th';
+    return `${place}${suffix}`;
+}
+
+function racesHtml(): string {
+    const rows = raceList?.rows() ?? [];
+    if (!rows.length) return '';
+    const level = levelOf(career.reputation).level;
+    const items = rows.map(r => {
+        const record = career.races[r.id];
+        const medal = record ? (record.place === 1 ? 'gold' : record.place === 2 ? 'silver' : record.place === 3 ? 'bronze' : '') : '';
+        const locked = level < r.level;
+        const result = record ? `${placeName(record.place)} · ${formatTime(record.best)}` : locked ? `LEVEL ${r.level}` : 'NOT RACED';
+        return `
+            <div class="race-row${locked ? ' locked' : ''}">
+                <div class="race-medal ${medal}"></div>
+                <div class="race-text">
+                    <div class="race-title">${r.title}</div>
+                    <div class="race-name">${r.name}</div>
+                    <div class="race-detail">${r.detail}</div>
+                </div>
+                <div class="race-result">${result}</div>
+                ${locked ? '' : `<button class="race-go" data-action="race-go" data-race="${r.id}">GO</button>`}
+            </div>`;
+    }).join('');
+    return `
+        <div class="menu-section">
+            <div class="menu-heading">RACES</div>
+            <div class="career-help">Race against the clock, one at a time, like a real ski race. Pass between the poles of every gate: a missed gate costs 5 seconds, and a third missed gate disqualifies you. Win to earn prize money and reputation; higher levels unlock bigger races.</div>
+            ${items}
+        </div>`;
+}
+
+// ---------- EVERY FRAME ----------
+
+let skiedSincePay = 0;
+let saveTimer = 0;
+let lastPiste = '';
+let lastLift = '';
+
+export function updateCareer(dt: number, state: { skiing: boolean; speed: number; piste: string; lift: string }) {
+    if (state.skiing) {
+        const metres = state.speed * dt;
+        career.stats.metres += metres;
+        skiedSincePay += metres;
+        // (wax wears off as you ski)
+        if (career.wax.km > 0) {
+            career.wax.km = Math.max(0, career.wax.km - metres / 1000);
+            if (career.wax.km === 0) toast('YOUR WAX HAS WORN OFF', 'GET MORE IN A SPORTS SHOP');
+        }
+        dirty = true;
+        if (skiedSincePay >= 1000) {
+            skiedSincePay -= 1000;
+            earn(KM_PAY, KM_REPUTATION, `${(career.stats.metres / 1000).toFixed(0)} KM SKIED`);
+        }
+        // a new personal top speed (worth something above 60 km/h)
+        if (state.speed > career.stats.topSpeed + 0.5) {
+            const old = career.stats.topSpeed;
+            career.stats.topSpeed = state.speed;
+            if (state.speed * 3.6 >= 60 && old * 3.6 >= 30) {
+                earn(0, 10, `NEW TOP SPEED ${Math.round(state.speed * 3.6)} KM/H`);
+            }
+        }
+    }
+    // discoveries
+    if (state.piste && state.piste !== lastPiste && !career.pistes.includes(state.piste)) {
+        career.pistes.push(state.piste);
+        earn(25, 40, `NEW PISTE: ${state.piste.toUpperCase()}`);
+    }
+    lastPiste = state.piste;
+    if (state.lift && state.lift !== lastLift && !career.lifts.includes(state.lift)) {
+        career.lifts.push(state.lift);
+        earn(15, 25, `NEW LIFT: ${state.lift.toUpperCase()}`);
+    }
+    lastLift = state.lift;
+
+    saveTimer += dt;
+    if (dirty && saveTimer > 3) {
+        saveTimer = 0;
+        save();
+    }
+}
+
+// Start over (the menu asks first)
+export function resetCareer() {
+    Object.assign(career, fresh());
+    skiedSincePay = 0;
+    save();
+    refreshBadge();
+}
+
+// ---------- ON SCREEN ----------
+// Top left, under the logo: your money, your level and a bar showing
+// how close the next level is. Messages slide in at the right.
+
+let badge: HTMLDivElement | null = null;
+let toasts: HTMLDivElement | null = null;
+
+function ensureElements() {
+    if (badge) return;
+    const hud = document.querySelector('#hud');
+    if (!hud) return;
+    badge = document.createElement('div');
+    badge.className = 'career-badge';
+    badge.innerHTML = `
+        <div class="career-money"></div>
+        <div class="career-rank"></div>
+        <div class="career-bar"><span></span></div>`;
+    hud.appendChild(badge);
+    toasts = document.createElement('div');
+    toasts.className = 'career-toasts';
+    hud.appendChild(toasts);
+}
+
+export function refreshBadge() {
+    ensureElements();
+    if (!badge) return;
+    const level = levelOf(career.reputation);
+    badge.querySelector('.career-money')!.textContent = formatChf(career.chf);
+    badge.querySelector('.career-rank')!.textContent = `LV ${level.level} · ${level.title.toUpperCase()}`;
+    (badge.querySelector('.career-bar span') as HTMLSpanElement).style.width = `${Math.round(level.progress * 100)}%`;
+}
+
+function toast(title: string, detail: string, big = false) {
+    ensureElements();
+    if (!toasts) return;
+    const item = document.createElement('div');
+    item.className = big ? 'career-toast big' : 'career-toast';
+    const t = document.createElement('div');
+    t.className = 'career-toast-title';
+    t.textContent = title;
+    const d = document.createElement('div');
+    d.className = 'career-toast-detail';
+    d.textContent = detail;
+    item.append(t, d);
+    toasts.appendChild(item);
+    // (no more than 4 at once)
+    while (toasts.children.length > 4) toasts.firstChild!.remove();
+    window.setTimeout(() => item.classList.add('leaving'), big ? 4200 : 2600);
+    window.setTimeout(() => item.remove(), big ? 4800 : 3200);
+}
+
+// The career page in the pause menu
+// (`extra`: more sections after the stats, e.g. your gear)
+export function careerPageHtml(extra = ''): string {
+    const level = levelOf(career.reputation);
+    const s = career.stats;
+    const row = (label: string, value: string) => `<div class="menu-row"><div class="menu-label">${label}</div><div class="career-value">${value}</div></div>`;
+    const toNext = level.level < LEVELS.length ? `${Math.max(0, level.next - career.reputation)} REP TO LEVEL ${level.level + 1}` : 'TOP LEVEL';
+    return `
+        <div class="career-card">
+            <div class="career-card-level">LEVEL ${level.level}</div>
+            <div class="career-card-title">${level.title.toUpperCase()}</div>
+            <div class="career-bar large"><span style="width:${Math.round(level.progress * 100)}%"></span></div>
+            <div class="career-card-next">${career.reputation} REP · ${toNext}</div>
+            <div class="career-card-money">${formatChf(career.chf)}</div>
+        </div>
+        <div class="menu-section">
+            <div class="menu-heading">STATS</div>
+            ${row('Distance skied', `${(s.metres / 1000).toFixed(1)} km`)}
+            ${row('Top speed', `${Math.round(s.topSpeed * 3.6)} km/h`)}
+            ${row('Pistes discovered', String(career.pistes.length))}
+            ${row('Lifts ridden', String(career.lifts.length))}
+            ${row('Tricks landed', String(s.tricks))}
+            ${row('Best trick', `${s.bestTrick} pts`)}
+            ${row('Speed-flying flights', String(s.flights))}
+        </div>
+        ${extra}
+        ${racesHtml()}
+        <div class="menu-section">
+            <div class="menu-heading">HOW TO EARN</div>
+            <div class="career-help">Win races, land tricks, ski kilometres, discover every piste and lift, and fly the wing.
+            Each level brings a sponsor bonus and unlocks better gear in the shops. Properties are coming next.</div>
+            <button class="menu-button danger" data-action="new-career">START A NEW CAREER</button>
+        </div>`;
+}
+
+refreshBadge();

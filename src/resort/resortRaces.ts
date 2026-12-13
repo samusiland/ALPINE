@@ -1,0 +1,839 @@
+import * as pc from 'playcanvas';
+import { app } from '../engine';
+import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
+import { player, placePlayer } from '../player';
+import { snapCamera } from '../camera';
+import { resetSkiTracks } from '../effects/skiTracks';
+import { isMenuOpen } from '../menu';
+import { career, careerRace, earn, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
+import { addObstacle } from '../world/obstacles';
+import { applyMountainLight } from './terrainMaterial.ts';
+import type { Difficulty } from '../world/maps';
+import type { MacroMaps } from './macroMaps.ts';
+import type { PisteShape, ResortGround } from './resortGround.ts';
+import type { Point } from './types.ts';
+
+// --------------------------------------------------
+// RACES
+// Real ski races on the resort's real pistes. As in a real race you
+// start alone, against the clock: the other racers' times are on the
+// board, and you have to beat them.
+//
+//   GIANT SLALOM   gates close together, left and right: turn, turn, turn
+//   SUPER-G        gates further apart, faster, longer turns
+//   DOWNHILL       the fastest: wide gates far apart, tuck and let it run
+//
+// At each race's start stands a little start house with a START banner,
+// and at the bottom a finish arch. Ski up to the start and press ENTER.
+// The course's gates are put up for your run. Pass between the two
+// flags of every gate: a missed gate costs 5 seconds, and a third one
+// disqualifies you.
+//
+// Bigger races open up as your career level rises (club race, regional
+// cup, FIS race, Europa Cup, World Cup), with more prize money and
+// faster rivals.
+// --------------------------------------------------
+
+type Discipline = 'gs' | 'superg' | 'downhill';
+
+const DISCIPLINE_NAMES: Record<Discipline, string> = { gs: 'Giant slalom', superg: 'Super-G', downhill: 'Downhill' };
+
+// How each discipline's course is set: metres to the first gate, metres
+// between gates, how far left/right of the line they go, how wide they are
+// (`measured`: a clean run by a good racer, against the simple model
+// below; measured on real runs through the gates in the game)
+const COURSE: Record<Discipline, { first: number; spacing: number; offset: number; width: number; speedCap: number; drag: number; measured: number }> = {
+    gs: { first: 35, spacing: 30, offset: 2.6, width: 7, speedCap: 19, drag: 0.0016, measured: 1.22 },
+    superg: { first: 50, spacing: 52, offset: 5, width: 8, speedCap: 26, drag: 0.0012, measured: 1.07 },
+    downhill: { first: 70, spacing: 110, offset: 3.5, width: 11, speedCap: 34, drag: 0.0009, measured: 0.96 }
+};
+
+const MISSED_GATE = 5;              // seconds added for each gate missed
+const DISQUALIFIED = 3;             // ...and this many missed: disqualified (as in a real race, where one is enough)
+const START_REACH = 14;             // metres: this close to a start you can enter
+const OFF_COURSE = 70;              // metres from the line: out of the race
+const IDLE_LIMIT = 25;              // seconds standing still: out of the race
+const COUNTDOWN = 3.5;              // seconds from ENTER to GO
+
+// The races: one slot each, filled with the best piste for it
+interface Slot { title: string; discipline: Discipline; levels: Difficulty[]; minLength: number; maxLength: number; level: number; pace: number; prize: number; reputation: number }
+// (`pace`: the winner's time against a good clean run on rental gear;
+// the big races are only won with better gear from the shops)
+const SLOTS: Slot[] = [
+    { title: 'CLUB RACE', discipline: 'gs', levels: ['blue'], minLength: 550, maxLength: 1100, level: 1, pace: 1.25, prize: 150, reputation: 120 },
+    { title: 'CLUB RACE', discipline: 'gs', levels: ['blue', 'red'], minLength: 550, maxLength: 1200, level: 1, pace: 1.22, prize: 180, reputation: 140 },
+    { title: 'REGIONAL CUP', discipline: 'superg', levels: ['blue', 'red'], minLength: 900, maxLength: 1800, level: 2, pace: 1.16, prize: 350, reputation: 260 },
+    { title: 'REGIONAL CUP', discipline: 'gs', levels: ['red'], minLength: 600, maxLength: 1300, level: 3, pace: 1.13, prize: 450, reputation: 340 },
+    { title: 'FIS RACE', discipline: 'superg', levels: ['red', 'black'], minLength: 1100, maxLength: 2200, level: 4, pace: 1.09, prize: 800, reputation: 550 },
+    { title: 'FIS RACE', discipline: 'downhill', levels: ['red', 'blue'], minLength: 1500, maxLength: 3000, level: 5, pace: 1.06, prize: 1100, reputation: 750 },
+    { title: 'EUROPA CUP', discipline: 'gs', levels: ['black', 'red'], minLength: 650, maxLength: 1400, level: 6, pace: 1.0, prize: 1800, reputation: 1100 },
+    { title: 'EUROPA CUP', discipline: 'superg', levels: ['black', 'red'], minLength: 1200, maxLength: 2600, level: 7, pace: 0.97, prize: 2600, reputation: 1500 },
+    { title: 'WORLD CUP', discipline: 'gs', levels: ['black', 'red'], minLength: 700, maxLength: 1500, level: 8, pace: 0.94, prize: 5000, reputation: 2400 },
+    { title: 'WORLD CUP', discipline: 'downhill', levels: ['black', 'red'], minLength: 2000, maxLength: 4000, level: 9, pace: 0.91, prize: 8000, reputation: 3500 }
+];
+// Prize money and reputation by finishing place (share of the slot's)
+const PLACE_SHARE = [1, 0.6, 0.4, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06];
+
+// The other racers (made up), with their country
+const RIVALS: [string, string][] = [
+    ['L. Brunner', 'SUI'], ['M. Aebischer', 'SUI'], ['N. Zurbriggen', 'SUI'], ['J. Imboden', 'SUI'], ['S. Perren', 'SUI'],
+    ['F. Hofer', 'AUT'], ['T. Gruber', 'AUT'], ['K. Steiner', 'AUT'], ['P. Moretti', 'ITA'], ['A. Colombo', 'ITA'],
+    ['L. Durand', 'FRA'], ['Th. Garnier', 'FRA'], ['E. Lindqvist', 'SWE'], ['O. Haugen', 'NOR'], ['H. Solberg', 'NOR'],
+    ['B. Weiss', 'GER'], ['C. McAllister', 'CAN'], ['R. Novak', 'SLO'], ['D. Kowalski', 'POL'], ['J. Walker', 'USA']
+];
+const FIELD = 9;                    // rivals in each race
+
+interface Gate {
+    along: number;                  // metres down the course
+    offset: number;                 // metres right of the line
+    width: number;                  // between the inner poles
+    red: boolean;
+    x: number; z: number;           // the gate's middle
+    rx: number; rz: number;         // the course's right there
+    result: 'ahead' | 'passed' | 'missed';
+}
+
+interface Race {
+    id: string;
+    slot: Slot;
+    name: string;                   // the piste's name
+    line: Point[];
+    along: number[];
+    halves: number[];               // the piste's half-width at each point
+    length: number;
+    drop: number;
+    start: { x: number; z: number; heading: number };
+    gates: Gate[];
+    ideal: number[];                // a perfect run's time at each point of the line
+    field: { name: string; nation: string; time: number }[];   // the rivals, fastest first
+    venue: pc.Entity;
+    course: pc.Entity | null;       // the gates, put up for your run
+}
+
+type State = 'idle' | 'countdown' | 'running' | 'finished';
+
+export class ResortRaces {
+    readonly races: Race[] = [];
+    private readonly ground: ResortGround;
+    private readonly plain: pc.StandardMaterial;
+    private readonly banners = new Map<string, pc.StandardMaterial>();
+    private state: State = 'idle';
+    private race: Race | null = null;
+    private time = 0;               // seconds since GO (or of the countdown)
+    private penalty = 0;
+    private progress = 0;           // metres down the course
+    private lateral = 0;            // metres right of the line
+    private segment = 1;            // the line's piece you're on
+    private idle = 0;
+    private nextGate = 0;
+    private finishTime = 0;
+    private keys = { enter: false, close: false, restart: false };
+    private readonly hud: HTMLDivElement;
+    private readonly hint: HTMLDivElement;
+    private readonly results: HTMLDivElement;
+    private splitTimer = 0;
+    private lastHint = '';
+    private retry: Race | null = null;     // the race just lost: R tries it again
+    private retryTimer = 0;
+
+    constructor(ground: ResortGround, macro: MacroMaps) {
+        this.ground = ground;
+        this.plain = new pc.StandardMaterial();
+        this.plain.diffuseVertexColor = true;
+        this.plain.useMetalness = true;
+        this.plain.metalness = 0;
+        this.plain.gloss = 0.35;
+        applyMountainLight(this.plain, macro);
+        this.plain.update();
+        for (const text of ['START', 'FINISH']) this.banners.set(text, bannerMaterial(text, macro));
+
+        this.chooseRaces();
+        for (const race of this.races) this.buildVenue(race);
+
+        // On screen: the clock (top), messages (bottom), the results board
+        const hudRoot = document.querySelector('#hud')!;
+        this.hud = document.createElement('div');
+        this.hud.className = 'race-hud';
+        hudRoot.appendChild(this.hud);
+        this.hint = document.createElement('div');
+        this.hint.className = 'race-hint';
+        hudRoot.appendChild(this.hint);
+        this.results = document.createElement('div');
+        this.results.className = 'race-results';
+        hudRoot.appendChild(this.results);
+
+        window.addEventListener('keydown', event => {
+            if (isMenuOpen() || event.repeat) return;
+            const key = event.key.toLowerCase();
+            if (key === 'enter') this.keys.enter = true;
+            if (key === 'x') this.keys.close = true;
+            if (key === 'r') this.keys.restart = true;
+        });
+
+        registerRaces({
+            rows: () => this.races.map(r => this.row(r)),
+            go: id => {
+                const race = this.races.find(r => r.id === id);
+                if (race) this.goToStart(race);
+            }
+        });
+        console.log(`ALPINE: ${this.races.length} races: ${this.races.map(r => `${r.slot.title} ${DISCIPLINE_NAMES[r.slot.discipline]} on ${r.name} (${Math.round(r.length)} m, ideal ${r.ideal[r.ideal.length - 1].toFixed(1)} s)`).join('; ')}`);
+    }
+
+    // For the career page and the piste map
+    row(r: Race): RaceRow {
+        return {
+            id: r.id,
+            title: r.slot.title,
+            name: `${DISCIPLINE_NAMES[r.slot.discipline]} · ${r.name}`,
+            detail: `${(r.length / 1000).toFixed(1)} km · ${Math.round(r.drop)} m drop · ${r.gates.length} gates · win ${formatChf(r.slot.prize)}`,
+            level: r.slot.level
+        };
+    }
+
+    // Put you at a race's start (from the map or the career page)
+    goToStart(race: Race) {
+        this.abandon('');
+        placePlayer(race.start.x, race.start.z, race.start.heading);
+        resetSkiTracks();
+        snapCamera();
+    }
+
+    // ---------- CHOOSING THE COURSES ----------
+
+    private chooseRaces() {
+        const g = this.ground;
+        // every groomed piste line, running downhill, without climbs
+        const candidates: { shape: PisteShape; line: Point[]; along: number[]; halves: number[]; length: number }[] = [];
+        for (const shape of g.shapes) {
+            if (shape.piste.area || !shape.groomed || shape.points.length < 3) continue;
+            let line = shape.points.slice(), halves = shape.halves.slice();
+            const total = shape.along[shape.along.length - 1];
+            if (total < 500) continue;
+            if (g.baseHeight(line[0][0], line[0][1]) < g.baseHeight(line[line.length - 1][0], line[line.length - 1][1])) {
+                line = line.reverse();
+                halves = halves.reverse();
+            }
+            const along = [0];
+            for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+            candidates.push({ shape, line, along, halves, length: total });
+        }
+        const used = new Set<PisteShape>();
+        const starts: Point[] = [];
+        SLOTS.forEach((slot, index) => {
+            let best: { score: number; c: typeof candidates[number]; cut: number } | null = null;
+            for (const pass of [0, 1]) {
+                for (const c of candidates) {
+                    if (used.has(c.shape) || c.length < slot.minLength) continue;
+                    // (first the right colour of piste; else any)
+                    if (pass === 0 && !slot.levels.includes(c.shape.info.difficulty)) continue;
+                    if (pass === 1 && (c.shape.info.difficulty === 'green' || c.shape.info.difficulty === 'park')) continue;
+                    if (starts.some(([x, z]) => Math.hypot(x - c.line[0][0], z - c.line[0][1]) < 250)) continue;
+                    const cut = Math.min(c.length, slot.maxLength);
+                    const course = cutLine(c.line, c.along, cut);
+                    // no climbs (you'd have to skate up them)
+                    let climb = 0, worst = 0, lowest = Infinity;
+                    for (const [x, z] of course) {
+                        const h = g.baseHeight(x, z);
+                        if (h > lowest) worst = Math.max(worst, h - lowest);
+                        lowest = Math.min(lowest, h);
+                        climb = worst;
+                    }
+                    if (climb > 6) continue;
+                    const drop = g.baseHeight(course[0][0], course[0][1]) - g.baseHeight(course[course.length - 1][0], course[course.length - 1][1]);
+                    if (drop / cut < 0.08) continue;
+                    // GS courses need width for their turns
+                    const narrow = Math.min(...c.halves.slice(1));
+                    if (slot.discipline !== 'downhill' && narrow < 7) continue;
+                    if (!g.hasRoom(course[0][0], course[0][1])) continue;
+                    const score = drop * (slot.discipline === 'gs' ? 1 + Math.min(1, drop / cut) : 1) + (c.shape.info.name ? 60 : 0);
+                    if (!best || score > best.score) best = { score, c, cut };
+                }
+                if (best) break;
+            }
+            if (!best) return;
+            used.add(best.c.shape);
+            const race = this.makeRace(slot, index, best.c, best.cut);
+            starts.push(race.line[0]);
+            this.races.push(race);
+        });
+    }
+
+    private makeRace(slot: Slot, index: number, c: { shape: PisteShape; line: Point[]; along: number[]; halves: number[] }, cut: number): Race {
+        const g = this.ground;
+        const fine = resample(cutLine(c.line, c.along, cut), 2);
+        const line = fine.points, along = fine.along;
+        const halves = line.map(([x, z]) => halfAt(c.line, c.halves, x, z));
+        const length = along[along.length - 1];
+        const drop = g.baseHeight(line[0][0], line[0][1]) - g.baseHeight(line[line.length - 1][0], line[line.length - 1][1]);
+        const random = seeded(c.shape.piste.id + index * 7919);
+
+        // the gates
+        const set = COURSE[slot.discipline];
+        const gates: Gate[] = [];
+        let side = random() < 0.5 ? 1 : -1;
+        for (let d = set.first; d < length - 30; d += set.spacing * (0.88 + random() * 0.24)) {
+            const p = pointAt(line, along, d);
+            const half = halfAt(c.line, c.halves, p.x, p.z);
+            const offset = side * Math.min(set.offset, Math.max(0, half - set.width / 2 - 2));
+            gates.push({
+                along: d, offset, width: set.width, red: slot.discipline === 'downhill' || gates.length % 2 === 0,
+                x: p.x + p.rx * offset, z: p.z + p.rz * offset, rx: p.rx, rz: p.rz, result: 'ahead'
+            });
+            side = -side;
+        }
+
+        // A perfect run: gravity down the slope, snow friction, air
+        // resistance, and no faster than the turns allow
+        const ideal = [0];
+        let v = 4;
+        for (let i = 1; i < line.length; i++) {
+            const ds = along[i] - along[i - 1];
+            const fall = g.baseHeight(line[i - 1][0], line[i - 1][1]) - g.baseHeight(line[i][0], line[i][1]);
+            const slope = Math.hypot(ds, fall) || 1;
+            const a = 9.81 * fall / slope - 0.045 * 9.81 * ds / slope - set.drag * v * v;
+            // (how sharply the line bends here)
+            const a0 = line[Math.max(0, i - 6)], a1 = line[i], a2 = line[Math.min(line.length - 1, i + 6)];
+            const bend = Math.abs(angleBetween(a1[0] - a0[0], a1[1] - a0[1], a2[0] - a1[0], a2[1] - a1[1]));
+            const radius = bend > 0.01 ? 12 / bend : Infinity;
+            const cap = Math.min(set.speedCap, Math.sqrt(9 * radius));
+            const next = Math.sqrt(Math.max(16, v * v + 2 * a * ds));
+            const nv = Math.min(cap, next);
+            ideal.push(ideal[i - 1] + set.measured * 2 * ds / (v + nv));
+            v = nv;
+        }
+        // The rivals: the winner's pace for this level of race, the rest behind
+        const winner = ideal[ideal.length - 1] * slot.pace;
+        const names = RIVALS.slice();
+        const field: Race['field'] = [];
+        let t = winner;
+        for (let k = 0; k < FIELD; k++) {
+            const [name, nation] = names.splice(Math.floor(random() * names.length), 1)[0];
+            field.push({ name, nation, time: t });
+            t += (0.08 + random() * 0.9) * winner / 60;
+        }
+
+        const start = { x: line[0][0], z: line[0][1], heading: Math.atan2(line[3][0] - line[0][0], line[3][1] - line[0][1]) * 180 / Math.PI };
+        const venue = new pc.Entity('Race venue');
+        app.root.addChild(venue);
+        return {
+            id: `${slot.discipline}-${c.shape.piste.id}`,
+            slot, name: c.shape.info.name || c.shape.piste.ref || 'Piste',
+            line, along, halves, length, drop, start, gates, ideal, field, venue, course: null
+        };
+    }
+
+    // ---------- THE START HOUSE, THE FINISH ARCH, THE GATES ----------
+
+    private buildVenue(race: Race) {
+        const g = this.ground;
+        const solid = new MeshBuilder();
+        const start = new MeshBuilder();
+        const finish = new MeshBuilder();
+        const at = (i: number) => {
+            const j = Math.min(race.line.length - 2, Math.max(0, i));
+            const [ax, az] = race.line[j], [bx, bz] = race.line[j + 1];
+            const l = Math.hypot(bx - ax, bz - az) || 1;
+            return { x: race.line[Math.max(0, Math.min(race.line.length - 1, i))][0], z: race.line[Math.max(0, Math.min(race.line.length - 1, i))][1], dx: (bx - ax) / l, dz: (bz - az) / l };
+        };
+        const WOOD: RGB = [120, 82, 50], ROOF: RGB = [60, 62, 66], POST: RGB = [40, 40, 44], TIMING: RGB = [30, 32, 36];
+
+        // the start house: a little wooden hut beside the start (not
+        // behind it: the camera is there)
+        const s = at(0);
+        const rx = -s.dz, rz = s.dx;
+        const half = Math.min(6, (race.halves[0] || 6) - 0.5);
+        const hx = s.x + rx * (half + 3.5) - s.dx * 1.5, hz = s.z + rz * (half + 3.5) - s.dz * 1.5, hy = g.surfaceHeight(hx, hz);
+        const yaw = Math.atan2(s.dx, s.dz) * 180 / Math.PI;
+        solid.transform = new pc.Mat4().setTRS(new pc.Vec3(hx, hy, hz), new pc.Quat().setFromEulerAngles(0, yaw, 0), pc.Vec3.ONE);
+        solid.addRoundedBox([0, 1.3, 0], [4.2, 2.6, 2.6], 0.03, WOOD);
+        solid.addRoundedBox([0, 2.75, 0], [4.8, 0.3, 3.2], 0.1, ROOF);
+        solid.addRoundedBox([0, 2.95, 0], [4.7, 0.12, 3.1], 0.2, [245, 247, 250]);
+        // the opening you start from, and the timing wand across it
+        solid.addRoundedBox([0, 1.05, 1.31], [1.6, 2.0, 0.04], 0.05, [26, 24, 22]);
+        solid.addBeam([-0.8, 0.45, 1.5], [0.8, 0.45, 1.5], 0.025, [230, 40, 40], 6);
+        solid.transform = null;
+        addObstacle(hx, hz, 2.2, 'the start house');
+        // the START banner on two posts, across the start
+        const bannerPosts = (b: MeshBuilder, cx: number, cz: number, ux: number, uz: number, w: number, top: number, text: MeshBuilder) => {
+            const yl = g.surfaceHeight(cx - ux * w, cz - uz * w), yr = g.surfaceHeight(cx + ux * w, cz + uz * w);
+            b.addBeam([cx - ux * w, yl - 0.3, cz - uz * w], [cx - ux * w, yl + top + 0.6, cz - uz * w], 0.09, POST, 8);
+            b.addBeam([cx + ux * w, yr - 0.3, cz + uz * w], [cx + ux * w, yr + top + 0.6, cz + uz * w], 0.09, POST, 8);
+            const y = Math.max(yl, yr) + top;
+            // the banner, both sides
+            for (const face of [1, -1]) {
+                const nx = -uz * face, nz = ux * face;
+                const ox = nx * 0.03, oz = nz * 0.03;
+                text.addSurface(1, 1, (r, c) => {
+                    const t = face > 0 ? c : 1 - c;
+                    return [cx + ux * w * (2 * t - 1) * 0.97 + ox, y + (r ? 0 : 0.9), cz + uz * w * (2 * t - 1) * 0.97 + oz];
+                }, { uv: (r, c) => [c, r], color: () => [255, 255, 255], facing: [nx, 0, nz] });
+            }
+            addObstacle(cx - ux * w, cz - uz * w, 0.3, 'the banner post');
+            addObstacle(cx + ux * w, cz + uz * w, 0.3, 'the banner post');
+        };
+        bannerPosts(solid, s.x + s.dx * 3, s.z + s.dz * 3, rx, rz, half, 2.6, start);
+
+        // the finish arch across the piste, and the timing board beside it
+        const n = race.line.length - 1;
+        const f = at(n - 1);
+        const fx = race.line[n][0], fz = race.line[n][1];
+        const fhalf = Math.min(14, Math.max(6, (race.halves[n] || 10) - 0.5));
+        bannerPosts(solid, fx, fz, -f.dz, f.dx, fhalf, 3.6, finish);
+        const bx = fx + (-f.dz) * (fhalf + 2.5) + f.dx * 3, bz = fz + f.dx * (fhalf + 2.5) + f.dz * 3;
+        const by = g.surfaceHeight(bx, bz);
+        solid.transform = new pc.Mat4().setTRS(new pc.Vec3(bx, by, bz), new pc.Quat().setFromEulerAngles(0, yaw + 180, 0), pc.Vec3.ONE);
+        solid.addBeam([0, -0.3, 0], [0, 2.2, 0], 0.08, POST, 6);
+        solid.addRoundedBox([0, 2.9, 0], [2.6, 1.4, 0.25], 0.05, TIMING);
+        solid.transform = null;
+
+        for (const [builder, material] of [[solid, this.plain], [start, this.banners.get('START')!], [finish, this.banners.get('FINISH')!]] as const) {
+            if (!builder.vertexCount) continue;
+            const e = new pc.Entity('race piece');
+            e.addComponent('render', { meshInstances: [new pc.MeshInstance(builder.toMesh(app.graphicsDevice), material)], castShadows: true, receiveShadows: true });
+            race.venue.addChild(e);
+        }
+    }
+
+    // The gates: each two flags (an inner and an outer pole with a panel
+    // between them) either side of where you pass
+    private putUpCourse(race: Race) {
+        if (race.course) return;
+        const g = this.ground;
+        const m = new MeshBuilder();
+        const RED: RGB = [214, 30, 34], BLUE: RGB = [26, 70, 190], POLE_TIP: RGB = [30, 30, 30];
+        const big = race.slot.discipline !== 'gs';
+        for (const gate of race.gates) {
+            const color = gate.red ? RED : BLUE;
+            for (const side of [-1, 1]) {
+                const inner = gate.width / 2 * side, outer = inner + (big ? 1.0 : 0.75) * side;
+                const p = (off: number): Vec3Tuple => {
+                    const x = gate.x + gate.rx * off, z = gate.z + gate.rz * off;
+                    return [x, g.surfaceHeight(x, z), z];
+                };
+                const a = p(inner), b = p(outer);
+                for (const [x, y, z] of [a, b]) {
+                    m.addBeam([x, y - 0.2, z], [x, y + 1.75, z], 0.016, color, 6);
+                    m.addBeam([x, y + 1.75, z], [x, y + 1.85, z], 0.016, POLE_TIP, 6);
+                }
+                // the panel, stretched between the two poles
+                const top = Math.min(a[1], b[1]) + 1.65, bottom = top - (big ? 0.8 : 0.6);
+                for (const face of [1, -1]) {
+                    m.addSurface(1, 1, (r, c) => {
+                        const q = face > 0 ? (c ? b : a) : (c ? a : b);
+                        const ahead = 0.02 * face;     // (the two sides a hair apart)
+                        return [q[0] + dirX(gate) * ahead, r ? bottom : top, q[2] + dirZ(gate) * ahead];
+                    }, { color: () => color, facing: [dirX(gate) * face, 0, dirZ(gate) * face] });
+                }
+            }
+        }
+        race.course = new pc.Entity('Race course');
+        race.course.addComponent('render', { meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), this.plain)], castShadows: true, receiveShadows: true });
+        app.root.addChild(race.course);
+    }
+
+    private takeDownCourse(race: Race | null) {
+        if (!race?.course) return;
+        race.course.destroy();
+        race.course = null;
+    }
+
+    // ---------- EVERY FRAME ----------
+
+    update(dt: number) {
+        const keys = this.keys;
+        this.keys = { enter: false, close: false, restart: false };
+        const race = this.race;
+
+        if (this.state === 'idle') {
+            this.updateHint(keys.enter);
+        } else {
+            this.setHint('');
+        }
+
+        if (race && keys.restart && this.state !== 'idle') {
+            this.begin(race);
+            return;
+        }
+        // (just out of a race: R starts it again)
+        this.retryTimer -= dt;
+        if (this.state === 'idle' && keys.restart && this.retry && this.retryTimer > 0) {
+            this.begin(this.retry);
+            return;
+        }
+
+        if (this.state === 'countdown' && race) {
+            this.time += dt;
+            // held still in the start house
+            player.x = race.start.x;
+            player.z = race.start.z;
+            player.y = this.ground.surfaceHeight(race.start.x, race.start.z);
+            player.heading = race.start.heading;
+            player.speed = 0;
+            const left = COUNTDOWN - this.time;
+            this.showCountdown(left > 0.5 ? String(Math.ceil(left - 0.5)) : 'GO!');
+            if (left <= 0) {
+                this.state = 'running';
+                this.time = 0;
+                player.speed = 4;           // (the push out of the start)
+            }
+            this.showClock(0);
+            return;
+        }
+
+        if (this.state === 'running' && race) {
+            this.time += dt;
+            this.splitTimer -= dt;
+            // out of the race?
+            if (player.riding || player.onCarpet || player.towed >= 0 || player.onFoot || player.gliding) return this.abandon('RACE ABANDONED');
+            const before = this.progress, lateralBefore = this.lateral;
+            this.track(race);
+            if (Math.abs(this.lateral) > OFF_COURSE + (race.halves[this.segment] ?? 0)) return this.abandon('OFF COURSE: DID NOT FINISH');
+            if (this.progress < before - 60) return this.abandon('WRONG WAY: DID NOT FINISH');
+            this.idle = player.speed < 0.5 ? this.idle + dt : 0;
+            if (this.idle > IDLE_LIMIT) return this.abandon('STOPPED: DID NOT FINISH');
+
+            // gates passed this frame
+            while (this.nextGate < race.gates.length && this.progress >= race.gates[this.nextGate].along) {
+                const gate = race.gates[this.nextGate];
+                const t = this.progress > before ? (gate.along - before) / (this.progress - before) : 1;
+                const lateral = lateralBefore + (this.lateral - lateralBefore) * t;
+                const through = Math.abs(lateral - gate.offset) <= gate.width / 2 + 0.3;
+                gate.result = through ? 'passed' : 'missed';
+                this.nextGate++;
+                if (!through) {
+                    this.penalty += MISSED_GATE;
+                    const missed = race.gates.filter(g => g.result === 'missed').length;
+                    if (missed >= DISQUALIFIED) return this.abandon(`${missed} GATES MISSED: DISQUALIFIED`);
+                    this.flash(`MISSED GATE  +${MISSED_GATE.toFixed(2)}  (${missed} OF ${DISQUALIFIED - 1} ALLOWED)`, 'bad');
+                } else {
+                    // the split: you against the leader at this point
+                    const leader = this.leaderAt(race, gate.along);
+                    const diff = this.time + this.penalty - leader;
+                    this.flash(`${diff < 0 ? '−' : '+'}${Math.abs(diff).toFixed(2)}`, diff < 0 ? 'good' : 'bad');
+                }
+            }
+            // the finish line
+            if (this.progress >= race.length) {
+                const t = this.progress > before ? (race.length - before) / (this.progress - before) : 1;
+                this.finish(race, this.time - dt * (1 - t) + this.penalty);
+                return;
+            }
+            this.showClock(this.time + this.penalty);
+            return;
+        }
+
+        if (this.state === 'finished' && race) {
+            if (keys.enter) return this.begin(race);
+            const far = Math.hypot(player.x - race.line[race.line.length - 1][0], player.z - race.line[race.line.length - 1][1]) > 250;
+            if (keys.close || far) this.close();
+        }
+    }
+
+    // Near a start: say so (ENTER starts the race)
+    private updateHint(enter: boolean) {
+        if (player.riding || player.onCarpet || player.towed >= 0 || player.gliding || player.airborne) return this.setHint('');
+        let near: Race | null = null, best = START_REACH;
+        for (const race of this.races) {
+            const d = Math.hypot(player.x - race.start.x, player.z - race.start.z);
+            if (d < best) { best = d; near = race; }
+        }
+        if (!near) return this.setHint('');
+        const level = levelOf(career.reputation).level;
+        const label = `${near.slot.title} · ${DISCIPLINE_NAMES[near.slot.discipline].toUpperCase()} · ${near.name.toUpperCase()}`;
+        if (level < near.slot.level) return this.setHint(`${label}\nREACH LEVEL ${near.slot.level} TO ENTER`);
+        if (player.onFoot) return this.setHint(`${label}\nPUT YOUR SKIS ON (F) TO RACE`);
+        const record = career.races[near.id];
+        const best_ = record ? `   ·   YOUR BEST ${formatTime(record.best)} (${placeName(record.place)})` : '';
+        this.setHint(`${label}\nPRESS ENTER TO START   ·   TO BEAT: ${formatTime(near.field[0].time)}${best_}`);
+        if (enter) this.begin(near);
+    }
+
+    private setHint(text: string) {
+        if (text === this.lastHint) return;
+        this.lastHint = text;
+        this.hint.textContent = text;
+        this.hint.style.display = text ? 'block' : 'none';
+    }
+
+    // ---------- THE RUN ----------
+
+    private begin(race: Race) {
+        if (this.race && this.race !== race) this.takeDownCourse(this.race);
+        this.race = race;
+        this.putUpCourse(race);
+        for (const gate of race.gates) gate.result = 'ahead';
+        placePlayer(race.start.x, race.start.z, race.start.heading);
+        resetSkiTracks();
+        snapCamera();
+        this.state = 'countdown';
+        this.time = 0;
+        this.penalty = 0;
+        this.progress = 0;
+        this.lateral = 0;
+        this.segment = 1;
+        this.idle = 0;
+        this.nextGate = 0;
+        this.results.classList.remove('open');
+        this.hud.classList.add('open');
+        this.hud.innerHTML = `
+            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
+            <div class="race-hud-clock">0:00.00</div>
+            <div class="race-hud-gates"></div>
+            <div class="race-hud-split"></div>
+            <div class="race-countdown"></div>`;
+    }
+
+    private abandon(message: string) {
+        if (this.state === 'idle') return;
+        if (message) this.flashBig(message);
+        this.retry = this.race;
+        this.retryTimer = message ? 15 : 0;
+        this.takeDownCourse(this.race);
+        this.state = 'idle';
+        this.race = null;
+        this.hud.classList.remove('open');
+        this.results.classList.remove('open');
+    }
+
+    private close() {
+        this.takeDownCourse(this.race);
+        this.state = 'idle';
+        this.race = null;
+        this.results.classList.remove('open');
+        this.hud.classList.remove('open');
+    }
+
+    // Where you are along the course: the nearest point of the line
+    // (searched near where you were)
+    private track(race: Race) {
+        const line = race.line;
+        let best = Infinity, bestI = this.segment, bestT = 0;
+        const from = Math.max(1, this.segment - 15), to = Math.min(line.length - 1, this.segment + 40);
+        for (let i = from; i <= to; i++) {
+            const [ax, az] = line[i - 1], [bx, bz] = line[i];
+            const sx = bx - ax, sz = bz - az, l2 = sx * sx + sz * sz || 1;
+            const t = Math.max(0, Math.min(1, ((player.x - ax) * sx + (player.z - az) * sz) / l2));
+            const d = Math.hypot(player.x - ax - sx * t, player.z - az - sz * t);
+            if (d < best) { best = d; bestI = i; bestT = t; }
+        }
+        this.segment = bestI;
+        const [ax, az] = line[bestI - 1], [bx, bz] = line[bestI];
+        const l = Math.hypot(bx - ax, bz - az) || 1;
+        // (past the end: carry on along the last piece, so the finish is crossed)
+        const t = bestI === line.length - 1 ? ((player.x - ax) * (bx - ax) + (player.z - az) * (bz - az)) / (l * l) : bestT;
+        this.progress = race.along[bestI - 1] + t * l;
+        const rx = -(bz - az) / l, rz = (bx - ax) / l;
+        this.lateral = (player.x - ax) * rx + (player.z - az) * rz;
+    }
+
+    // The winner's time at a point of the course (in step with a perfect run)
+    private leaderAt(race: Race, along: number): number {
+        let i = 1;
+        while (i < race.along.length - 1 && race.along[i] < along) i++;
+        const t = (along - race.along[i - 1]) / (race.along[i] - race.along[i - 1] || 1);
+        const ideal = race.ideal[i - 1] + (race.ideal[i] - race.ideal[i - 1]) * t;
+        return ideal / race.ideal[race.ideal.length - 1] * race.field[0].time;
+    }
+
+    private finish(race: Race, time: number) {
+        this.state = 'finished';
+        this.finishTime = time;
+        const board = [...race.field.map(r => ({ ...r, you: false })), { name: 'YOU', nation: 'SUI', time, you: true }]
+            .sort((a, b) => a.time - b.time);
+        const place = board.findIndex(r => r.you) + 1;
+        const first = !career.races[race.id];
+        const beatBest = !first && time < career.races[race.id].best;
+        careerRace(race.id, time, place);
+        // prize money and reputation (a repeat pays half)
+        const share = PLACE_SHARE[place - 1] ?? 0;
+        const repeat = first ? 1 : 0.5;
+        const chf = Math.round(race.slot.prize * share * repeat);
+        const rep = Math.round(race.slot.reputation * share * repeat) + 10;
+        earn(chf, rep, place === 1 ? 'RACE WON!' : `${placeName(place).toUpperCase()} PLACE`);
+
+        const missed = race.gates.filter(g => g.result === 'missed').length;
+        const winner = board[0].time;
+        const rows = board.map((r, k) => `
+            <div class="race-board-row${r.you ? ' you' : ''}">
+                <span class="race-board-place">${k + 1}</span>
+                <span class="race-board-name">${r.name}</span>
+                <span class="race-board-nation">${r.nation}</span>
+                <span class="race-board-time">${formatTime(r.time)}</span>
+                <span class="race-board-gap">${k ? `+${(r.time - winner).toFixed(2)}` : ''}</span>
+            </div>`).join('');
+        this.results.innerHTML = `
+            <div class="race-results-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
+            <div class="race-results-piste">${race.name}</div>
+            <div class="race-results-place place-${Math.min(place, 4)}">${place === 1 ? 'WINNER' : placeName(place).toUpperCase()}</div>
+            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}</div>
+            <div class="race-board">${rows}</div>
+            <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${repeat < 1 ? ' (repeat: half prize)' : ''}</div>
+            <div class="race-results-keys">ENTER RACE AGAIN  ·  X CLOSE</div>`;
+        this.results.classList.add('open');
+        this.hud.classList.remove('open');
+    }
+
+    // ---------- ON SCREEN ----------
+
+    private showClock(seconds: number) {
+        const race = this.race;
+        if (!race) return;
+        const clock = this.hud.querySelector('.race-hud-clock');
+        if (clock) clock.textContent = formatTime(seconds);
+        const gates = this.hud.querySelector('.race-hud-gates');
+        if (gates) gates.textContent = `GATE ${Math.min(this.nextGate + 1, race.gates.length)} / ${race.gates.length}   ·   TO BEAT ${formatTime(race.field[0].time)}`;
+        if (this.splitTimer <= 0) {
+            const split = this.hud.querySelector<HTMLDivElement>('.race-hud-split');
+            if (split && split.textContent) split.textContent = '';
+        }
+        if (this.state === 'running') this.showCountdown(this.time < 0.8 ? 'GO!' : '');
+    }
+
+    private showCountdown(text: string) {
+        const el = this.hud.querySelector('.race-countdown');
+        if (el && el.textContent !== text) el.textContent = text;
+    }
+
+    private flash(text: string, kind: 'good' | 'bad') {
+        const split = this.hud.querySelector<HTMLDivElement>('.race-hud-split');
+        if (!split) return;
+        split.textContent = text;
+        split.className = `race-hud-split ${kind}`;
+        this.splitTimer = 2.2;
+    }
+
+    private flashBig(text: string) {
+        this.results.innerHTML = `<div class="race-results-place place-4">${text}</div><div class="race-results-keys">PRESS R TO TRY AGAIN</div>`;
+        this.results.classList.add('open', 'brief');
+        window.setTimeout(() => {
+            if (this.state !== 'finished') this.results.classList.remove('open');
+            this.results.classList.remove('brief');
+        }, 2600);
+    }
+
+    // For the piste map
+    mapRaces() {
+        const level = levelOf(career.reputation).level;
+        return this.races.map(r => ({
+            race: r, row: this.row(r), locked: level < r.slot.level, record: career.races[r.id] ?? null
+        }));
+    }
+
+    get active(): boolean {
+        return this.state === 'countdown' || this.state === 'running';
+    }
+
+    get lastTime(): number {
+        return this.finishTime;
+    }
+}
+
+export type { Race };
+
+// ---------- HELPERS ----------
+
+function dirX(gate: Gate) { return gate.rz; }       // (the course's direction from its right)
+function dirZ(gate: Gate) { return -gate.rx; }
+
+function seeded(seed: number) {
+    let s = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+    return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+function angleBetween(ax: number, az: number, bx: number, bz: number): number {
+    return Math.atan2(ax * bz - az * bx, ax * bx + az * bz);
+}
+
+// The first `length` metres of a line
+function cutLine(line: Point[], along: number[], length: number): Point[] {
+    const out: Point[] = [line[0]];
+    for (let i = 1; i < line.length; i++) {
+        if (along[i] >= length) {
+            const t = (length - along[i - 1]) / (along[i] - along[i - 1] || 1);
+            out.push([line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t]);
+            return out;
+        }
+        out.push(line[i]);
+    }
+    return out;
+}
+
+// A line as points every `step` metres, smoothed a little (no sharp kinks)
+function resample(line: Point[], step: number): { points: Point[]; along: number[] } {
+    const raw: Point[] = [];
+    for (let i = 1; i < line.length; i++) {
+        const [ax, az] = line[i - 1], [bx, bz] = line[i];
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / step));
+        for (let k = i === 1 ? 0 : 1; k <= n; k++) raw.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]);
+    }
+    // (a moving average over ±8 m, ends kept)
+    const R = 4;
+    const points = raw.map((p, i) => {
+        if (i < R || i >= raw.length - R) return p;
+        let x = 0, z = 0;
+        for (let k = -R; k <= R; k++) { x += raw[i + k][0]; z += raw[i + k][1]; }
+        return [x / (2 * R + 1), z / (2 * R + 1)] as Point;
+    });
+    const along = [0];
+    for (let i = 1; i < points.length; i++) along.push(along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+    return { points, along };
+}
+
+// The point `d` metres along, with the line's right there
+function pointAt(line: Point[], along: number[], d: number) {
+    let i = 1;
+    while (i < along.length - 1 && along[i] < d) i++;
+    const [ax, az] = line[i - 1], [bx, bz] = line[i];
+    const l = Math.hypot(bx - ax, bz - az) || 1;
+    const t = Math.max(0, Math.min(1, (d - along[i - 1]) / l));
+    return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, rx: -(bz - az) / l, rz: (bx - ax) / l };
+}
+
+// The piste's half-width near a point (from the nearest piece of its line)
+function halfAt(line: Point[], halves: number[], x: number, z: number): number {
+    let best = Infinity, half = halves[1] ?? 10;
+    for (let i = 1; i < line.length; i++) {
+        const [ax, az] = line[i - 1], [bx, bz] = line[i];
+        const sx = bx - ax, sz = bz - az, l2 = sx * sx + sz * sz || 1;
+        const t = Math.max(0, Math.min(1, ((x - ax) * sx + (z - az) * sz) / l2));
+        const d = Math.hypot(x - ax - sx * t, z - az - sz * t);
+        if (d < best) { best = d; half = halves[i] ?? half; }
+    }
+    return half;
+}
+
+// A banner's picture: the word in white on red, with thin white edges
+function bannerMaterial(text: string, macro: MacroMaps): pc.StandardMaterial {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = text === 'START' ? '#c8161d' : '#1d3f8f';
+    ctx.fillRect(0, 0, 1024, 128);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 8, 1024, 5);
+    ctx.fillRect(0, 115, 1024, 5);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const words = text === 'START' ? 'START  ·  DÉPART  ·  PARTENZA' : 'ZIEL  ·  FINISH  ·  ARRIVÉE';
+    // (as big as fits, with a margin at both ends)
+    let size = 76;
+    do {
+        ctx.font = `bold ${size}px Arial, Helvetica, sans-serif`;
+        size -= 2;
+    } while (ctx.measureText(words).width > 900 && size > 30);
+    ctx.fillText(words, 512, 68);
+    const texture = new pc.Texture(app.graphicsDevice, { width: 1024, height: 128, mipmaps: true, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE });
+    texture.setSource(canvas);
+    const m = new pc.StandardMaterial();
+    m.diffuseMap = texture;
+    m.diffuseVertexColor = true;
+    m.useMetalness = true;
+    m.metalness = 0;
+    m.gloss = 0.3;
+    m.cull = pc.CULLFACE_NONE;
+    applyMountainLight(m, macro);
+    m.update();
+    return m;
+}

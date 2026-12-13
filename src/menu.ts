@@ -1,4 +1,7 @@
 import * as pc from 'playcanvas';
+import { career, careerPageHtml, formatChf, goToRace, levelOf, resetCareer } from './career';
+import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
+import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { sun } from './engine';
 import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
@@ -18,7 +21,7 @@ import {
 } from './materials';
 
 // The "Other skiers" slider's steps
-const NPC_NAMES = ['NONE', 'FEW', 'NORMAL', 'MANY', 'LOTS'];
+const NPC_NAMES = ['NONE', 'FEW', 'NORMAL', 'MANY', 'LOTS', 'CROWDED', 'PEAK SEASON'];
 
 // --------------------------------------------------
 // PAUSE MENU (press ESC)
@@ -158,6 +161,22 @@ export function isMenuOpen(): boolean {
     return menuOpen;
 }
 
+// Look at a property (at its door): the menu opens on its page
+export function openProperty(id: string) {
+    if (!menuElement) return;
+    propertyId = id;
+    setMenuOpen(menuElement, true);
+    showPage(menuElement, 'property');
+}
+
+// Walk into a sports shop: the menu opens on the shop's page
+export function openShop(name: string) {
+    if (!menuElement) return;
+    shopName = name;
+    setMenuOpen(menuElement, true);
+    showPage(menuElement, 'shop');
+}
+
 // ---------- APPLYING SETTINGS TO THE GAME ----------
 
 function applyOutfit() {
@@ -220,6 +239,10 @@ function buildMenu(): HTMLDivElement {
                 <button class="menu-button primary" data-action="resume">RESUME</button>
                 <button class="menu-button" data-action="restart">RESTART RUN</button>
             </div>
+            <button class="career-button" data-action="career">
+                <span class="career-button-text"></span>
+                <span class="outfit-edit">CAREER &rsaquo;</span>
+            </button>
 
             <div class="menu-section">
                 <div class="menu-heading">WEATHER</div>
@@ -251,7 +274,7 @@ function buildMenu(): HTMLDivElement {
 
                 <div class="menu-row">
                     <div class="menu-label">Other skiers</div>
-                    <input type="range" min="0" max="4" step="1" data-setting="npcs">
+                    <input type="range" min="0" max="6" step="1" data-setting="npcs">
                     <div class="menu-value" data-value="npcs"></div>
                 </div>
 
@@ -295,6 +318,30 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-footer">ESC &nbsp; RESUME</div>
           </div>
 
+          <div class="menu-page" data-page="career">
+            <button class="back-button" data-action="back">&lsaquo; BACK</button>
+            <div class="menu-title">CAREER<span>.</span></div>
+            <div class="menu-subtitle">EMERGING PROFESSIONAL SKIER</div>
+            <div class="career-page"></div>
+            <div class="menu-footer">ESC &nbsp; BACK</div>
+          </div>
+
+          <div class="menu-page" data-page="shop">
+            <button class="back-button" data-action="leave-shop">&lsaquo; LEAVE THE SHOP</button>
+            <div class="menu-title">SKI SHOP<span>.</span></div>
+            <div class="menu-subtitle">SKIS · BOOTS · SUITS · POLES · WAX</div>
+            <div class="shop-page"></div>
+            <div class="menu-footer">ESC &nbsp; LEAVE</div>
+          </div>
+
+          <div class="menu-page" data-page="property">
+            <button class="back-button" data-action="leave-shop">&lsaquo; BACK OUTSIDE</button>
+            <div class="menu-title">PROPERTY<span>.</span></div>
+            <div class="menu-subtitle">REAL ESTATE IN ZERMATT</div>
+            <div class="property-page"></div>
+            <div class="menu-footer">ESC &nbsp; BACK OUTSIDE</div>
+          </div>
+
           <div class="menu-page" data-page="colours">
             <button class="back-button" data-action="back">&lsaquo; BACK</button>
             <div class="menu-title">OUTFIT<span>.</span></div>
@@ -312,6 +359,9 @@ function buildMenu(): HTMLDivElement {
 
 // Highlights the currently chosen options and shows current values
 function refreshMenu(menu: HTMLDivElement) {
+    const level = levelOf(career.reputation);
+    menu.querySelector('.career-button-text')!.textContent = `LV ${level.level} · ${level.title.toUpperCase()}   ${formatChf(career.chf)}`;
+
     menu.querySelectorAll<HTMLButtonElement>('.weather-card').forEach(card => {
         card.classList.toggle('selected', card.dataset.weather === settings.weather);
     });
@@ -365,10 +415,17 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-let menuPage: 'main' | 'colours' = 'main';
+type Page = 'main' | 'colours' | 'career' | 'shop' | 'property';
+let menuPage: Page = 'main';
+let shopName = '';
+let propertyId = '';
+let menuElement: HTMLDivElement | null = null;
 
-function showPage(menu: HTMLDivElement, page: 'main' | 'colours') {
+function showPage(menu: HTMLDivElement, page: Page, message = '') {
     menuPage = page;
+    if (page === 'career') menu.querySelector('.career-page')!.innerHTML = careerPageHtml(gearSummaryHtml() + propertiesSummaryHtml());
+    if (page === 'shop') menu.querySelector('.shop-page')!.innerHTML = shopPageHtml(shopName, message);
+    if (page === 'property') menu.querySelector('.property-page')!.innerHTML = propertyPageHtml(propertyId, message);
     menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
         element.classList.toggle('active', element.dataset.page === page);
     });
@@ -391,6 +448,7 @@ export function initMenu(onRestart: () => void) {
 
     const menu = buildMenu();
     document.querySelector('#app')!.appendChild(menu);
+    menuElement = menu;
 
     // Buttons and swatches (one click handler for the whole menu)
     menu.addEventListener('click', event => {
@@ -399,7 +457,39 @@ export function initMenu(onRestart: () => void) {
         const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
         if (action === 'resume') setMenuOpen(menu, false);
         if (action === 'colours') showPage(menu, 'colours');
+        if (action === 'career') showPage(menu, 'career');
+        if (action === 'new-career' && window.confirm('Start a new career? Your money, level and discoveries will be lost.')) {
+            resetCareer();
+            showPage(menu, 'career');
+        }
         if (action === 'back') showPage(menu, 'main');
+        if (action === 'leave-shop') setMenuOpen(menu, false);
+        const property = target.closest<HTMLElement>('[data-property]')?.dataset.property ?? '';
+        if (action === 'buy-property') showPage(menu, 'property', buyProperty(property));
+        if (action === 'home-property') showPage(menu, 'property', makeHome(property));
+        if (action === 'go-property') {
+            setMenuOpen(menu, false);
+            goToProperty(property);
+        }
+        const itemId = target.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
+        if (action === 'buy' || action === 'equip' || action === 'wax') {
+            let message = '';
+            if (action === 'buy') message = buyItem(itemId).message;
+            if (action === 'wax') message = buyWax(itemId).message;
+            if (action === 'equip') equipItem(itemId);
+            // (new skis come in their own colours)
+            const item = ITEMS.find(i => i.id === itemId);
+            if ((action === 'equip' || message.startsWith('Bought')) && item?.skiColor) {
+                settings.outfit.skis = item.skiColor;
+                settingsChanged(menu);
+            }
+            showPage(menu, 'shop', message);
+        }
+        if (action === 'race-go') {
+            const id = target.closest<HTMLElement>('[data-race]')?.dataset.race;
+            setMenuOpen(menu, false);
+            if (id) goToRace(id);
+        }
         if (action === 'next-song') nextSong();
 
         const weatherCard = target.closest<HTMLElement>('.weather-card');
@@ -447,7 +537,9 @@ export function initMenu(onRestart: () => void) {
         if (event.key === 'Escape' && !isKeyForPisteMap(event)) {
             event.preventDefault();
             // On the colours page ESC goes back; otherwise it opens/closes
-            if (menuOpen && menuPage === 'colours') showPage(menu, 'main');
+            // (and in a shop it takes you out of the shop)
+            if (menuOpen && (menuPage === 'shop' || menuPage === 'property')) setMenuOpen(menu, false);
+            else if (menuOpen && menuPage !== 'main') showPage(menu, 'main');
             else setMenuOpen(menu, !menuOpen);
         }
     });

@@ -6,7 +6,7 @@ import { canvasTexture } from '../liftTextures';
 import { addObstacle, findTreeCollision } from '../world/obstacles';
 import { player } from '../player';
 import { stowSkis } from '../skier';
-import { showHint, showTrick, setFade } from '../hud';
+import { showHint, showTrick, setFade, setRideControls } from '../hud';
 import { snapCamera } from '../camera';
 import type { PlayerInput } from '../input';
 import type { ResortGround } from './resortGround.ts';
@@ -941,6 +941,7 @@ export class ResortRailways {
     private board(railway: Railway, stop: number) {
         const trains = this.rackTrains.get(railway)!;
         this.ride = railway;
+        setRideControls('train', railway.name);
         this.direction = stop === railway.stops.length - 1 ? -1 : 1;
         // the train stands at the platform, your car beside you
         this.front = railway.stops[stop].at + this.direction * (CAR_LENGTH + CAR_GAP);

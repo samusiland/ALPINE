@@ -13,9 +13,14 @@ export interface World {
     beforePlayer(dt: number, input: PlayerInput): void;
     // Every frame, after the skier moved
     afterPlayer(dt: number): void;
+    // The name of the street at a spot ('' if none; optional)
+    placeAt?(x: number, z: number): string;
     // The piste map (M): while open the game is paused
     mapOpen(): boolean;
     updateMap(dt: number): void;
+    // Metres to add to a height in the game to get the altitude above sea
+    // level shown on screen (0 for real resorts: their heights already are)
+    altitudeOffset: number;
     // Extra things test scripts can reach in `npm run dev`
     devHelpers: Record<string, unknown>;
 }

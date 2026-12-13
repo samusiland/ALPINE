@@ -18,6 +18,9 @@ import { judgeLanding, endRun, scoreSlide } from './tricks';
 import { showTrick } from './hud';
 import type { PlayerInput } from './input';
 import { settings } from './settings';
+import { glideStep, openWing, flight, LOWEST_OPENING } from './gliderFlight';
+import { careerFlight } from './career';
+import { gear, waxFriction } from './equipment';
 
 // --------------------------------------------------
 // PLAYER MOVEMENT PHYSICS
@@ -34,7 +37,13 @@ import { settings } from './settings';
 // ---------- TUNING VALUES ----------
 const GRAVITY = 9.81;
 const SNOW_FRICTION = 0.045;      // how sticky the groomed snow is (0 = ice)
-const DEEP_SNOW_FRICTION = 0.08;  // extra drag in deep off-piste snow
+// Deep off-piste powder: slow, you sink in and it holds you back hard;
+// fast, the skis float up and plane over it (much less drag)
+const DEEP_SNOW_FRICTION_SLOW = 0.13;
+const DEEP_SNOW_FRICTION_FAST = 0.045;
+const POWDER_FLOAT_SPEED = 6;     // m/s: about this fast and you start to float
+const POWDER_PLOUGH = 0.0015;     // the skis shove snow aside: resistance growing with speed²
+const POWDER_TURNING = 0.75;      // turns are slower, smoother "surfy" arcs in powder
 const AIR_DRAG_UPRIGHT = 0.0020;  // air resistance standing up
 const AIR_DRAG_TUCK = 0.0009;     // air resistance in a tuck (W)
 const PUSH_ACCELERATION = 3.0;    // skating/poling push at low speed (W)
@@ -55,6 +64,7 @@ const POP_CHARGE_TIME = 0.7;      // seconds of holding SPACE for a full load
 const LATE_POP = 0.15;            // releasing this soon after leaving a kicker still pops
 const MAX_CLIMB = 1.2;           // steepest the snow can rise under the skis (rise per metre, ~50°)
 const TAKEOFF_THRESHOLD = 0.002;  // metres the ground must fall away (per step) to leave it
+const POWDER_ABSORB = 0.02;       // ...deep soft snow swallows small rolls: you stay in it
 const MAX_HEADING = 90;           // degrees left/right of straight downhill
 const SPIN_RATE = 360;            // degrees per second while spinning in the air
 const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spin speed
@@ -113,7 +123,21 @@ export const player = {
     riding: false,            // sitting on the chairlift
     onCarpet: false,          // standing on the lift's moving carpet
     chairWait: 0,             // seconds until the chair arrives (waiting at the loading line)
-    towed: -1                 // which T-bar is pulling the skier up (-1 = none)
+    towed: -1,                // which T-bar is pulling the skier up (-1 = none)
+
+    // Speed flying (G in the air; see gliderFlight.ts)
+    gliding: false,           // flying under the wing
+    wingOpen: 0,              // 0 = just pulled out .. 1 = fully inflated
+    glideBank: 0,             // degrees the wing is banked (+ = turning left)
+    glideBrake: 0,            // 0..1 both brakes pulled (S)
+    glideSpeedBar: 0,         // 0..1 speed bar pushed (W)
+
+    // On foot (F: skis off, carried on the shoulder)
+    onFoot: false,
+    walkSpeed: 0,             // m/s forwards (negative = stepping back)
+    walkCycle: 0,             // steps taken (for the walking animation)
+    gearChange: '' as '' | 'off' | 'on',    // taking the skis off / putting them on right now
+    gearProgress: 0           // 0..1 through that (the skier stands still meanwhile)
 };
 
 // Extra information produced this frame for the animation/effects
@@ -127,6 +151,68 @@ export interface PlayerFrame {
 
 let jumpWasPressed = false;
 let resetWasPressed = false;
+let glideWasPressed = false;
+let feetWasPressed = false;
+
+// ---------- ON FOOT ----------
+// Ski boots are not made for walking: slow, careful steps. Running
+// (SHIFT) is a clumsy jog. Deep snow and uphill slow you down, and
+// slopes steeper than about 37° are too steep to climb.
+const WALK_SPEED = 1.4;
+const RUN_SPEED = 3.2;
+const BACK_SPEED = 0.8;
+const WALK_TURN = 150;            // degrees per second
+const MAX_WALK_SLOPE = 0.75;      // rise per metre (~37°)
+// Metres per full step cycle (left + right): longer steps when jogging,
+// so the steps don't just get faster (~1.7 steps a second walking,
+// ~2.7 jogging, like real people)
+function strideLength(speed: number) {
+    return 1.1 + 0.38 * speed;
+}
+const WALKER_RADIUS = 0.3;
+
+// Taking the skis off / putting them on takes a moment (seconds), and the
+// skis change places part-way through (see the animation in skier.ts)
+const SKIS_OFF_TIME = 1.8;
+const SKIS_ON_TIME = 2.0;
+export const SKIS_OFF_SWAP = 0.55;     // share of the way: stepped out, skis picked up
+export const SKIS_ON_SWAP = 0.5;       // ...skis set down on the snow, stepping in
+
+function walkStep(dt: number, input: PlayerInput) {
+    const turn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    player.heading += turn * WALK_TURN * dt;
+    player.heading = ((player.heading % 360) + 540) % 360 - 180;
+
+    const forward = (input.accelerate ? 1 : 0) - (input.brake ? 1 : 0);
+    let target = forward > 0 ? (input.grab ? RUN_SPEED : WALK_SPEED) : forward < 0 ? -BACK_SPEED : 0;
+    // wading through powder (not in the village: its lanes are trodden down)
+    const nearHouse = findTreeCollision(player.x, player.z, 12)?.name === 'house';
+    if (!nearHouse) target *= 1 - 0.45 * offPisteAmount(player.x, player.z);
+
+    const h = player.heading * Math.PI / 180;
+    const dirX = Math.sin(h) * Math.sign(target || 1), dirZ = Math.cos(h) * Math.sign(target || 1);
+    const slope = slopeAlong(player.x, player.z, dirX, dirZ);
+    if (slope > 0) target *= Math.max(0, 1 - slope / MAX_WALK_SLOPE);
+
+    player.walkSpeed += (target - player.walkSpeed) * Math.min(1, dt * 6);
+    let x = player.x + Math.sin(h) * player.walkSpeed * dt;
+    let z = player.z + Math.cos(h) * player.walkSpeed * dt;
+
+    // Bump into trees, walls and posts (no crash: you just stop at them)
+    const hit = findTreeCollision(x, z, WALKER_RADIUS);
+    if (hit) {
+        const dx = x - hit.x, dz = z - hit.z;
+        const d = Math.hypot(dx, dz) || 0.001;
+        x = hit.x + dx / d * (hit.radius + WALKER_RADIUS + 0.01);
+        z = hit.z + dz / d * (hit.radius + WALKER_RADIUS + 0.01);
+    }
+    [x, z] = clampPosition(x, z);
+    const y = surfaceHeight(x, z);
+    player.groundVerticalSpeed = dt > 0 ? (y - player.y) / dt : 0;
+    player.x = x; player.z = z; player.y = y;
+    player.speed = Math.abs(player.walkSpeed);
+    player.walkCycle += player.walkSpeed * dt / strideLength(Math.abs(player.walkSpeed));
+}
 
 function clamp(value: number, min: number, max: number) {
     return Math.max(min, Math.min(max, value));
@@ -173,8 +259,19 @@ export function resetPlayer() {
     player.jumpCharge = 0;
     player.sliding = -1;
     player.slideStance = 0;
+    player.gliding = false;
+    player.wingOpen = 0;
+    player.glideBank = 0;
+    player.onFoot = false;
+    player.walkSpeed = 0;
+    player.gearChange = '';
+    player.gearProgress = 0;
     endRun();
 }
+
+// W / S under the wing this frame
+let glideSpeedBar = 0;
+let glideBrake = 0;
 
 // Flip keys held down since before take-off (ignored until released)
 let frontFlipLocked = false;
@@ -182,6 +279,15 @@ let backFlipLocked = false;
 
 // ---------- LANDING ----------
 function land(groundY: number, frame: PlayerFrame) {
+    // Touching down under the wing: a flight, not a trick (no air-time
+    // bonus); the wing collapses behind you (glider.ts)
+    const wasFlying = player.gliding;
+    if (wasFlying) {
+        player.gliding = false;
+        player.airTime = 0;
+        player.glideBank = 0;
+    }
+
     const headingRadians = player.heading * Math.PI / 180;
     const slope = slopeAlong(player.x, player.z, Math.sin(headingRadians), Math.cos(headingRadians));
     const slopeLength = Math.sqrt(1 + slope * slope);
@@ -224,6 +330,11 @@ function land(groundY: number, frame: PlayerFrame) {
         player.landedRotation = 0;
     } else if (quality === 'sketchy') {
         player.speed *= 0.75;
+    }
+    if (wasFlying && quality !== 'crash' && flight.time > 1.5) {
+        const dropped = Math.max(0, flight.startY - groundY);
+        showTrick(`FLIGHT  ${Math.round(flight.distance)} M  ·  ${flight.time.toFixed(1)} S  ·  ${Math.round(dropped)} M DOWN`, 3.5);
+        if (flight.distance > 100) careerFlight();
     }
 
     frame.landedThisFrame = true;
@@ -510,24 +621,27 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
         // Gravity pulls you down the slope, snow friction holds you back
         let acceleration = -GRAVITY * slope / slopeLength;
-        const friction = SNOW_FRICTION + DEEP_SNOW_FRICTION * offPisteAmount(player.x, player.z);
+        const powder = offPisteAmount(player.x, player.z);
+        const sinking = Math.exp(-player.speed / POWDER_FLOAT_SPEED);   // 1 standing .. 0 flying along
+        // (your skis' base and wax make the groomed snow faster; deep snow is deep snow)
+        const friction = SNOW_FRICTION * gear.friction * waxFriction() + powder * (DEEP_SNOW_FRICTION_FAST + (DEEP_SNOW_FRICTION_SLOW - DEEP_SNOW_FRICTION_FAST) * sinking);
         acceleration -= friction * GRAVITY / slopeLength;
 
         // Push off with the poles when slow
         if (player.tucking && player.speed < PUSH_MAX_SPEED) {
-            acceleration += PUSH_ACCELERATION;
+            acceleration += PUSH_ACCELERATION * gear.push;
         }
 
         // Air resistance grows with speed squared
-        const airDrag = player.tucking ? AIR_DRAG_TUCK : AIR_DRAG_UPRIGHT;
-        acceleration -= airDrag * player.speed * player.speed;
+        const airDrag = player.tucking ? AIR_DRAG_TUCK * gear.tuckDrag : AIR_DRAG_UPRIGHT * gear.uprightDrag;
+        acceleration -= (airDrag + POWDER_PLOUGH * powder) * player.speed * player.speed;
 
         // Carving: a clean turn (skis on edge, not braking, roughly
         // downhill) pumps speed; skidding sideways scrubs it off
         const carving = steering !== 0 && !frame.braking && !crashed
             && Math.abs(headingFromFallLine(player.heading, player.x, player.z)) < CARVE_MAX_HEADING && player.speed > 4;
         if (carving) {
-            acceleration += CARVE_PUMP * Math.abs(steering);
+            acceleration += CARVE_PUMP * gear.carve * Math.abs(steering);
         } else {
             acceleration -= CARVE_SPEED_LOSS * Math.abs(steering) * player.speed;
         }
@@ -546,7 +660,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         player.speed = clamp(player.speed + acceleration * dt, 0, maxSpeed);
 
         // --- Steering: tighter turns when slow, wider when fast ---
-        const turnRate = (frame.braking ? 1.6 : 1) * 95 / (1 + player.speed / 25);
+        const turnRate = (frame.braking ? 1.6 : 1) * 95 * gear.turn / (1 + player.speed / 25) * (1 - (1 - POWDER_TURNING) * powder);
 
         player.heading += steering * turnRate * dt;
         // (the classic mountain keeps you facing down the hill; on a real
@@ -554,9 +668,14 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         player.heading = freeHeading
             ? ((player.heading % 360) + 540) % 360 - 180
             : clamp(player.heading, -MAX_HEADING, MAX_HEADING);
+    } else if (player.gliding) {
+        // Under the wing (gliderFlight.ts). A crash (a tree) tears you
+        // out of the flight: the wing collapses and you fall.
+        if (crashed) player.gliding = false;
+        else glideStep(player, dt, steering, glideSpeedBar, glideBrake);
     } else {
         // In the air there is only air resistance
-        const airDrag = player.tucking ? AIR_DRAG_TUCK : AIR_DRAG_UPRIGHT;
+        const airDrag = player.tucking ? AIR_DRAG_TUCK * gear.tuckDrag : AIR_DRAG_UPRIGHT * gear.uprightDrag;
         player.speed = Math.max(0, player.speed - airDrag * player.speed * player.speed * dt);
 
         // A/D spin the skier. The spin winds up gradually, so a small
@@ -615,7 +734,8 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // Where would we be if we just kept going in a straight line?
         const predictedY = player.y + player.groundVerticalSpeed * dt - 0.5 * GRAVITY * dt * dt;
 
-        if (predictedY > groundY + TAKEOFF_THRESHOLD && player.speed > 3) {
+        const takeoff = TAKEOFF_THRESHOLD + POWDER_ABSORB * offPisteAmount(player.x, player.z);
+        if (predictedY > groundY + takeoff && player.speed > 3) {
             // The snow dropped away faster than gravity can pull us down:
             // we are flying! (This is what happens at the lip of a jump.)
             player.airborne = true;
@@ -634,7 +754,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             player.y = groundY;
         }
     } else {
-        player.verticalVelocity -= GRAVITY * dt;
+        if (!player.gliding) player.verticalVelocity -= GRAVITY * dt;
         player.y += player.verticalVelocity * dt;
 
         if (player.y <= groundY) {
@@ -673,6 +793,51 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
 
     const crashed = player.crashTimer > 0;
 
+    // F: skis off to walk, or back on (an animation: stand still meanwhile)
+    const feetPressed = input.feet && !feetWasPressed;
+    feetWasPressed = input.feet;
+    if (player.gearChange) {
+        const off = player.gearChange === 'off';
+        const before = player.gearProgress;
+        player.gearProgress = Math.min(1, before + dt / (off ? SKIS_OFF_TIME : SKIS_ON_TIME));
+        const swap = off ? SKIS_OFF_SWAP : SKIS_ON_SWAP;
+        if (before < swap && player.gearProgress >= swap) {
+            player.onFoot = off;
+            player.walkSpeed = 0;
+        }
+        if (player.gearProgress >= 1) {
+            player.gearChange = '';
+            player.gearProgress = 0;
+            showTrick(off ? 'SKIS OFF' : 'SKIS ON', 1.2);
+        }
+        player.speed = 0;
+        player.walkSpeed = 0;
+        return frame;
+    }
+    if (feetPressed && !crashed && !player.airborne && player.sliding < 0) {
+        if (player.onFoot) {
+            player.gearChange = 'on';
+            player.gearProgress = 0;
+            player.speed = 0;
+        } else if (player.speed < 3) {
+            player.gearChange = 'off';
+            player.gearProgress = 0;
+            player.speed = 0;
+            player.heading += player.landedRotation;       // (riding switch: turn round to face the way you look)
+            player.landedRotation = 0;
+            player.carvingLean = 0;
+            player.jumpCharge = 0;
+            return frame;
+        } else {
+            showTrick('STOP FIRST TO TAKE YOUR SKIS OFF', 1.4);
+        }
+    }
+    if (player.onFoot) {
+        walkStep(dt, input);
+        player.crashTimer = Math.max(0, player.crashTimer - dt);
+        return frame;
+    }
+
     if (!crashed) {
         if (input.left) frame.steering += 1;
         if (input.right) frame.steering -= 1;
@@ -696,6 +861,30 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     const back = input.brake && !backFlipLocked;
     player.flipInput = player.airborne && !crashed ? (front ? 1 : 0) - (back ? 1 : 0) : 0;
     player.grabbing = player.airborne && !crashed && input.grab;
+
+    // G: open the wing in the air (or let go of it)
+    const glidePressed = input.glide && !glideWasPressed;
+    glideWasPressed = input.glide;
+    if (glidePressed && !crashed) {
+        const above = player.airborne ? player.y - surfaceHeight(player.x, player.z) : 0;
+        if (player.gliding) {
+            player.gliding = false;
+            showTrick('WING RELEASED', 1.5);
+        } else if (player.airborne && player.sliding < 0 && above >= LOWEST_OPENING) {
+            openWing(player);
+            showTrick('WING OUT', 1.2);
+        } else if (player.sliding < 0) {
+            showTrick(player.airborne ? 'TOO LOW FOR THE WING' : 'JUMP FIRST, THEN G', 1.2);
+        }
+    }
+    // Under the wing W and S are the speed bar and the brakes, A D steer:
+    // no flips or grabs
+    glideSpeedBar = player.gliding && input.accelerate ? 1 : 0;
+    glideBrake = player.gliding && input.brake ? 1 : 0;
+    if (player.gliding) {
+        player.flipInput = 0;
+        player.grabbing = false;
+    }
 
     // Loaded jump: hold SPACE to crouch and load up, release to pop.
     // The longer you hold, the higher you go. Releasing right as you

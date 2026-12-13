@@ -36,6 +36,8 @@ let cameraY = 0;                // smoothed camera height
 let speedAmount = 0;            // 0 = stopped, 1 = full speed
 let showcaseAmount = 0;         // 0 = chase view, 1 = menu view
 let rideAmount = 0;             // 0 = chase view, 1 = chairlift view
+let flyAmount = 0;              // 0 = chase view, 1 = pulled back to show the wing
+let footAmount = 0;             // 0 = chase view, 1 = closer, at walking height
 let snapNextFrame = true;
 
 const chasePosition = new pc.Vec3();
@@ -93,8 +95,15 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     const forwardX = Math.sin(yawRadians);
     const forwardZ = Math.cos(yawRadians);
 
-    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount) * settings.cameraDistance;
-    const height = (BASE_HEIGHT + 0.5 * speedAmount) * settings.cameraDistance;
+    // Under the speed-flying wing: further back and higher, so the wing
+    // (4.5 m above the skier) is in the picture too
+    flyAmount = approach(flyAmount, player.gliding ? player.wingOpen : 0, 1.5, dt === 0 ? 1 : dt);
+    const fly = easeInOut(flyAmount);
+    // On foot: closer and lower, like walking behind someone
+    footAmount = approach(footAmount, player.onFoot ? 1 : 0, 2, dt === 0 ? 1 : dt);
+    const foot = easeInOut(footAmount);
+    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly - 3.3 * foot) * settings.cameraDistance;
+    const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly - 1.1 * foot) * settings.cameraDistance;
 
     const x = player.x - forwardX * distance;
     const z = player.z - forwardZ * distance;
@@ -106,9 +115,9 @@ export function updateCamera(dt: number, menuOpen: boolean) {
 
     chasePosition.set(x, cameraY, z);
     chaseTarget.set(
-        player.x + forwardX * LOOK_AHEAD,
-        focusY + 0.3,
-        player.z + forwardZ * LOOK_AHEAD
+        player.x + forwardX * LOOK_AHEAD * (1 - 0.5 * foot),
+        focusY + 0.3 + 2.2 * fly + 0.4 * foot,
+        player.z + forwardZ * LOOK_AHEAD * (1 - 0.5 * foot)
     );
 
     // ---------- CHAIRLIFT VIEW ----------
@@ -139,19 +148,21 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     const sideX = Math.cos(facing);
     const sideZ = -Math.sin(facing);
 
-    const showcaseX = feet.x + frontX * 5.2 + sideX * 1.2;
-    const showcaseZ = feet.z + frontZ * 5.2 + sideZ * 1.2;
+    // (flying: further back and aimed higher, so the wing above is in the picture too)
+    const showcaseDistance = 5.2 + 6 * fly;
+    const showcaseX = feet.x + frontX * showcaseDistance + sideX * (1.2 + 1.5 * fly);
+    const showcaseZ = feet.z + frontZ * showcaseDistance + sideZ * (1.2 + 1.5 * fly);
 
     showcasePosition.set(
         showcaseX,
-        Math.max(bodyY + 0.4, surfaceHeight(showcaseX, showcaseZ) + 0.8),
+        Math.max(bodyY + 0.4 + 1.5 * fly, surfaceHeight(showcaseX, showcaseZ) + 0.8),
         showcaseZ
     );
     // Aim a little to the side so the skier appears to the right of the menu
     showcaseTarget.set(
-        feet.x - sideX * 1.8,
-        bodyY,
-        feet.z - sideZ * 1.8
+        feet.x - sideX * (1.8 + 2.2 * fly),
+        bodyY + 2.4 * fly,
+        feet.z - sideZ * (1.8 + 2.2 * fly)
     );
 
     showcaseAmount = approach(showcaseAmount, menuOpen ? 1 : 0, SHOWCASE_SMOOTHING, dt === 0 ? 1 : dt);

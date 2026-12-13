@@ -361,7 +361,7 @@ export function updateSkilifts(dt: number, input: PlayerInput) {
         if (player.riding || player.onCarpet || player.airborne) return;
         const state = nearestLoading();
         if (!state) return;
-        const canBoard = player.crashTimer <= 0 && player.speed < 8;
+        const canBoard = player.crashTimer <= 0 && player.speed < 8 && !player.onFoot;
         if (canBoard) showHint(`PRESS E TO TAKE THE ${state.lift.name.toUpperCase()}`);
         if (canBoard && boardPressed) startRide(state);
         if (!riding) return;

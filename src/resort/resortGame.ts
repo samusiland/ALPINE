@@ -11,12 +11,21 @@ import { ResortMap } from './resortMap.ts';
 import { bakeTerrainLight, gridSampler } from './terrainLight.ts';
 import { createRockTextures } from './rockTexture.ts';
 import { createVillage } from './resortVillage.ts';
+import { loadVillage, type VillageData } from './villageData.ts';
+import { VillageStreets, StreetIndex, addChristmasSquare } from './villageStreets.ts';
+import { VillagePeople } from './villagePeople.ts';
+import { VillageTraffic } from './villageTraffic.ts';
+import { findTreeCollision } from '../world/obstacles';
+import type { Point } from './types.ts';
 import { MiniMap } from './miniMap.ts';
 import { ResortRailways } from './resortRailways.ts';
 import { ResortCarpets } from './resortCarpets';
 import { PisteMarkers } from './resortMarkers.ts';
 import { ResortSkiers } from './resortSkiers.ts';
 import { ResortLifts } from './resortLifts.ts';
+import { ResortRaces } from './resortRaces.ts';
+import { ResortShops } from './resortShops.ts';
+import { ResortProperties } from './resortProperties.ts';
 
 // --------------------------------------------------
 // A REAL SKI RESORT
@@ -35,6 +44,13 @@ export function createResortWorld(slug: string): World {
     let skiers: ResortSkiers;
     let carpets: ResortCarpets;
     let lifts: ResortLifts;
+    let village: VillageData;
+    let streets: VillageStreets;
+    let people: VillagePeople;
+    let traffic: VillageTraffic;
+    let races: ResortRaces;
+    let shops: ResortShops;
+    let properties: ResortProperties;
 
     return {
         async build(onProgress) {
@@ -43,6 +59,10 @@ export function createResortWorld(slug: string): World {
             await nextFrame();
             ground = new ResortGround(resort);
             ground.register();
+            // The village: its streets and the trodden snow between its
+            // houses (before the terrain is built, so there are no drifts)
+            village = await loadVillage(slug);
+            markVillageSnow(ground, village);
 
             onProgress('Building the mountains');
             await nextFrame();
@@ -102,13 +122,31 @@ export function createResortWorld(slug: string): World {
             carpets = new ResortCarpets(ground);
             onProgress('Building the village');
             await nextFrame();
-            createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z));
+            const streetList = village.streets.filter(s => nearHouses(ground, s.points));
+            const { middle } = createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z),
+                new StreetIndex(streetList), village.places);
+            onProgress('Clearing the streets');
+            await nextFrame();
+            // (after the houses: lamps and lights go between them, not inside)
+            streets = new VillageStreets(ground, macro, streetList);
+            const square = stationSquare(resort.railStops ?? []);
+            if (square) addChristmasSquare(ground, macro, square);
+            people = new VillagePeople(ground, macro, streetList, middle);
+            traffic = new VillageTraffic(ground, macro, streetList, middle);
             onProgress('Planting the piste poles');
             await nextFrame();
             markers = new PisteMarkers(ground, macro);
+            onProgress('Setting the race courses');
+            await nextFrame();
+            races = new ResortRaces(ground, macro);
+            shops = new ResortShops(village.places);
+            properties = new ResortProperties(ground, macro, streets.index, village.places, middle);
             onProgress('Drawing the piste map');
             await nextFrame();
             map = new ResortMap(ground, forest.density);
+            map.setVillage(streets.index.streets, village.places);
+            map.setRaces(races);
+            map.setProperties(properties);
             miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
         },
@@ -126,16 +164,73 @@ export function createResortWorld(slug: string): World {
         // (after the player has moved, so a hit is checked where you are now)
         afterPlayer(dt) {
             skiers.update(dt);
+            races.update(dt);
+            shops.update(races.active);
+            properties.update(dt, races.active);
+            people.update(dt, cameraEntity.getPosition());
+            traffic.update(dt, cameraEntity.getPosition());
             miniMap.update(dt);
         },
 
+        // The street you're on (shown instead of OFF-PISTE in the village)
+        placeAt: (x, z) => streets.index.nameAt(x, z),
+
         mapOpen: () => map.isOpen(),
         updateMap: dt => map.update(dt),
+        // Real heights are already metres above sea level
+        altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, races, shops, properties, map, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
+}
+
+// The village's streets and the ground round its houses are trodden
+// snow, not deep powder
+function markVillageSnow(ground: ResortGround, village: VillageData) {
+    const kinds = new Set(['pedestrian', 'living_street', 'residential', 'unclassified', 'tertiary', 'service', 'footway', 'steps']);
+    for (const street of village.streets) {
+        if (!kinds.has(street.kind) || !nearHouses(ground, street.points)) continue;
+        ground.markVillage(street.points, street.width / 2 + 6);
+    }
+    for (const building of ground.resort.buildings) {
+        if (building.outline.length < 3) continue;
+        let x = 0, z = 0;
+        for (const p of building.outline) { x += p[0]; z += p[1]; }
+        ground.markVillage([[x / building.outline.length, z / building.outline.length]], 14);
+    }
+}
+
+// Streets among houses (not hiking paths far out on the mountain)
+let houseCells: Set<string> | null = null;
+function nearHouses(ground: ResortGround, points: Point[]): boolean {
+    if (!houseCells) {
+        houseCells = new Set();
+        for (const b of ground.resort.buildings) {
+            const [x, z] = b.outline[0];
+            for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) houseCells.add(`${Math.floor(x / 40) + dx},${Math.floor(z / 40) + dz}`);
+        }
+    }
+    let near = 0;
+    for (const [x, z] of points) if (houseCells.has(`${Math.floor(x / 40)},${Math.floor(z / 40)}`)) near++;
+    return near >= points.length * 0.5;
+}
+
+// The station square: between the village's railway station and the
+// Gornergrat railway's station opposite, at a spot clear of houses
+function stationSquare(stops: { name: string; point: Point }[]): Point | null {
+    const main = stops.find(s => /^zermatt$/i.test(s.name.trim()));
+    if (!main) return null;
+    const other = stops.find(s => s !== main && /zermatt/i.test(s.name) && Math.hypot(s.point[0] - main.point[0], s.point[1] - main.point[1]) < 250);
+    const [x0, z0] = other ? [(main.point[0] + other.point[0]) / 2, (main.point[1] + other.point[1]) / 2] : main.point;
+    for (let r = 0; r < 60; r += 2) {
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
+            const x = x0 + Math.cos(a) * r, z = z0 + Math.sin(a) * r;
+            if (!findTreeCollision(x, z, 6)) return [x, z];
+        }
+    }
+    return null;
 }
 
 // Lets the loading screen update before a long job

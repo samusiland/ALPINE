@@ -168,18 +168,38 @@ export class ResortForest {
                 const z = cz * CELL + (j + 0.15 + random() * 0.7) * TREE_SPACING;
                 const density = this.densityAt(x, z);
                 const keep = random();
-                if (density <= 0.05 || keep > density * 0.8) continue;
+                // Real forests grow in clumps with glades between them
+                const clumped = density * (0.25 + 1.05 * clumpiness(x, z));
+                if (density <= 0.05 || keep > clumped * 0.85) continue;
                 const y = this.ground.surfaceHeight(x, z);
                 // near the tree line the trees get smaller and sparser
                 const altitude = Math.max(0, Math.min(1, (y - 1900) / 450));
-                if (keep > density * 0.8 * (1 - altitude * 0.45)) continue;
-                const size = (0.75 + random() * 0.6) * (1 - altitude * 0.35);
+                if (keep > clumped * 0.85 * (1 - altitude * 0.45)) continue;
+
+                // Which tree, by altitude (as around Zermatt): spruces in
+                // the valley, larches on the middle slopes, Swiss stone
+                // pines up to the tree line
+                const spruceShare = Math.max(0, Math.min(0.8, (2100 - y) / 450));
+                const pineShare = Math.max(0, Math.min(0.6, (y - 1850) / 420));
+                const pick = random();
+                const species: TreePlacement['species'] = pick < spruceShare
+                    ? (random() < 0.1 ? 'fir' : 'spruce')
+                    : pick < spruceShare + pineShare ? 'pine' : 'larch';
+
+                // Young and old trees side by side
+                const age = random();
+                let size = age < 0.18 ? 0.3 + random() * 0.3 : 0.7 + random() * 0.75;
+                size *= 1 - altitude * 0.3;
+                let stretch = 0.9 + random() * 0.35;
+                if (species === 'larch') stretch = 1.05 + random() * 0.3;           // tall and slender
+                if (species === 'pine') { stretch = 0.62 + random() * 0.25; size *= 0.95; }   // low and bushy
                 trees.push({
                     x, z, y: y - 0.3,
                     size,
-                    stretch: 0.9 + random() * 0.35,
+                    stretch,
                     angle: random() * 360,
-                    variant: random() < 0.3 ? 1 : 0
+                    variant: 0,
+                    species
                 });
             }
         }
@@ -220,8 +240,7 @@ export class ResortForest {
     // Trees share the mountains' shadows (see terrainMaterial.ts)
     useMountainLight(macro: MacroMaps) {
         const kit = this.kit ??= createTreeKit();
-        applyMountainLight(kit.nearMaterial as pc.StandardMaterial, macro);
-        applyMountainLight(kit.farMaterial as pc.StandardMaterial, macro, true);
+        kit.materials.forEach((material, i) => applyMountainLight(material, macro, kit.farFlags[i]));
     }
 
     update(camera: pc.Vec3) {
@@ -288,14 +307,14 @@ export class ResortForest {
     private entity(trees: TreePlacement[], kit: TreeKit, near: boolean, shadows: boolean): pc.Entity {
         const matrix = new pc.Mat4(), position = new pc.Vec3(), rotation = new pc.Quat(), scale = new pc.Vec3();
         const perShape: number[][] = Array.from({ length: kit.variants }, () => []);
-        const all: number[] = [];
+        const perFar: number[][] = Array.from({ length: kit.farVariants }, () => []);
         let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
         for (const tree of trees) {
             position.set(tree.x, tree.y, tree.z);
             rotation.setFromEulerAngles(0, tree.angle, 0);
             scale.set(tree.size, tree.size * tree.stretch, tree.size);
             matrix.setTRS(position, rotation, scale);
-            const list = near ? perShape[kit.shapeOf(tree)] : all;
+            const list = near ? perShape[kit.shapeOf(tree)] : perFar[kit.farOf(tree)];
             for (let i = 0; i < 16; i++) list.push(matrix.data[i]);
             minX = Math.min(minX, tree.x); maxX = Math.max(maxX, tree.x);
             minZ = Math.min(minZ, tree.z); maxZ = Math.max(maxZ, tree.z);
@@ -304,9 +323,10 @@ export class ResortForest {
         const entity = new pc.Entity('Forest square');
         entity.addComponent('render', {
             meshInstances: near
-                ? perShape.map((m, v) => m.length ? kit.instanced(kit.nearMeshes[v], kit.nearMaterial, m) : null)
+                ? perShape.map((m, v) => m.length ? kit.instanced(kit.nearMeshes[v], kit.nearMaterials[v], m) : null)
                     .filter((m): m is pc.MeshInstance => m !== null)
-                : [kit.instanced(kit.farMesh, kit.farMaterial, all)],
+                : perFar.map((m, v) => m.length ? kit.instanced(kit.farMeshes[v], kit.farMaterials[v], m) : null)
+                    .filter((m): m is pc.MeshInstance => m !== null),
             castShadows: shadows
         });
         entity.render!.customAabb = new pc.BoundingBox(
@@ -316,6 +336,14 @@ export class ResortForest {
         this.root.addChild(entity);
         return entity;
     }
+}
+
+// 0..1 smooth patchiness (two sizes of blotches, the same everywhere
+// every time): high in the clumps, low in the glades between them
+function clumpiness(x: number, z: number): number {
+    const a = Math.sin(x * 0.021 + Math.sin(z * 0.017) * 1.8) * Math.sin(z * 0.019 + Math.sin(x * 0.013) * 1.6);
+    const b = Math.sin(x * 0.067 + z * 0.031) * Math.sin(z * 0.071 - x * 0.027);
+    return Math.max(0, Math.min(1, 0.5 + 0.55 * a + 0.25 * b));
 }
 
 function distanceToSegment(x: number, z: number, a: Point, b: Point): number {

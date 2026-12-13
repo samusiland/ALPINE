@@ -47,5 +47,8 @@ export const world: World = {
     mapOpen: isPisteMapOpen,
     updateMap: updatePisteMap,
 
+    // A made-up mountain: height 0 (just below the start) is called 2400 m
+    altitudeOffset: 2400,
+
     devHelpers: { surfaceHeight, jumpRamps, pisteCenterX, liftGatePoint }
 };

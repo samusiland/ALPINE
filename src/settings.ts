@@ -29,7 +29,7 @@ export interface Settings {
     showControls: boolean;
     volume: number;           // sound volume, 0 = off, 1 = full
     musicVolume: number;      // background music volume, 0 = off, 1 = full
-    npcs: number;             // how many other skiers: 0 none .. 4 lots
+    npcs: number;             // how many other skiers: 0 none .. 6 peak season
 }
 
 const STORAGE_KEY = 'alpine.settings.v1';

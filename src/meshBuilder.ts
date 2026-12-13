@@ -450,6 +450,11 @@ export class MeshBuilder {
         return this.positions.length / 3;
     }
 
+    // The raw lists (for code that moves the points itself every frame)
+    get arrays() {
+        return { positions: this.positions, normals: this.normals, colors: this.colors, indices: this.indices };
+    }
+
     // Tangents tell the graphics card which way the texture runs across the
     // surface (needed for bumpy "normal map" textures like fabric)
     private tangents(): Float32Array {

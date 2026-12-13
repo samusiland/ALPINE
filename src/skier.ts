@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
-import { player, CRASH_DURATION } from './player';
-import { slopeAlong, headingFromFallLine, drawnLift } from './world/ground';
+import { player, CRASH_DURATION, SKIS_OFF_SWAP, SKIS_ON_SWAP } from './player';
+import { slopeAlong, headingFromFallLine, drawnLift, offPisteAmount } from './world/ground';
 import { MeshBuilder } from './meshBuilder';
 import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
 import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
@@ -479,6 +479,63 @@ let poleplantTimer = 0;
 let poleplantSide = 1;
 let lastSteering = 0;
 
+// ---------- TAKING THE SKIS OFF / PUTTING THEM ON ----------
+// Off: crouch, hands to the heel bindings, step out, pick the skis up,
+// stand with them upright in front, swing them onto the shoulder.
+// On: swing them down upright in front, crouch and lay them on the snow,
+// step into one binding then the other (a stomp each), stand up.
+function smoothStep(t: number) {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+}
+function between(t: number, from: number, to: number) {
+    return smoothStep((t - from) / (to - from));
+}
+
+// How far down (0 standing .. 1 deep crouch)
+function gearCrouch(): number {
+    const t = player.gearProgress;
+    if (player.gearChange === 'off') return between(t, 0, 0.3) * (1 - between(t, SKIS_OFF_SWAP + 0.02, 0.85));
+    if (player.gearChange === 'on') return 0.85 * between(t, 0.25, SKIS_ON_SWAP) * (1 - 0.7 * between(t, SKIS_ON_SWAP + 0.05, 0.62)) * (1 - between(t, 0.85, 1));
+    return 0;
+}
+
+// Where the hands are: 'reach' down to the boots, 'hold' the skis
+// upright in front, 'carry' on the shoulder, or 'ski' (normal)
+function gearHands(): 'reach' | 'hold' | 'carry' | 'ski' {
+    const t = player.gearProgress;
+    if (player.gearChange === 'off') return t < SKIS_OFF_SWAP ? 'reach' : t < 0.78 ? 'hold' : 'carry';
+    return t < 0.12 ? 'carry' : t < 0.3 ? 'hold' : t < SKIS_ON_SWAP + 0.08 ? 'reach' : 'ski';
+}
+
+// How high each foot is lifted (stepping out / stepping into a binding)
+function gearFootLift(side: number): number {
+    const t = player.gearProgress;
+    const bump = (from: number, to: number) => Math.sin(Math.PI * Math.max(0, Math.min(1, (t - from) / (to - from))));
+    if (player.gearChange === 'off') return (side < 0 ? bump(0.33, 0.45) : bump(0.43, 0.55)) * 0.05;
+    if (player.gearChange === 'on') return (side > 0 ? bump(0.56, 0.7) : bump(0.71, 0.85)) * 0.13;
+    return 0;
+}
+
+// The carried skis: on the shoulder, or upright in front (held by both
+// hands), in the spine's own space
+const CARRY_POSITION = new pc.Vec3();
+const CARRY_ANGLES = new pc.Vec3();
+function carriedPlacement(out: pc.Entity) {
+    const shoulder = [-SHOULDER_WIDTH - 0.03, SHOULDER_HEIGHT + 0.08, -0.05, 24, 0, -8];
+    // (upright in the world: undo the forward lean of the back it hangs from)
+    const upright = [-0.06, -0.12, 0.36, -88 - current.spine, 0, 0];
+    let k = 0;          // 0 on the shoulder .. 1 upright in front
+    const t = player.gearProgress;
+    if (player.gearChange === 'off') k = 1 - between(t, 0.75, 0.97);
+    else if (player.gearChange === 'on') k = between(t, 0.02, 0.28);
+    const v = shoulder.map((a, i) => a + (upright[i] - a) * k);
+    CARRY_POSITION.set(v[0], v[1], v[2]);
+    CARRY_ANGLES.set(v[3], v[4], v[5]);
+    out.setLocalPosition(CARRY_POSITION);
+    out.setLocalEulerAngles(CARRY_ANGLES.x, CARRY_ANGLES.y, CARRY_ANGLES.z);
+}
+
 function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: boolean, dt: number): Pose {
     const speedFactor = Math.min(1, player.speed / 20);
 
@@ -539,6 +596,31 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         if (player.grabbing) {
             pose = { ...pose, ankle: 44, thighBack: 86, spine: 48 };
         }
+    }
+
+    // Skis coming off or going on: crouching down to the bindings
+    if (player.gearChange) {
+        poleplantTimer = 0;
+        lastSteering = 0;
+        const c = gearCrouch();
+        return { ankle: 6 + 26 * c, thighBack: 6 + 70 * c, spine: 6 + 52 * c, armForward: 20, armOut: 10, elbow: 30, poleAngle: 10 };
+    }
+
+    // On foot: standing up straight in ski boots, a slight lean when
+    // jogging (the arms are set one by one below)
+    if (player.onFoot && !player.riding && !player.onCarpet) {
+        poleplantTimer = 0;
+        lastSteering = 0;
+        // (jogging: knees bent more to spring, leaning into it)
+        const jog = jogAmount();
+        return { ankle: 6 + 6 * jog, thighBack: 6 + 9 * jog, spine: 5 + 7 * jog, armForward: 8, armOut: 9, elbow: 22 + 40 * jog, poleAngle: 0 };
+    }
+
+    // Under the speed-flying wing: hanging in the harness, legs a little
+    // bent and together, hands up holding the brake toggles (the arms are
+    // set one by one below)
+    if (player.gliding) {
+        pose = { ankle: 12, thighBack: 30, spine: 6, armForward: 85, armOut: 20, elbow: 40, poleAngle: 0 };
     }
 
     // Landing: the knees absorb the impact
@@ -617,6 +699,23 @@ let headTurn = 0;            // head looks into the turn
 let bodyDrop = 0;            // legs absorbing bumps (metres)
 let lastGroundSpeed = 0;
 let idleTime = 0;
+let flyRoll = 0;             // swinging out under a banked wing
+let walkAmount = 0;          // 0 standing .. 1 walking (blends the steps in)
+let walkTwist = 0;           // shoulders turning against the hips with each step
+
+// 0 walking .. 1 jogging (from the speed)
+function jogAmount() {
+    return player.onFoot ? Math.min(1, Math.max(0, (player.speed - 1.6) / 1.4)) : 0;
+}
+let powderSink = 0;          // metres the skier sits down in deep powder
+let powderFloat = 0;         // 0..1 how much the skis are planing on top of it
+
+// How deep you sink into untracked powder (metres): up to the boots
+// standing still, floating up as you speed up; pressing into a turn
+// sinks you a bit more and you rise between turns (the powder rhythm)
+const SINK_STANDING = 0.32;
+const SINK_FLOATING = 0.1;
+const SINK_TURNING = 0.09;
 
 // 0 = standing, 1 = lying in the snow (falls quickly, gets up at the end)
 function crashPose(): number {
@@ -646,6 +745,8 @@ export function updateSkierModel(
     braking: boolean,
     hockeyStopping: boolean
 ) {
+    carrySkis(player.onFoot);
+    if (carried) carriedPlacement(carried);
     const crash = crashPose();
     const onSnow = !player.airborne && !player.riding;
 
@@ -664,7 +765,13 @@ export function updateSkierModel(
     flipOffset.sub2(BODY_MIDDLE, flipOffset);
     yawRotation.transformVector(flipOffset, flipOffset);
 
-    skier.setPosition(player.x + flipOffset.x, player.y + drawnLift(player.x, player.z) + crash * 0.12 + flipOffset.y, player.z + flipOffset.z);
+    const powder = onSnow && player.onRock < 0.5 ? offPisteAmount(player.x, player.z) : 0;
+    powderFloat = approach(powderFloat, 1 - Math.exp(-player.speed / 6), 2, dt);
+    const sinkTarget = powder * (SINK_FLOATING + (SINK_STANDING - SINK_FLOATING) * (1 - powderFloat)
+        + SINK_TURNING * Math.abs(steering) * powderFloat);
+    powderSink = approach(powderSink, sinkTarget, sinkTarget > powderSink ? 3 : 5, dt);
+
+    skier.setPosition(player.x + flipOffset.x, player.y + drawnLift(player.x, player.z) + crash * 0.12 + flipOffset.y - powderSink, player.z + flipOffset.z);
 
     // Lean into turns (smoothed so it doesn't snap)
     const leanSpeedFactor = Math.min(player.speed / 14, 1.5);
@@ -680,7 +787,9 @@ export function updateSkierModel(
     const targetPitch = player.riding ? 0 : onSnow ? -Math.atan(slope) * 180 / Math.PI : slopePitch * 0.98;
     slopePitch += (targetPitch - slopePitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
 
-    const roll = onSnow ? player.carvingLean + crash * 80 : 0;
+    // (under the wing the body swings out with the bank)
+    flyRoll = approach(flyRoll, player.gliding ? -player.glideBank * 0.9 : 0, 4, dt);
+    const roll = onSnow ? player.carvingLean + crash * 80 : flyRoll;
 
     yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation + slideStance, 0);
     pitchRotation.setFromEulerAngles(slopePitch, 0, 0);
@@ -702,7 +811,9 @@ export function updateSkierModel(
     // their own length.
     const skiRadians = (player.heading + hockeyTwist) * Math.PI / 180;
     const skiSlope = slopeAlong(player.x, player.z, Math.sin(skiRadians), Math.cos(skiRadians));
-    const targetSkiPitch = player.riding ? 0 : onSnow ? -Math.atan(skiSlope) * 180 / Math.PI : skiPitch * 0.98;
+    // (floating in powder the tips plane up out of the snow)
+    const tipsUp = 6 * powder * powderFloat;
+    const targetSkiPitch = player.riding ? 0 : onSnow ? -Math.atan(skiSlope) * 180 / Math.PI - tipsUp : skiPitch * 0.98;
     skiPitch += (targetSkiPitch - skiPitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
 
     // Angulation: skis tip further onto their edges than the upper body
@@ -740,18 +851,37 @@ export function updateSkierModel(
     const edgeTan = Math.tan(Math.max(-50, Math.min(50, edgeRoll)) * Math.PI / 180);
     const footLift = legs.map(leg => -leg.side * FOOT_SPACING * edgeTan);
 
+    // Walking: each foot steps forward in turn and lifts while it swings
+    walkAmount = approach(walkAmount, player.onFoot && !player.riding ? Math.min(1, player.speed / 0.6) : 0, 6, dt);
+    // Jogging is not fast walking: longer strides that land under the
+    // body and push off behind, the heel kicking up behind early in the
+    // swing, and a bounce (a moment with both feet off the snow), so the
+    // body is lowest as each foot lands and highest in between
+    const jog = jogAmount();
+    const stepLength = Math.min(0.34 + 0.03 * jog, 0.12 + player.speed * 0.09) * walkAmount;
+    const phase = player.walkCycle * Math.PI * 2;
+    const footZ = legs.map(leg => stepLength * Math.sin(phase + (leg.side > 0 ? 0 : Math.PI)) - 0.04 * jog * walkAmount);
+    legs.forEach((leg, i) => {
+        const swing = phase + (leg.side > 0 ? 0 : Math.PI) + 0.7 * jog;
+        footLift[i] += Math.max(0, Math.cos(swing)) * (0.09 + 0.13 * jog) * walkAmount;
+        if (player.gearChange) footLift[i] += gearFootLift(leg.side);
+    });
+    hipY -= jog * walkAmount * 0.03 * (1 - Math.cos(2 * phase)) / 2;     // (lowest as a foot lands in front)
+    walkTwist = 7 * jog * walkAmount * Math.sin(phase);
+
     // 3. If a leg can't reach the hips, the body sinks lower
-    for (const lift of footLift) {
+    footLift.forEach((lift, i) => {
         const ankleY = lift + ANKLE_HEIGHT;
-        const maxHeight = ankleY + Math.sqrt(Math.max(0, LEG_REACH * LEG_REACH - hipZ * hipZ));
+        const reachZ = hipZ - footZ[i];
+        const maxHeight = ankleY + Math.sqrt(Math.max(0, LEG_REACH * LEG_REACH - reachZ * reachZ));
         hipY = Math.min(hipY, maxHeight);
-    }
+    });
 
     // 4. Solve each leg's knee so the shin and thigh join the foot to the hips
     legs.forEach((leg, i) => {
         const ankleY = footLift[i] + ANKLE_HEIGHT;
         const dy = hipY - ankleY;
-        const dz = hipZ;
+        const dz = hipZ - footZ[i];          // (the hips, seen from this foot)
         const reach = Math.min(LEG_REACH, Math.hypot(dy, dz));
         const lineAngle = Math.atan2(dz, dy);
         const cosBend = (SHIN_LENGTH * SHIN_LENGTH + reach * reach - THIGH_LENGTH * THIGH_LENGTH) / (2 * SHIN_LENGTH * reach);
@@ -759,9 +889,9 @@ export function updateSkierModel(
 
         const kneePosY = ankleY + SHIN_LENGTH * Math.cos(shinAngle);
         const kneePosZ = SHIN_LENGTH * Math.sin(shinAngle);
-        const thighBack = Math.atan2(kneePosZ - hipZ, hipY - kneePosY);
+        const thighBack = Math.atan2(kneePosZ - dz, hipY - kneePosY);
 
-        leg.foot.setLocalPosition(leg.side * FOOT_SPACING, footLift[i], 0);
+        leg.foot.setLocalPosition(leg.side * FOOT_SPACING, footLift[i], footZ[i]);
         leg.ankle.setLocalEulerAngles(shinAngle * 180 / Math.PI, 0, 0);
         leg.knee.setLocalPosition(0, kneePosY - footLift[i], kneePosZ);
         leg.knee.setLocalEulerAngles(-thighBack * 180 / Math.PI, 0, 0);
@@ -779,7 +909,7 @@ export function updateSkierModel(
     upperTwist = approach(upperTwist, twistTarget, 4, dt);
 
     upperBody.setLocalPosition(0, hipY, hipZ);
-    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist, onSnow ? -player.carvingLean * 0.55 : 0);
+    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist + walkTwist, onSnow ? -player.carvingLean * 0.55 : 0);
 
     // Gentle breathing movement when standing still
     idleTime += dt;
@@ -805,6 +935,7 @@ export function updateSkierModel(
         let poleAngle = current.poleAngle;
         let elbow = current.elbow;
         let armOut = current.armOut + bodyDrop * 120;   // arms out for balance over bumps
+        let armSpread = 0;    // a raised arm swung out sideways (an arm pointing forward can't use armOut)
 
         // Grab: the right hand reaches down to the skis, the left arm out for style
         if (grabAmount > 0.01) {
@@ -830,8 +961,48 @@ export function updateSkierModel(
             poleAngle += (-12 - poleAngle) * plant;
         }
 
+        // Skis coming off or going on: hands down at the bindings, then
+        // both hands on the skis held upright in front
+        const hands = player.gearChange ? gearHands() : '';
+        if (hands === 'reach') {
+            armForward = 26; armOut = 6; elbow = 18; poleAngle = 30;
+        } else if (hands === 'hold') {
+            armForward = 38; armOut = 4 - arm.side * 6; elbow = 62; poleAngle = 0;
+        } else if (hands === 'carry' && arm.side < 0) {
+            armForward = 40; armOut = 2; elbow = 70; poleAngle = 0;
+        } else if (hands === 'carry') {
+            armForward = 8; elbow = 20;
+        } else if (hands === 'ski') {
+            // (back to the normal skiing arms)
+        } else if (player.onFoot && !player.riding) {
+        // On foot: the right hand holds the skis on the shoulder, the
+        // left arm swings with the steps
+            if (arm.side < 0) {
+                armForward = 40; armOut = 2; elbow = 70; poleAngle = 0;
+            } else {
+                const swing = Math.sin(player.walkCycle * Math.PI * 2 + Math.PI);
+                // (jogging: the elbow bends to ~90° and the arm pumps further)
+                const jog = jogAmount();
+                armForward = 8 + (22 + 20 * jog) * swing * walkAmount;
+                elbow = 18 + 14 * walkAmount + 58 * jog;
+            }
+        }
+
+        // Flying: each hand holds a brake toggle. Turning pulls the inside
+        // one down, S pulls both, the speed bar lets them right up.
+        if (player.gliding) {
+            const pull = Math.max(player.glideBrake, Math.max(0, Math.min(1, arm.side * player.glideBank / 40)));
+            // (hands wide, up by the lines just above the shoulders,
+            // not together in front of the face)
+            armForward = 85 + 15 * player.glideSpeedBar + (40 - 85) * pull;
+            armOut = 20 - 8 * pull;
+            armSpread = 42 - 18 * pull;
+            elbow = 40 + 35 * pull;
+            poleAngle = 0;
+        }
+
         // Negative pitch raises a hanging arm forwards
-        arm.shoulder.setLocalEulerAngles(-armForward, 0, arm.side * armOut);
+        arm.shoulder.setLocalEulerAngles(-armForward, arm.side * armSpread, arm.side * armOut);
         arm.elbow.setLocalEulerAngles(-elbow, 0, 0);
 
         // Point the pole so its tip ends up `poleAngle` behind vertical
@@ -845,12 +1016,84 @@ export function updateSkierModel(
 // outside. This hides the skis, bindings and poles (the gloved fists stay).
 const SKI_PARTS = ['Ski', 'Binding Plate', 'Binding', 'Heel Lever'];
 const POLE_PARTS = ['Grip', 'Pole Strap', 'Shaft', 'Basket', 'Tip'];
-let stowable: pc.Entity[] | null = null;
-let stowed = false;
+let skiParts: pc.Entity[] | null = null;
+let poleParts: pc.Entity[] | null = null;
+let carried: pc.Entity | null = null;
+let inCabin = false;           // skis in the cabin's rack
+let polesFlying = false;       // poles away under the speed-flying wing
+let walking = false;           // skis carried on the shoulder
+
+// Shows each thing in exactly one place: skis on the feet, on the
+// shoulder, or (in a cabin) nowhere
+function showGear() {
+    skiParts ??= skier.find(node => SKI_PARTS.includes(node.name)) as pc.Entity[];
+    poleParts ??= skier.find(node => POLE_PARTS.includes(node.name)) as pc.Entity[];
+    const skisOn = !inCabin && !walking;
+    for (const part of skiParts) part.enabled = skisOn;
+    for (const part of poleParts) part.enabled = skisOn && !polesFlying;
+    if (carried) carried.enabled = walking && !inCabin;
+}
 
 export function stowSkis(off: boolean) {
-    if (off === stowed) return;
-    stowed = off;
-    stowable ??= skier.find(node => SKI_PARTS.includes(node.name) || POLE_PARTS.includes(node.name)) as pc.Entity[];
-    for (const part of stowable) part.enabled = !off;
+    if (off === inCabin) return;
+    inCabin = off;
+    showGear();
+}
+
+// On foot (F): the skis and poles go up on the right shoulder
+export function carrySkis(on: boolean) {
+    if (on === walking) return;
+    walking = on;
+    carried ??= buildCarriedSkis();
+    showGear();
+}
+
+// The pair of skis with the poles clipped to them, resting on the right
+// shoulder: tips forward and down, tails up behind
+function buildCarriedSkis(): pc.Entity {
+    const holder = new pc.Entity('Carried Skis');
+    holder.setLocalPosition(-SHOULDER_WIDTH - 0.03, SHOULDER_HEIGHT + 0.08, -0.05);
+    holder.setLocalEulerAngles(24, 0, -8);
+    spine.addChild(holder);
+    shape(holder, 'Carried Ski Planks', skiMaterial, b => {
+        for (const side of [-1, 1]) {
+            b.addRoundedBox([side * 0.055, 0, 0], [0.095, 0.018, 1.62], 0.3);
+            // the tips curl up (here: away from the shoulder)
+            b.addRoundedBox([side * 0.055, 0.03, 0.84], [0.09, 0.016, 0.12], 0.4);
+        }
+    });
+    shape(holder, 'Carried Bindings', detailMaterial, b => {
+        for (const side of [-1, 1]) b.addRoundedBox([side * 0.055, 0.03, -0.05], [0.07, 0.05, 0.3], 0.3);
+    }, { shadows: false });
+    shape(holder, 'Carried Poles', poleMaterial, b => {
+        for (const side of [-1, 1]) b.addBeam([side * 0.03, -0.03, 0.55], [side * 0.03, -0.03, -0.62], 0.008);
+    });
+    holder.enabled = false;
+    return holder;
+}
+
+// ---------- SPEED FLYING ----------
+// Speed riders fly without poles: hidden while the wing is out
+export function showPoles(visible: boolean) {
+    if (visible !== polesFlying) return;
+    polesFlying = !visible;
+    showGear();
+}
+
+// Where the wing's risers clip onto the harness (side +1 = left), in the world
+const harnessLocal = new pc.Vec3();
+export function harnessPoint(side: number, out: pc.Vec3): pc.Vec3 {
+    harnessLocal.set(side * 0.2, 0.1, 0.02);
+    return pelvis.getWorldTransform().transformPoint(harnessLocal, out);
+}
+
+// The hip joint (the harness hangs on it)
+export function pelvisJoint(): pc.Entity {
+    return pelvis;
+}
+
+// Where a gloved fist is (the brake toggle sits in it), in the world
+export function handPoint(side: number, out: pc.Vec3): pc.Vec3 {
+    const arm = arms.find(a => a.side === side)!;
+    return out.copy(arm.pole.getPosition());
 }

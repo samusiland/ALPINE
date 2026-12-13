@@ -16,7 +16,7 @@ import { createBeltTexture } from '../liftTextures';
 import { addObstacle } from '../world/obstacles';
 import { slopeAlong } from '../world/ground';
 import { player } from '../player';
-import { showHint, showTrick } from '../hud';
+import { showHint, showTrick, setRideControls } from '../hud';
 import type { PlayerInput } from '../input';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -324,6 +324,7 @@ export class ResortCarpets {
             if (d < nearD) { nearD = d; near = carpet; }
         }
         if (!near) { this.setHint(''); return; }
+        if (player.onFoot) { this.setHint(`PUT YOUR SKIS ON (F) FOR THE ${near.name}`); return; }
         const canBoard = player.crashTimer <= 0 && player.speed < 8;
         const what = near.kind === 'carpet' ? 'SKI ONTO THE BELT' : 'SKI UP TO THE ROPE';
         this.setHint(canBoard ? `${near.name}: ${what} OR PRESS E` : `SLOW DOWN FOR THE ${near.name}`);
@@ -332,6 +333,7 @@ export class ResortCarpets {
 
     private getOn(carpet: Carpet) {
         this.ride = carpet;
+        setRideControls('carpet', carpet.kind === 'rope' ? 'ON THE ROPE TOW' : 'ON THE MAGIC CARPET');
         this.along = 0;
         player.onCarpet = true;
         player.chairWait = 9;           // (stand: don't sit down as on a chair's carpet)
