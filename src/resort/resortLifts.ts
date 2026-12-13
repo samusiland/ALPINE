@@ -33,6 +33,7 @@ import { createNetTexture, createBeltTexture } from '../liftTextures';
 import { addObstacle } from '../world/obstacles';
 import { slopeAlong } from '../world/ground';
 import { player } from '../player';
+import { stowSkis } from '../skier';
 import { showHint, showTrick, setFade } from '../hud';
 import { snapCamera } from '../camera';
 import type { PlayerInput } from '../input';
@@ -54,7 +55,7 @@ const MAX_TOWER_HEIGHT = 35;
 const MAX_CHAIR_SPAN = 320;         // longer gaps between towers get an extra tower
 const MAX_TBAR_SPAN = 160;
 const SAG = 0.02;                   // rope sag: this share of the span
-const STATION_LENGTH = 8;           // level rope through the station
+const STATION_LENGTH = 8;           // level rope through a chairlift or drag lift station
 const CHAIR_SPEED = 5;              // metres per second
 const TBAR_SPEED = 3;
 const TBAR_SPACING = 14;            // metres of cable between bars
@@ -65,6 +66,15 @@ const TBAR_LOAD_AT = 3;             // ...and where the T-bar does
 const CHAIR_UNLOAD = 3;             // metres before the top wheel: off the chair
 const TBAR_UNLOAD = 8;              // metres before the top wheel: let go of the bar
 const BOARDING_DISTANCE = 9;        // how close to the loading spot you must be
+
+const GONDOLA_ROPE_HEIGHT = 3.35;   // rope above the station floor (cabin floor just above it)
+const GONDOLA_SPACING = 60;         // metres of rope between cabins
+const TRAM_ROPE_HEIGHT = 6.4;
+const TRAM_STOP = 10;               // where a cable car cabin stops in the station
+const TRAM_SPEED = 8;               // average speed of a cable car trip (m/s)
+const TRAM_DWELL = 12;
+const DOOR_HALF = 1.6;               // half the width of a station's doorway
+const DOOR_HEIGHT = 2.7;              // seconds a cabin waits in the station
 
 // The access area at a chairlift's bottom station (as on the classic
 // mountain): a funnel of orange safety netting, access gates, and a
@@ -92,7 +102,8 @@ interface Access {
 
 interface NetSegment { ax: number; az: number; bx: number; bz: number }
 
-const VISIBLE_DISTANCE = 3500;      // chairs further away than this are not drawn or moved
+const VISIBLE_DISTANCE = 1000;      // chairs/cabins further away than this are not drawn
+const CELL = 400;                   // towers and stations are grouped in squares this big
 
 // The chairs hang on the outside of the rope (local -x is the outside:
 // the up rope is on the right of the way up, as the ride camera expects)
@@ -101,6 +112,13 @@ const CHAIR_CENTRE = OUTSIDE * 0.35;
 const SEAT_TOP = -HANGER_LENGTH + 0.045;
 // where your feet go on a chair (in the chair's space)
 const RIDER_POSITION = new pc.Vec3(CHAIR_CENTRE + 0.275, SEAT_TOP + 0.09 - 0.614, 0.2);
+// ...in a gondola cabin (it hangs to the outside of the rope too)
+const CABIN_CENTRE = OUTSIDE * 1.2;
+const CABIN_FLOOR = -3.25;
+const GONDOLA_RIDER = new pc.Vec3(CABIN_CENTRE + 0.4, CABIN_FLOOR, -0.62);
+// ...and in a cable car cabin (hanging right under its track ropes)
+const TRAM_FLOOR = -6.3;
+const TRAM_RIDER = new pc.Vec3(0.6, TRAM_FLOOR, -2.03);
 
 // Colours
 const STEEL: RGB = [150, 155, 158];
@@ -116,7 +134,62 @@ const ROOF: RGB = [70, 72, 76];
 // Fade for skipping a ride
 const FADE_OUT = 0.6, BLACK = 0.5, FADE_IN = 0.8;
 
-type Kind = 'chair' | 'tbar' | 'platter';
+type Kind = 'chair' | 'tbar' | 'platter' | 'gondola' | 'tram';
+
+// What differs between the kinds of lift
+interface Spec {
+    typeName: string;
+    gauge: number;              // metres between the up and down rope
+    loadAt: number;             // where you get on (metres from the bottom wheel)
+    unload: number;             // where you get off (metres before the top wheel)
+    stationHeight: number;      // rope above the station floor
+    towerHeight: number;        // usual tower height (raised where needed)
+    maxHeight: number;          // tallest tower allowed
+    clearance: number;          // rope at least this high over the snow
+    maxSpan: number;            // longer gaps between map towers get an extra tower
+    minSpan: number;            // gaps shorter than this get taller towers instead
+    room: number;               // an added tower stays this far from the others
+    towerRadius: number;
+    speed: number;              // metres per second
+    seated: boolean;            // ride sitting (chair, cabin) or standing on skis (drag lift)
+    enclosed: boolean;          // a station building you walk into (gondola, cable car)
+    stationLength: number;      // the rope is level this far into the line (where you get on)
+}
+
+const SPECS: Record<Kind, Spec> = {
+    chair: {
+        typeName: 'CHAIRLIFT', gauge: CHAIR_GAUGE, loadAt: CHAIR_LOAD_AT, unload: CHAIR_UNLOAD,
+        stationHeight: STATION_ROPE_HEIGHT, towerHeight: CHAIR_TOWER_HEIGHT, maxHeight: MAX_TOWER_HEIGHT,
+        clearance: CHAIR_CLEARANCE, maxSpan: MAX_CHAIR_SPAN, minSpan: 90, room: 12, towerRadius: 0.38,
+        speed: CHAIR_SPEED, seated: true, enclosed: false, stationLength: STATION_LENGTH
+    },
+    tbar: {
+        typeName: 'T-BAR', gauge: TBAR_GAUGE, loadAt: TBAR_LOAD_AT, unload: TBAR_UNLOAD,
+        stationHeight: TBAR_STATION_HEIGHT, towerHeight: TBAR_TOWER_HEIGHT, maxHeight: 12,
+        clearance: TBAR_CLEARANCE, maxSpan: MAX_TBAR_SPAN, minSpan: 35, room: 8, towerRadius: 0.17,
+        speed: TBAR_SPEED, seated: false, enclosed: false, stationLength: STATION_LENGTH
+    },
+    platter: {
+        typeName: 'PLATTER LIFT', gauge: TBAR_GAUGE, loadAt: TBAR_LOAD_AT, unload: TBAR_UNLOAD,
+        stationHeight: TBAR_STATION_HEIGHT, towerHeight: TBAR_TOWER_HEIGHT, maxHeight: 12,
+        clearance: TBAR_CLEARANCE, maxSpan: MAX_TBAR_SPAN, minSpan: 35, room: 8, towerRadius: 0.17,
+        speed: TBAR_SPEED, seated: false, enclosed: false, stationLength: STATION_LENGTH
+    },
+    // a loop of small cabins (8 seats), like a chairlift with walls
+    gondola: {
+        typeName: 'GONDOLA', gauge: 5.6, loadAt: 7, unload: 4,
+        stationHeight: GONDOLA_ROPE_HEIGHT, towerHeight: 16, maxHeight: 50,
+        clearance: 10, maxSpan: 420, minSpan: 140, room: 20, towerRadius: 0.55,
+        speed: 6, seated: true, enclosed: true, stationLength: 12
+    },
+    // a cable car: two big cabins shuttling up and down, passing in the middle
+    tram: {
+        typeName: 'CABLE CAR', gauge: 8, loadAt: TRAM_STOP, unload: TRAM_STOP,
+        stationHeight: TRAM_ROPE_HEIGHT, towerHeight: 40, maxHeight: 130,
+        clearance: 28, maxSpan: 4000, minSpan: 700, room: 120, towerRadius: 1.5,
+        speed: TRAM_SPEED, seated: true, enclosed: true, stationLength: TRAM_STOP + 4
+    }
+};
 
 interface Support { a: number; y: number; tower: boolean }
 
@@ -137,13 +210,16 @@ class LiftLine {
     readonly spacing: number;
     readonly count: number;
     readonly seats: number;
+    readonly bubble: boolean;           // chairs with a plastic weather cover
     readonly loadAt: number;
+    readonly spec: Spec;
     travel = Math.random() * 1000;  // how far the rope has moved (metres)
 
     // drawing the chairs/bars
     matrices!: Float32Array;
     buffer!: pc.VertexBuffer;
     movers!: pc.Entity;
+    cabins: pc.Entity[] = [];       // a cable car's two cabins
     // the middle of the line (to know when it is near the camera)
     readonly midX: number; readonly midZ: number;
 
@@ -169,22 +245,25 @@ class LiftLine {
         this.midX = (bx + tx) / 2;
         this.midZ = (bz + tz) / 2;
 
-        const typeName = kind === 'chair' ? 'CHAIRLIFT' : kind === 'tbar' ? 'T-BAR' : 'PLATTER LIFT';
-        this.name = lift.name ? `${lift.name.toUpperCase()} ${typeName}` : typeName;
-        this.gauge = kind === 'chair' ? CHAIR_GAUGE : TBAR_GAUGE;
-        this.loadAt = kind === 'chair' ? CHAIR_LOAD_AT : TBAR_LOAD_AT;
-        this.seats = kind === 'chair' ? (lift.occupancy >= 2 ? Math.min(8, lift.occupancy) : 4) : 1;
-        this.speed = kind === 'chair' ? CHAIR_SPEED : TBAR_SPEED;
-        this.spacing = kind === 'chair' ? Math.max(14, this.seats * 7) : TBAR_SPACING;
+        const spec = SPECS[kind];
+        this.spec = spec;
+        this.name = lift.name ? `${lift.name.toUpperCase()} ${spec.typeName}` : spec.typeName;
+        this.gauge = spec.gauge;
+        this.loadAt = spec.loadAt;
+        this.seats = kind === 'chair' || kind === 'gondola' ? (lift.occupancy >= 2 ? Math.min(8, lift.occupancy) : 4) : 1;
+        // (as mapped; where the map doesn't say, the big modern chairs have them)
+        this.bubble = kind === 'chair' && (lift.bubble ?? this.seats >= 6);
+        this.speed = spec.speed;
+        this.spacing = kind === 'chair' ? Math.max(14, this.seats * 7) : kind === 'gondola' ? GONDOLA_SPACING : TBAR_SPACING;
         this.loop = 2 * this.length + Math.PI * this.gauge;
-        this.count = Math.max(1, Math.floor(this.loop / this.spacing));
+        this.count = kind === 'tram' ? 2 : Math.max(1, Math.floor(this.loop / this.spacing));
 
         // The towers on the map, measured along the line
         const towerAt: number[] = [];
         points.forEach(([x, z], i) => {
             if (!towers[i]) return;
             const a = (x - bx) * this.dirX + (z - bz) * this.dirZ;
-            if (a > STATION_LENGTH + 6 && a < this.length - STATION_LENGTH - 6) towerAt.push(a);
+            if (a > spec.stationLength + 6 && a < this.length - spec.stationLength - 6) towerAt.push(a);
         });
         this.planSupports(ground, towerAt);
     }
@@ -202,20 +281,18 @@ class LiftLine {
 
     private planSupports(ground: ResortGround, towerAt: number[]) {
         const L = this.length;
-        const stationHeight = this.kind === 'chair' ? STATION_ROPE_HEIGHT : TBAR_STATION_HEIGHT;
-        const towerHeight = this.kind === 'chair' ? CHAIR_TOWER_HEIGHT : TBAR_TOWER_HEIGHT;
-        const clearance = this.kind === 'chair' ? CHAIR_CLEARANCE : TBAR_CLEARANCE;
-        const maxSpan = this.kind === 'chair' ? MAX_CHAIR_SPAN : MAX_TBAR_SPAN;
+        const { stationHeight, towerHeight, clearance, maxSpan, minSpan, maxHeight, room } = this.spec;
+        const stationLength = this.spec.stationLength;
 
         // Stations: the rope is level from the wheel to the station's end
         const bottomY = this.groundAt(ground, this.loadAt) + stationHeight;
         const topY = this.groundAt(ground, L - this.loadAt) + stationHeight;
         const list: Support[] = [
             { a: 0, y: bottomY, tower: false },
-            { a: STATION_LENGTH, y: Math.max(bottomY, this.groundAt(ground, STATION_LENGTH) + stationHeight), tower: false }
+            { a: stationLength, y: Math.max(bottomY, this.groundAt(ground, stationLength) + stationHeight), tower: false }
         ];
         // towers, with extra ones where the map has long gaps
-        const stops = [STATION_LENGTH, ...towerAt.sort((p, q) => p - q), L - STATION_LENGTH];
+        const stops = [stationLength, ...towerAt.sort((p, q) => p - q), L - stationLength];
         for (let i = 1; i < stops.length; i++) {
             const from = stops[i - 1], to = stops[i];
             const extra = Math.ceil((to - from) / maxSpan) - 1;
@@ -225,7 +302,7 @@ class LiftLine {
             }
             if (i < stops.length - 1) list.push({ a: to, y: this.groundAt(ground, to) + towerHeight, tower: true });
         }
-        list.push({ a: L - STATION_LENGTH, y: Math.max(topY, this.groundAt(ground, L - STATION_LENGTH) + stationHeight), tower: false });
+        list.push({ a: L - stationLength, y: Math.max(topY, this.groundAt(ground, L - stationLength) + stationHeight), tower: false });
         list.push({ a: L, y: topY, tower: false });
         list.sort((p, q) => p.a - q.a);
         this.supports = list;
@@ -233,8 +310,6 @@ class LiftLine {
         // Make sure the rope clears the snow everywhere. Where it doesn't,
         // a long gap gets an extra tower at its worst point; a short gap
         // gets taller towers. (T-bars stay low: the bar has to reach you.)
-        const minSpan = this.kind === 'chair' ? 90 : 35;
-        const maxHeight = this.kind === 'chair' ? MAX_TOWER_HEIGHT : 12;
         for (let round = 0; round < 60; round++) {
             let changed = false;
             for (let i = 1; i < list.length && !changed; i++) {
@@ -242,7 +317,7 @@ class LiftLine {
                 let worst = 0, worstAt = 0;
                 for (let a = s0.a + 3; a < s1.a - 1; a += 4) {
                     // (near a station the rope comes down to the station's height)
-                    const fromEnd = Math.min(a, L - a) - STATION_LENGTH;
+                    const fromEnd = Math.min(a, L - a) - stationLength;
                     const need = Math.min(clearance, stationHeight + Math.max(0, fromEnd) * 0.08);
                     const short = need - (this.ropeY(a) - this.groundAt(ground, a));
                     if (short > worst) { worst = short; worstAt = a; }
@@ -250,7 +325,6 @@ class LiftLine {
                 if (worst <= 0.05) continue;
                 // (a new tower may go close to a station: real lifts often have one
                 // just outside, where the ground rises)
-                const room = this.kind === 'chair' ? 12 : 8;
                 const longSpan = s1.a - s0.a > minSpan || !s0.tower || !s1.tower;
                 if (longSpan && worstAt - s0.a > room && s1.a - worstAt > room) {
                     list.splice(i, 0, { a: worstAt, y: this.groundAt(ground, worstAt) + towerHeight, tower: true });
@@ -282,6 +356,39 @@ class LiftLine {
             }
         }
         return s[s.length - 1].y;
+    }
+
+    // ---------- CABLE CAR TIMING ----------
+    // `travel` is a clock (seconds). Cabin 0 waits at the bottom, rides
+    // up, waits at the top, rides down; cabin 1 always does the opposite.
+
+    get tramTrip(): number { return (this.length - 2 * TRAM_STOP) / TRAM_SPEED; }
+    get tramPeriod(): number { return 2 * (TRAM_DWELL + this.tramTrip); }
+
+    // where along the line a cabin is at time t
+    tramAt(cabin: number, t: number): number {
+        const T = this.tramTrip, P = this.tramPeriod;
+        const low = TRAM_STOP, high = this.length - TRAM_STOP;
+        let u = ((t % P) + P) % P;
+        let a: number;
+        // (cosine easing: speeds up gently, slows down into the station)
+        if (u < TRAM_DWELL) a = low;
+        else if ((u -= TRAM_DWELL) < T) a = low + (high - low) * (0.5 - 0.5 * Math.cos(Math.PI * u / T));
+        else if ((u -= T) < TRAM_DWELL) a = high;
+        else { u -= TRAM_DWELL; a = high - (high - low) * (0.5 - 0.5 * Math.cos(Math.PI * u / T)); }
+        return cabin === 0 ? a : low + high - a;
+    }
+
+    // seconds from time t until a cabin next starts waiting at the bottom
+    // (0 if it is waiting there now) or at the top
+    tramUntil(cabin: number, t: number, top: boolean): number {
+        const T = this.tramTrip, P = this.tramPeriod;
+        // cabin 0 waits at the bottom from 0, at the top from DWELL + T
+        let start = top ? TRAM_DWELL + T : 0;
+        if (cabin === 1) start = (start + TRAM_DWELL + T) % P;
+        const u = ((t % P) + P) % P;
+        const since = ((u - start) % P + P) % P;
+        return since < TRAM_DWELL ? 0 : P - since;
     }
 
     // A point of the rope loop, `s` metres round from the bottom wheel:
@@ -340,8 +447,9 @@ function buildTower(b: MeshBuilder, line: LiftLine, support: Support, ground: Re
     const { x, z } = line.at(support.a, 0);
     const foot = ground.surfaceHeight(x, z) - 0.6;
     const top = support.y;
-    const chair = line.kind === 'chair';
-    const radius = chair ? 0.38 : 0.17;
+    if (line.kind === 'tram') { buildLatticeTower(b, line, support, foot); return; }
+    const chair = line.spec.seated;           // (chairlifts and gondolas: big towers)
+    const radius = line.spec.towerRadius;
     // concrete foundation, tapered steel column, crossarm, rope wheels
     if (chair) b.addCylinder(x, foot - 0.4, z, 0.95, 1.1, 10, CONCRETE);
     b.addBeam([x, foot, z], [x, top - (chair ? 0.85 : 0.45), z], radius, STEEL, 10);
@@ -369,8 +477,137 @@ function buildTower(b: MeshBuilder, line: LiftLine, support: Support, ground: Re
     addObstacle(x, z, radius + 0.15, 'A LIFT TOWER');
 }
 
+// A cable car's tower: a tall steel lattice, wide at the foot
+function buildLatticeTower(b: MeshBuilder, line: LiftLine, support: Support, foot: number) {
+    const half = line.gauge / 2;
+    const top = support.y;
+    const height = top - foot;
+    const baseHalf = Math.max(3, height * 0.12), topHalf = 1.4;
+    // the corners at a height (across, along)
+    const corner = (h: number, sx: number, sz: number): Vec3Tuple => {
+        const w = baseHalf + (topHalf - baseHalf) * (h / height);
+        const p = line.at(support.a + sz * w, sx * w);
+        return [p.x, foot + h, p.z];
+    };
+    const legs: [number, number][] = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (const [sx, sz] of legs) b.addBeam(corner(0, sx, sz), corner(height - 2, sx, sz), 0.28, STEEL, 6);
+    // cross braces every few metres
+    const levels = Math.max(2, Math.round(height / 8));
+    for (let k = 0; k <= levels; k++) {
+        const h0 = (height - 2) * k / levels, h1 = (height - 2) * Math.min(levels, k + 1) / levels;
+        for (let i = 0; i < 4; i++) {
+            const [ax, az] = legs[i], [bx, bz] = legs[(i + 1) % 4];
+            b.addBeam(corner(h0, ax, az), corner(h0, bx, bz), 0.1, STEEL, 4);
+            if (k < levels) b.addBeam(corner(h0, ax, az), corner(h1, bx, bz), 0.07, STEEL, 4);
+        }
+    }
+    // the head: a wide beam with saddles for the track ropes
+    const l = line.at(support.a, -half - 2), r = line.at(support.a, half + 2);
+    b.addBeam([l.x, top - 1.6, l.z], [r.x, top - 1.6, r.z], 0.6, STEEL, 8);
+    for (const side of [-half, half]) {
+        const p = line.at(support.a, side);
+        placed(b, p.x, top - 0.6, p.z, line.heading, () => {
+            b.addRoundedBox([0, 0, 0], [1.4, 0.9, 7], 0.2, DARK);
+            b.addRoundedBox([0, 0.5, 0], [1.2, 0.2, 6.6], 0.3, YELLOW);
+        });
+    }
+    for (const [sx, sz] of legs) {
+        const p = corner(0, sx, sz);
+        addObstacle(p[0], p[2], 0.6, 'A CABLE CAR TOWER');
+    }
+}
+
+// A gondola or cable car station: a building you walk into, with the
+// bullwheel inside and an opening where the rope goes out
+function buildTerminal(b: MeshBuilder, line: LiftLine, top: boolean, ground: ResortGround) {
+    const half = line.gauge / 2;
+    const tram = line.kind === 'tram';
+    const a = top ? line.length : 0;
+    const inward = top ? -1 : 1;
+    const ropeY = line.ropeY(a);
+    const floorY = ropeY - line.spec.stationHeight;
+    const width = line.gauge + (tram ? 11 : 7);
+    const back = tram ? 9 : 6;                          // behind the wheel
+    const front = line.loadAt + (tram ? 9 : 7);         // towards the other station
+    const length = back + front;
+    const roofY = ropeY + (tram ? 5 : 3);
+    const height = roofY - floorY;
+    const mid = line.at(a + inward * (front - back) / 2, 0);
+    const box = (along: number, side: number, y: number, size: Vec3Tuple, color: RGB) => {
+        const p = line.at(a + inward * along, side);
+        placed(b, p.x, y, p.z, line.heading, () => b.addRoundedBox([0, 0, 0], size, 0.04, color));
+    };
+
+    // floor slab on a concrete plinth (down into the slope)
+    const lowest = Math.min(
+        ground.surfaceHeight(line.at(a - inward * back, -width / 2).x, line.at(a - inward * back, -width / 2).z),
+        ground.surfaceHeight(line.at(a + inward * front, width / 2).x, line.at(a + inward * front, width / 2).z),
+        floorY) - 1;
+    placed(b, mid.x, (floorY + lowest) / 2, mid.z, line.heading, () =>
+        b.addRoundedBox([0, 0, 0], [width, floorY - lowest, length], 0.02, CONCRETE));
+    // the bullwheel
+    const centre = line.at(a, 0);
+    b.addCylinder(centre.x, ropeY - 0.2, centre.z, half + 0.15, 0.4, 32, DARK);
+    b.addCylinder(centre.x, ropeY - 0.25, centre.z, half - 0.3, 0.5, 32, STEEL);
+    b.addBeam([centre.x, floorY, centre.z], [centre.x, ropeY - 0.25, centre.z], 0.5, STEEL, 10);
+    // walls: concrete below, a band of windows, wood above; open at the front
+    // (the right-hand wall has a doorway in it: the way in at the bottom,
+    // the way out at the top)
+    const wall = (from: number, to: number, side: number) => {
+        const middle = (from + to) / 2, long = to - from;
+        box(middle, side * width / 2, floorY + 1.0, [0.35, 2.0, long], CONCRETE);
+        box(middle, side * width / 2, floorY + 2.75, [0.3, 1.5, long], GLASS);
+        box(middle, side * width / 2, (floorY + 3.5 + roofY) / 2, [0.35, roofY - floorY - 3.5, long], tram ? CONCRETE : WOOD);
+    };
+    wall(-back, front, -1);
+    wall(-back, line.loadAt - DOOR_HALF, 1);
+    wall(line.loadAt + DOOR_HALF, front, 1);
+    box(line.loadAt, width / 2, (floorY + DOOR_HEIGHT + roofY) / 2, [0.35, roofY - floorY - DOOR_HEIGHT, DOOR_HALF * 2], tram ? CONCRETE : WOOD);
+    box(-back, 0, floorY + height / 2, [width, height, 0.35], tram ? CONCRETE : WOOD);
+    // over the opening at the front, and the roof
+    box(front, 0, (ropeY + 1.2 + roofY) / 2, [width, roofY - ropeY - 1.2, 0.35], tram ? CONCRETE : WOOD);
+    placed(b, mid.x, roofY + 0.2, mid.z, line.heading, () => {
+        b.addRoundedBox([0, 0, 0], [width + 1.2, 0.4, length + 1.2], 0.1, ROOF);
+    });
+    // the doorway's dark steel frame, and a ramp up to the floor
+    for (const end of [-1, 1]) box(line.loadAt + end * DOOR_HALF, width / 2 + 0.05, floorY + DOOR_HEIGHT / 2, [0.45, DOOR_HEIGHT, 0.14], DARK);
+    const doorstep = line.at(a + inward * line.loadAt, width / 2 + 1.6);
+    const snow = ground.surfaceHeight(doorstep.x, doorstep.z);
+    if (snow < floorY) {
+        placed(b, doorstep.x, (snow + floorY) / 2 - 0.1, doorstep.z, line.heading, () =>
+            b.addRoundedBox([0, 0, 0], [3, floorY - snow + 0.2, DOOR_HALF * 2], 0.02, CONCRETE));
+    }
+    // the walls block skiers (in a line of circles), except in the doorway
+    for (let along = -back; along <= front; along += 1.5) {
+        for (const side of [-1, 1]) {
+            if (side > 0 && Math.abs(along - line.loadAt) < DOOR_HALF + 0.7) continue;
+            const p = line.at(a + inward * along, side * width / 2);
+            addObstacle(p.x, p.z, 0.8, 'THE LIFT STATION');
+        }
+    }
+    for (let side = -width / 2; side <= width / 2; side += 1.5) {
+        const p = line.at(a - inward * back, side);
+        addObstacle(p.x, p.z, 0.8, 'THE LIFT STATION');
+    }
+}
+
+// Where a chairlift's skiers come in at the bottom (the carpet, the
+// gates and the net funnel, on the up-rope side)
+function inLoadingArea(line: LiftLine, x: number, z: number): boolean {
+    if (line.kind !== 'chair') return false;
+    const dx = x - line.bx, dz = z - line.bz;
+    const along = dx * line.dirX + dz * line.dirZ;
+    const out = dx * line.rightX + dz * line.rightZ;
+    return along > -1 && along < STATION_LENGTH + 3 && out > line.gauge / 2 - 1.5 && out < 28;
+}
+
+// Set while the lifts are built: false where a station part would stand
+// in another lift's way in (two lifts sharing one station)
+let stationIsClear: (x: number, z: number, own: LiftLine) => boolean = () => true;
+
 // A station at one end of the line (a = 0 bottom, a = length top)
 function buildStation(b: MeshBuilder, line: LiftLine, top: boolean, ground: ResortGround) {
+    if (line.spec.enclosed) { buildTerminal(b, line, top, ground); return; }
     const half = line.gauge / 2;
     const a = top ? line.length : 0;
     const inward = top ? -1 : 1;              // towards the other station
@@ -401,6 +638,7 @@ function buildStation(b: MeshBuilder, line: LiftLine, top: boolean, ground: Reso
         for (const side of [-1, 1]) {
             for (const along of [-1, STATION_LENGTH + 1.5]) {   // (clear of the gates and the carpet)
                 const p = line.at(a + inward * along, side * (half + 1.6));
+                if (!stationIsClear(p.x, p.z, line)) continue;
                 const g = ground.surfaceHeight(p.x, p.z);
                 b.addBeam([p.x, g - 0.5, p.z], [p.x, roofY, p.z], 0.12, STEEL, 6);
                 addObstacle(p.x, p.z, 0.25, 'THE LIFT STATION');
@@ -415,7 +653,9 @@ function buildStation(b: MeshBuilder, line: LiftLine, top: boolean, ground: Reso
     }
 
     // the lift operator's hut, behind the wheel on the outside
-    const hut = line.at(a - inward * 5, half + 2.5);
+    // (a drag lift's is on the other side: its entrance corridor is on this one)
+    const hut = line.at(a - inward * 5, (line.kind === 'chair' ? 1 : -1) * (half + 2.5));
+    if (!stationIsClear(hut.x, hut.z, line)) return;
     const hutY = ground.surfaceHeight(hut.x, hut.z);
     placed(b, hut.x, hutY, hut.z, line.heading, () => {
         b.addRoundedBox([0, 0.9, 0], [2.6, 2.4, 2.6], 0.05, WOOD);
@@ -425,25 +665,215 @@ function buildStation(b: MeshBuilder, line: LiftLine, top: boolean, ground: Reso
     addObstacle(hut.x, hut.z, 1.6, 'THE LIFT HUT');
 }
 
-// A chair, hanging from its grip (at 0,0,0), facing +z
-function buildChair(b: MeshBuilder, seats: number) {
+// A chair, hanging from its grip (at 0,0,0), facing +z. Like a modern
+// detachable chair: a grip housing on the rope, one hanger tube curving
+// down behind the backs, padded seats and backs for each person, a
+// coloured moulded shell behind them, armrests and a footrest bar.
+// `bubbleRim`: also draws an open bubble's frame (the see-through shell
+// itself goes in a mesh of its own).
+function buildChair(b: MeshBuilder, seats: number, withBar = true, bubbleRim = false) {
     const cx = CHAIR_CENTRE;
     const width = seats * 0.5 + 0.2;
-    b.addRoundedBox([0, 0.06, 0], [0.16, 0.22, 0.55], 0.3, DARK);
-    b.addTube([[0, 0, 0], [cx, -0.3, 0], [cx, -1.45, 0], [cx, -1.75, -0.42]], 0.045, 8, STEEL);
-    b.addBeam([cx - width / 2, -1.75, -0.42], [cx + width / 2, -1.75, -0.42], 0.035, STEEL);
+    const half = width / 2;
+    // the grip: a housing on the rope with its rollers, and the hanger
+    b.addRoundedBox([0, 0.1, 0], [0.24, 0.3, 0.86], 0.45, DARK);
+    b.addRoundedBox([0, 0.27, 0], [0.2, 0.06, 0.7], 0.5, STEEL);
+    for (const z of [-0.3, 0.3]) b.addEllipsoid([-0.13, 0.02, z], [0.03, 0.07, 0.07], { sides: 10, stacks: 5, color: DARK });
+    b.addTube([[0, -0.02, 0], [cx * 0.45, -0.12, 0], [cx * 0.85, -0.38, 0], [cx, -0.75, -0.04],
+        [cx, -1.25, -0.2], [cx, -1.62, -0.52], [cx, -1.95, -0.6], [cx, -2.3, -0.55]], 0.055, 10, STEEL);
+    // the frame: a beam behind the backs and one under the seats, with
+    // the side frames curving round into the armrests
+    b.addBeam([cx - half, -1.78, -0.52], [cx + half, -1.78, -0.52], 0.04, STEEL, 8);
+    b.addBeam([cx - half, -2.47, -0.12], [cx + half, -2.47, -0.12], 0.05, DARK, 8);
     for (const end of [-1, 1]) {
-        const x = cx + end * width / 2;
-        b.addTube([[x, -1.75, -0.42], [x, -2.42, -0.36], [x, -2.42, 0.3]], 0.03, 6, STEEL);
-        b.addBeam([x, -1.75, -0.42], [x, -1.25, -0.02], 0.028, STEEL, 6);     // safety bar (up)
-        b.addBeam([x, -2.1, -0.36], [x, -2.1, 0.22], 0.03, DARK, 6);          // armrest
+        const x = cx + end * half;
+        b.addTube([[x, -1.78, -0.52], [x, -2.2, -0.47], [x, -2.47, -0.36], [x, -2.47, 0.22], [x, -2.38, 0.3]], 0.032, 8, STEEL);
+        // armrest with a padded top
+        b.addTube([[x, -2.47, 0.12], [x, -2.15, 0.1], [x, -2.1, -0.05], [x, -2.12, -0.4]], 0.026, 6, STEEL);
+        b.addRoundedBox([x, -2.09, -0.12], [0.07, 0.05, 0.36], 0.5, SEAT);
+        // the hub the bubble turns on
+        b.addEllipsoid([x + end * 0.04, BUBBLE_PIVOT_Y, BUBBLE_PIVOT_Z], [0.04, 0.09, 0.09], { sides: 10, stacks: 6, color: DARK });
     }
-    b.addBeam([cx - width / 2, -1.25, -0.02], [cx + width / 2, -1.25, -0.02], 0.028, STEEL, 6);
-    b.addRoundedBox([cx, -HANGER_LENGTH, -0.02], [width - 0.04, 0.09, 0.56], 0.35, SEAT);
-    b.transform = new pc.Mat4().setTRS(new pc.Vec3(cx, -2.06, -0.39), new pc.Quat().setFromEulerAngles(-12, 0, 0), pc.Vec3.ONE);
-    b.addRoundedBox([0, 0, 0], [width - 0.04, 0.6, 0.07], 0.35, SEAT);
-    b.addRoundedBox([0, 0.02, -0.05], [width, 0.66, 0.03], 0.3, RED);
+    // a seat and a back cushion for each person
+    for (let i = 0; i < seats; i++) {
+        const x = cx - half + 0.1 + 0.25 + i * 0.5;
+        b.addRoundedBox([x, -2.4, -0.02], [0.46, 0.1, 0.54], 0.55, SEAT);              // seat (a little higher at the front)
+        b.addRoundedBox([x, -2.36, 0.2], [0.44, 0.05, 0.1], 0.7, SEAT);
+        b.transform = new pc.Mat4().setTRS(new pc.Vec3(x, -2.06, -0.4), new pc.Quat().setFromEulerAngles(-12, 0, 0), pc.Vec3.ONE);
+        b.addRoundedBox([0, 0, 0], [0.44, 0.58, 0.08], 0.55, SEAT);                      // back
+        b.addRoundedBox([0, -0.18, 0.04], [0.4, 0.14, 0.05], 0.7, SEAT);               // (lumbar roll)
+        b.transform = null;
+    }
+    // the moulded shell behind the backs, in the lift's colour
+    b.transform = new pc.Mat4().setTRS(new pc.Vec3(cx, -2.08, -0.47), new pc.Quat().setFromEulerAngles(-12, 0, 0), pc.Vec3.ONE);
+    b.addRoundedBox([0, 0, 0], [width - 0.02, 0.7, 0.05], 0.6, RED);
     b.transform = null;
+    b.addRoundedBox([cx, -2.5, -0.05], [width - 0.04, 0.05, 0.6], 0.5, RED);          // under the seats
+    if (withBar) {
+        // the safety bar, swung up (an empty chair)
+        b.transform = swung(BAR_HINGE_Y, BAR_HINGE_Z, BAR_UP);
+        buildChairBar(b, seats);
+        b.transform = null;
+    }
+    if (bubbleRim) {
+        b.transform = swung(BUBBLE_PIVOT_Y, BUBBLE_PIVOT_Z, BUBBLE_OPEN);
+        buildBubbleRim(b, seats);
+        b.transform = null;
+    }
+}
+
+// ---------- THE SAFETY BAR AND THE BUBBLE ----------
+// Both turn on hinges across the chair (in the chair's space, at x = the
+// chair's centre). The bar is built lowered over the laps, the bubble
+// closed; turning them by BAR_UP / BUBBLE_OPEN degrees lifts them.
+const BAR_HINGE_Y = -1.75, BAR_HINGE_Z = -0.42;      // top of the backrest
+const BAR_UP = -60;
+// the bubble is part of a cylinder round the riders' heads: opening it
+// slides it up and over to the back, like a helmet's visor
+const BUBBLE_PIVOT_Y = -2.0, BUBBLE_PIVOT_Z = -0.3, BUBBLE_RADIUS = 0.88;
+const BUBBLE_OPEN = -112;
+
+// A transform: turned `degrees` round a hinge across the chair
+function swung(y: number, z: number, degrees: number): pc.Mat4 {
+    return new pc.Mat4().setTRS(new pc.Vec3(CHAIR_CENTRE, y, z), new pc.Quat().setFromEulerAngles(degrees, 0, 0), pc.Vec3.ONE);
+}
+
+// The bar, lowered, with the hinge at (0, 0, 0): an arm down each side,
+// the padded bar across the laps, and a footrest for every two people
+function buildChairBar(b: MeshBuilder, seats: number) {
+    const half = (seats * 0.5 + 0.2) / 2 + 0.04;
+    for (const end of [-1, 1]) {
+        b.addTube([[end * half, 0, 0], [end * half, -0.04, 0.25], [end * half, -0.14, 0.52], [end * half, -0.25, 0.72]], 0.03, 8, STEEL);
+        b.addEllipsoid([end * half, 0, 0], [0.05, 0.06, 0.06], { sides: 10, stacks: 5, color: DARK });
+    }
+    b.addBeam([-half, -0.25, 0.74], [half, -0.25, 0.74], 0.032, STEEL, 8);
+    b.addBeam([-half + 0.15, -0.25, 0.74], [half - 0.15, -0.25, 0.74], 0.042, DARK, 8);     // padding
+    const pairs = Math.max(1, Math.round(seats / 2));
+    for (let i = 0; i < pairs; i++) {
+        const x = -half + 0.04 + (2 * half - 0.08) * (i + 0.5) / pairs;
+        // two rods down to a footrest plate under the skis
+        for (const side of [-0.18, 0.18]) b.addTube([[x + side, -0.25, 0.74], [x + side, -0.75, 0.76], [x + side, -1.16, 0.72]], 0.02, 6, STEEL);
+        b.addRoundedBox([x, -1.2, 0.68], [0.62, 0.04, 0.2], 0.4, DARK);
+    }
+}
+
+// The bubble, closed, with its pivot at (0, 0, 0): a smoked plastic
+// hood from behind the heads, over the top and down in front. Flat
+// across the middle, its ends curve round (like the end of an egg).
+const BUBBLE_FROM = -25 * Math.PI / 180, BUBBLE_TO = 118 * Math.PI / 180;
+function bubbleShape(seats: number) {
+    const half = (seats * 0.5 + 0.2) / 2 + 0.24;
+    return (t: number, angle: number): Vec3Tuple => {
+        // t: -1 .. 1 across; the radius shrinks round the ends
+        const round = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 6)), 1 / 6);
+        const r = BUBBLE_RADIUS * Math.max(0.06, round);
+        // (and it bulges a little lower at the front, as real hoods do)
+        const front = Math.max(0, Math.sin(angle)) * 0.05;
+        return [t * half, Math.cos(angle) * r, Math.sin(angle) * (r + front)];
+    };
+}
+function buildChairBubble(b: MeshBuilder, seats: number) {
+    const shape = bubbleShape(seats);
+    const across = 28, steps = 20;
+    b.addSurface(steps, across, (row, column) =>
+        shape(-1 + 2 * column / across, BUBBLE_FROM + (BUBBLE_TO - BUBBLE_FROM) * row / steps));
+}
+// Its frame: dark edges round the hood (turns with it)
+function buildBubbleRim(b: MeshBuilder, seats: number) {
+    const shape = bubbleShape(seats);
+    for (const angle of [BUBBLE_FROM, BUBBLE_TO]) {
+        const edge: Vec3Tuple[] = [];
+        for (let c = 0; c <= 28; c++) edge.push(shape(-1 + 2 * c / 28, angle));
+        b.addTube(edge, 0.03, 6, DARK);
+    }
+    // a stiffening rib over the middle, and the arms to the hubs
+    const rib: Vec3Tuple[] = [];
+    for (let k = 0; k <= 12; k++) rib.push(shape(0, BUBBLE_FROM + (BUBBLE_TO - BUBBLE_FROM) * k / 12));
+    b.addTube(rib, 0.018, 5, DARK);
+    const half = (seats * 0.5 + 0.2) / 2 + 0.06;
+    for (const end of [-1, 1]) {
+        const tip = shape(end * 0.93, BUBBLE_FROM + (BUBBLE_TO - BUBBLE_FROM) * 0.45);
+        b.addTube([[end * half, 0, 0], [tip[0] * 0.98, tip[1] * 0.9, tip[2] * 0.9]], 0.022, 6, DARK);
+    }
+}
+
+// A gondola cabin for 8, hanging from its grip (at 0,0,0), facing +z.
+// The windows go in `glass` (see-through), the rest in `frame`.
+function buildGondolaCabin(frame: MeshBuilder, glass: MeshBuilder) {
+    const cx = CABIN_CENTRE;
+    frame.addRoundedBox([0, 0.06, 0], [0.18, 0.24, 0.6], 0.3, DARK);                 // grip
+    frame.addTube([[0, 0, 0], [cx * 0.5, -0.25, 0], [cx, -0.55, 0], [cx, -1.05, 0]], 0.05, 8, STEEL);
+    // (a real 8-seater: about 2.0 m wide, 2.3 m long, 2.1 m tall inside)
+    frame.addRoundedBox([cx, -1.0, 0], [2.0, 0.2, 2.3], 0.5, RED);                  // roof
+    frame.addRoundedBox([cx, -3.1, 0], [2.0, 0.5, 2.3], 0.3, RED);                  // lower body
+    for (const x of [-0.98, 0.98]) for (const z of [-1.13, 1.13]) {
+        frame.addBeam([cx + x, -1.1, z], [cx + x, -2.85, z], 0.035, DARK, 6);       // window pillars
+    }
+    frame.addRoundedBox([cx, -2.77, -0.78], [1.8, 0.09, 0.44], 0.3, SEAT);          // benches
+    frame.addRoundedBox([cx, -2.77, 0.78], [1.8, 0.09, 0.44], 0.3, SEAT);
+    frame.addRoundedBox([cx, -2.5, -1.08], [1.8, 0.5, 0.08], 0.3, SEAT);           // backrests
+    frame.addRoundedBox([cx, -2.5, 1.08], [1.8, 0.5, 0.08], 0.3, SEAT);
+    glass.addRoundedBox([cx, -1.97, 0], [1.94, 1.74, 2.24], 0.2, GLASS);
+    // the ski rack on the outside of each end, with a few pairs of skis in it
+    for (const end of [-1, 1]) {
+        const z = end * 1.2;
+        frame.addBeam([cx - 0.8, -2.95, z + end * 0.08], [cx + 0.8, -2.95, z + end * 0.08], 0.025, STEEL, 6);
+        frame.addBeam([cx - 0.8, -1.75, z + end * 0.08], [cx + 0.8, -1.75, z + end * 0.08], 0.025, STEEL, 6);
+        for (let i = 0; i < 4; i++) {
+            const x = cx - 0.6 + i * 0.4;
+            const color: RGB = ([[210, 40, 40], [30, 30, 34], [230, 200, 40], [40, 110, 200]] as RGB[])[(i + (end > 0 ? 1 : 0)) % 4];
+            for (const side of [-0.04, 0.04]) {
+                frame.addRoundedBox([x + side, -2.25, z + end * 0.13], [0.07, 1.6, 0.02], 0.3, color);
+            }
+        }
+    }
+}
+
+// A cable car cabin for ~100 people, hanging from its carriage, facing +z
+function buildTramCabin(frame: MeshBuilder, glass: MeshBuilder) {
+    frame.addRoundedBox([0, 0.1, 0], [0.9, 0.6, 3.6], 0.3, DARK);                   // carriage on the ropes
+    frame.addBeam([0, -0.1, -1.2], [0, -3.25, -0.8], 0.09, STEEL, 8);               // hanger
+    frame.addBeam([0, -0.1, 1.2], [0, -3.25, 0.8], 0.09, STEEL, 8);
+    frame.addRoundedBox([0, -3.35, 0], [3.0, 0.32, 5.2], 0.3, RED);                 // roof
+    frame.addRoundedBox([0, -5.95, 0], [3.0, 0.7, 5.2], 0.2, RED);                  // lower body
+    for (const x of [-1.45, 1.45]) for (const z of [-2.55, 0, 2.55]) {
+        frame.addBeam([x, -3.5, z], [x, -5.6, z], 0.05, DARK, 6);
+    }
+    frame.addRoundedBox([0, -5.82, -2.25], [2.6, 0.09, 0.42], 0.3, SEAT);           // bench at the back
+    glass.addRoundedBox([0, -4.55, 0], [2.9, 2.1, 5.1], 0.15, GLASS);
+}
+
+// Where your feet go on a chair or in a gondola cabin (in its own space)
+function riderPosition(line: LiftLine): pc.Vec3 {
+    return line.kind === 'gondola' ? GONDOLA_RIDER : RIDER_POSITION;
+}
+
+// See-through glass for the cabins
+let glassMaterial: pc.StandardMaterial | null = null;
+function getGlassMaterial(): pc.StandardMaterial {
+    if (!glassMaterial) {
+        glassMaterial = makeMaterial(new pc.Color(0.35, 0.45, 0.55), 92);
+        glassMaterial.opacity = 0.5;
+        glassMaterial.blendType = pc.BLEND_NORMAL;
+        glassMaterial.depthWrite = false;
+        glassMaterial.update();
+    }
+    return glassMaterial;
+}
+
+// Tinted plastic for the chair bubbles (seen from inside too)
+let bubbleMaterial: pc.StandardMaterial | null = null;
+function getBubbleMaterial(): pc.StandardMaterial {
+    if (!bubbleMaterial) {
+        // (smoked: a little dark and blue, and glossy)
+        bubbleMaterial = makeMaterial(new pc.Color(0.24, 0.3, 0.4), 95);
+        bubbleMaterial.opacity = 0.42;
+        bubbleMaterial.blendType = pc.BLEND_NORMAL;
+        bubbleMaterial.depthWrite = false;
+        bubbleMaterial.cull = pc.CULLFACE_NONE;
+        bubbleMaterial.update();
+    }
+    return bubbleMaterial;
 }
 
 // The box on the cable that holds a T-bar or platter (the pole is drawn separately)
@@ -514,6 +944,18 @@ export class ResortLifts {
 
     // the bar you hold on a T-bar (drawn on its own: it stretches)
     private readonly riderHanger = new pc.Entity('Your T-bar');
+    // your own chair (the bar and the bubble move on it)
+    private readonly riderChair = new pc.Entity('Your chair');
+    private readonly riderChairBar = new pc.Entity('safety bar');
+    private readonly riderChairBubble = new pc.Entity('bubble');
+    private readonly riderChairRim = new pc.Entity('bubble frame');
+    private riderChairSeats = 0;
+    private chairParts: (seats: number) => { chair: pc.Mesh; bar: pc.Mesh; bubble: pc.Mesh; rim: pc.Mesh } = () => { throw new Error('lifts not built'); };
+    private barAngle = BAR_UP;
+    private bubbleAngle = BUBBLE_OPEN;
+    private bubbleClosed = false;
+    private brakeWasPressed = false;
+    private frameDt = 1 / 60;
     private readonly riderPole: pc.Entity;
     private readonly riderBar: pc.Entity;
     private riderBarKind: Kind = 'tbar';
@@ -522,7 +964,6 @@ export class ResortLifts {
     private readonly matrix = new pc.Mat4();
     private readonly rotation = new pc.Quat();
     private readonly position = new pc.Vec3();
-    private readonly hidden = new pc.Mat4().setTRS(pc.Vec3.ZERO, pc.Quat.IDENTITY, new pc.Vec3(0, 0, 0));
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -532,26 +973,67 @@ export class ResortLifts {
 
         const device = app.graphicsDevice;
         const meshes = new Map<string, pc.Mesh>();
-        const moverMesh = (kind: Kind, seats: number): pc.Mesh => {
-            const key = `${kind}${seats}`;
+        const moverMesh = (kind: Kind, seats: number, bubble = false): pc.Mesh => {
+            const key = `${kind}${seats}${bubble ? 'b' : ''}`;
             let mesh = meshes.get(key);
             if (!mesh) {
                 const b = new MeshBuilder();
-                if (kind === 'chair') buildChair(b, seats); else buildEmptyHanger(b, kind);
+                if (kind === 'chair') buildChair(b, seats, true, bubble); else buildEmptyHanger(b, kind);
                 mesh = b.toMesh(device);
                 meshes.set(key, mesh);
             }
             return mesh;
         };
 
+        const bubbleMesh = (seats: number, degrees: number): pc.Mesh => {
+            const key = `bubble${seats}/${degrees}`;
+            let mesh = meshes.get(key);
+            if (!mesh) {
+                const b = new MeshBuilder();
+                if (degrees) b.transform = swung(BUBBLE_PIVOT_Y, BUBBLE_PIVOT_Z, degrees);
+                else b.transform = new pc.Mat4();
+                buildChairBubble(b, seats);
+                mesh = b.toMesh(device);
+                meshes.set(key, mesh);
+            }
+            return mesh;
+        };
+        this.chairParts = (seats: number) => {
+            const key = `rider${seats}`;
+            let mesh = meshes.get(key);
+            if (!mesh) {
+                const b = new MeshBuilder(); buildChair(b, seats, false);
+                mesh = b.toMesh(device);
+                meshes.set(key, mesh);
+                const bar = new MeshBuilder(); buildChairBar(bar, seats);
+                meshes.set(`bar${seats}`, bar.toMesh(device));
+                const rim = new MeshBuilder();
+                rim.transform = new pc.Mat4();
+                buildBubbleRim(rim, seats);
+                meshes.set(`rim${seats}`, rim.toMesh(device));
+            }
+            return { chair: mesh, bar: meshes.get(`bar${seats}`)!, bubble: bubbleMesh(seats, 0), rim: meshes.get(`rim${seats}`)! };
+        };
+
         const netBuilder = new MeshBuilder();
         const beltBuilder = new MeshBuilder();
+        let gondolaMeshes: pc.Mesh[] | undefined;
+        // towers and stations, in squares (so only those near you are drawn)
+        const cells = new Map<string, MeshBuilder>();
+        const cellAt = (x: number, z: number): MeshBuilder => {
+            const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+            let b = cells.get(key);
+            if (!b) { b = new MeshBuilder(); cells.set(key, b); }
+            return b;
+        };
 
         for (const lift of ground.resort.lifts) {
             const kind: Kind | null =
                 lift.type === 'chair_lift' ? 'chair' :
                 lift.type === 't-bar' || lift.type === 'drag_lift' || lift.type === 'j-bar' ? 'tbar' :
-                lift.type === 'platter' ? 'platter' : null;
+                lift.type === 'platter' ? 'platter' :
+                lift.type === 'gondola' || lift.type === 'mixed_lift' ? 'gondola' :
+                lift.type === 'cable_car' ? 'tram' : null;
             if (!kind || lift.underground || lift.points.length < 2) continue;
             // out of service ("stillgelegt" / "disused"): no longer there to ride
             if (/stillgelegt|disused|abandoned/i.test(lift.name)) continue;
@@ -559,24 +1041,37 @@ export class ResortLifts {
             const line = new LiftLine(lift, kind, ground);
             if (line.length < 60) continue;
             this.lines.push(line);
+        }
+        // (all the lines are known before any is built: a station shared
+        // by two lifts must not put its columns in the other's way in)
+        stationIsClear = (x, z, own) => !this.lines.some(other => other !== own && inLoadingArea(other, x, z));
 
-            // towers and stations: one mesh per lift
-            const b = new MeshBuilder();
-            for (const support of line.supports) if (support.tower) buildTower(b, line, support, ground);
-            buildStation(b, line, false, ground);
-            buildStation(b, line, true, ground);
-            if (kind === 'chair') this.buildAccess(line, b, netBuilder, beltBuilder);
-            makeEntity(`${line.name} towers`, b.toMesh(device), liftMaterial, true);
+        for (const line of this.lines) {
+            const kind = line.kind;
 
-            // the rope loop
-            const path: Vec3Tuple[] = [];
-            const step = 8;
-            for (let s = 0; s < line.loop; s += step) {
-                line.ropePoint(s, this.point);
-                path.push([this.point.x, this.point.y, this.point.z]);
+            // towers and stations
+            for (const support of line.supports) {
+                if (!support.tower) continue;
+                const p = line.at(support.a, 0);
+                buildTower(cellAt(p.x, p.z), line, support, ground);
             }
-            // (extra points round the wheels, so they are round)
+            const bottom = cellAt(line.bx, line.bz);
+            const topPoint = line.at(line.length, 0);
+            buildStation(bottom, line, false, ground);
+            buildStation(cellAt(topPoint.x, topPoint.z), line, true, ground);
+            if (kind === 'chair') this.buildAccess(line, bottom, netBuilder, beltBuilder);
+            else this.buildEntrance(line, bottom, netBuilder);
+
+            line.movers = new pc.Entity(`${line.name} cabins`);
+            app.root.addChild(line.movers);
+            if (kind === 'tram') {
+                this.buildTram(line);
+                continue;
+            }
+
+            // the rope loop (extra points round the wheels, so they are round)
             const smooth: Vec3Tuple[] = [];
+            const step = 8;
             for (let s = 0; s < line.loop; s += 0.5) {
                 const L = line.length, arc = Math.PI * line.gauge / 2;
                 const nearWheel = (s > L - 1 && s < L + arc + 1) || s > 2 * L + arc - 1 || s < 1;
@@ -585,21 +1080,33 @@ export class ResortLifts {
                 smooth.push([this.point.x, this.point.y, this.point.z]);
             }
             const rope = new MeshBuilder();
-            rope.addTube(smooth, kind === 'chair' ? 0.035 : 0.022, 5, undefined, true);
-            const ropeEntity = makeEntity(`${line.name} rope`, rope.toMesh(device), ropeMaterial, false);
-            ropeEntity.render!.meshInstances[0].cull = false;
+            rope.addTube(smooth, line.spec.seated ? 0.04 : 0.022, 5, undefined, true);
+            makeEntity(`${line.name} rope`, rope.toMesh(device), ropeMaterial, false);
 
-            // chairs or bars: one mesh drawn many times
+            // chairs, cabins or bars: one mesh drawn many times
             line.matrices = new Float32Array(line.count * 16);
             line.buffer = new pc.VertexBuffer(device, pc.VertexFormat.getDefaultInstancingFormat(device), line.count,
                 { usage: pc.BUFFER_DYNAMIC, data: line.matrices });
-            const instance = new pc.MeshInstance(moverMesh(kind, line.seats), liftMaterial);
-            instance.setInstancing(line.buffer, true);
-            instance.cull = false;
-            line.movers = new pc.Entity(`${line.name} chairs`);
-            line.movers.addComponent('render', { meshInstances: [instance], castShadows: kind === 'chair' });
-            app.root.addChild(line.movers);
+            const instances: pc.MeshInstance[] = [];
+            if (kind === 'gondola') {
+                const cabin = gondolaMeshes ??= (() => {
+                    const frame = new MeshBuilder(), glass = new MeshBuilder();
+                    buildGondolaCabin(frame, glass);
+                    return [frame.toMesh(device), glass.toMesh(device)];
+                })();
+                instances.push(new pc.MeshInstance(cabin[0], liftMaterial), new pc.MeshInstance(cabin[1], getGlassMaterial()));
+            } else {
+                instances.push(new pc.MeshInstance(moverMesh(kind, line.seats, line.bubble), liftMaterial));
+                if (line.bubble) instances.push(new pc.MeshInstance(bubbleMesh(line.seats, BUBBLE_OPEN), getBubbleMaterial()));
+            }
+            for (const instance of instances) {
+                instance.setInstancing(line.buffer, true);
+                instance.cull = false;
+            }
+            line.movers.addComponent('render', { meshInstances: instances, castShadows: line.spec.seated });
         }
+
+        for (const [key, b] of cells) makeEntity(`Lift structures ${key}`, b.toMesh(device), liftMaterial, true);
 
         // the netting and the carpets
         const netMaterial = makeMaterial(new pc.Color(1, 1, 1), 15);
@@ -630,8 +1137,96 @@ export class ResortLifts {
         this.riderHanger.addChild(this.riderBar);
         this.riderHanger.enabled = false;
         app.root.addChild(this.riderHanger);
+        this.riderChair.addChild(this.riderChairBar);
+        this.riderChair.addChild(this.riderChairBubble);
+        this.riderChairBubble.addChild(this.riderChairRim);
+        this.riderChairBar.setLocalPosition(CHAIR_CENTRE, BAR_HINGE_Y, BAR_HINGE_Z);
+        this.riderChairBubble.setLocalPosition(CHAIR_CENTRE, BUBBLE_PIVOT_Y, BUBBLE_PIVOT_Z);
+        this.riderChair.enabled = false;
+        app.root.addChild(this.riderChair);
 
-        console.log(`ALPINE: ${this.lines.length} lifts (${this.lines.filter(l => l.kind === 'chair').length} chairlifts)`);
+        console.log(`ALPINE: ${this.lines.length} lifts: ${(['chair', 'gondola', 'tram', 'tbar', 'platter'] as Kind[]).map(k => `${this.lines.filter(l => l.kind === k).length} ${SPECS[k].typeName.toLowerCase()}`).join(', ')}`);
+    }
+
+    // A cable car's ropes (two track ropes each side, not a loop) and its two cabins
+    private buildTram(line: LiftLine) {
+        const device = app.graphicsDevice;
+        const half = line.gauge / 2;
+        const rope = new MeshBuilder();
+        for (const side of [-half, half]) {
+            for (const offset of [-0.45, 0.45]) {
+                const path: Vec3Tuple[] = [];
+                for (let a = -2; a <= line.length + 2; a += Math.min(10, line.length / 40)) {
+                    const p = line.at(Math.max(0, Math.min(line.length, a)), side + offset);
+                    path.push([p.x, line.ropeY(Math.max(0, Math.min(line.length, a))) + 0.35, p.z]);
+                }
+                rope.addTube(path, 0.05, 5);
+            }
+        }
+        makeEntity(`${line.name} ropes`, rope.toMesh(device), ropeMaterial, false);
+
+        const frame = new MeshBuilder(), glass = new MeshBuilder();
+        buildTramCabin(frame, glass);
+        const frameMesh = frame.toMesh(device), glassMesh = glass.toMesh(device);
+        for (let i = 0; i < 2; i++) {
+            const cabin = new pc.Entity(`${line.name} cabin ${i + 1}`);
+            cabin.addComponent('render', {
+                meshInstances: [new pc.MeshInstance(frameMesh, liftMaterial), new pc.MeshInstance(glassMesh, getGlassMaterial())],
+                castShadows: true
+            });
+            line.movers.addChild(cabin);
+            line.cabins.push(cabin);
+        }
+    }
+
+    private tramMatrix(line: LiftLine, cabin: number): pc.Mat4 {
+        const a = line.tramAt(cabin, line.travel);
+        const p = line.at(a, cabin === 0 ? line.gauge / 2 : -line.gauge / 2);
+        this.position.set(p.x, line.ropeY(a), p.z);
+        this.rotation.setFromEulerAngles(0, line.heading, 0);
+        return this.matrix.setTRS(this.position, this.rotation, pc.Vec3.ONE);
+    }
+
+    private placeTram(line: LiftLine) {
+        for (let i = 0; i < 2; i++) {
+            this.tramMatrix(line, i);
+            line.cabins[i].setPosition(this.position);
+            line.cabins[i].setRotation(this.rotation);
+        }
+    }
+
+    // How wide a gondola or cable car station building is
+    private stationWidth(line: LiftLine): number {
+        return line.gauge + (line.kind === 'tram' ? 11 : 7);
+    }
+
+    // Is this spot part of a lift station or its loading area? The map
+    // data also has the real station halls as ordinary buildings; the
+    // village leaves those out so they don't wall in our own stations.
+    keepsClear(x: number, z: number): boolean {
+        for (const line of this.lines) {
+            const dx = x - line.bx, dz = z - line.bz;
+            const along = dx * line.dirX + dz * line.dirZ;
+            const out = dx * line.rightX + dz * line.rightZ;
+            const deep = line.spec.stationLength + 16;          // up into the line
+            const wide = line.spec.enclosed ? this.stationWidth(line) / 2 + 8 : 16;
+            // the bottom: station, plus the carpet, gates and net funnel
+            // out on the up-rope side of a chairlift
+            // (the entrances: a chairlift's funnel, a gondola's queue lane
+            // out from its door, a drag lift's corridor up to the track)
+            const farOut = line.kind === 'chair' ? 36 : line.spec.enclosed ? this.stationWidth(line) / 2 + 26 : wide;
+            const behind = line.spec.enclosed || line.kind === 'chair' ? -14 : -26;
+            if (along > behind && along < deep && out > -wide && out < farOut) return true;
+            // the top: station and the space to ski away
+            if (along > line.length - deep && along < line.length + 14 && Math.abs(out) < wide) return true;
+        }
+        return false;
+    }
+
+    // Where to press E: at a station building's door, or the loading spot
+    private boardingSpot(line: LiftLine): { x: number; z: number } {
+        if (line.spec.enclosed) return line.at(line.loadAt, this.stationWidth(line) / 2 + 2);
+        return this.loadingSpot(line);
     }
 
     private setRiderBar(kind: Kind) {
@@ -715,6 +1310,66 @@ export class ResortLifts {
         const funnel = 38 * Math.PI / 180;
         this.addNet(line, net, solid, gateTo + 0.4, gateOut, gateTo + 0.4 + Math.sin(funnel) * 26, gateOut + Math.cos(funnel) * 26);
         this.addNet(line, net, solid, gateFrom - 0.4, gateOut, gateFrom - 0.4 - Math.sin(funnel) * 18, gateOut + Math.cos(funnel) * 18);
+    }
+
+    // ---------- THE ENTRANCES (all the other lifts) ----------
+    // Real lifts are entered through ticket gates, with netting to keep
+    // the queue in a lane:
+    //   - gondolas and cable cars: a lane out from the station's door,
+    //     turnstiles part way along, a sign over it, a wide mouth
+    //   - T-bars and platters: a narrow corridor along the uphill track
+    //     to where the bar is taken, turnstiles, a wide mouth
+    private buildEntrance(line: LiftLine, solid: MeshBuilder, net: MeshBuilder) {
+        const funnel = 40 * Math.PI / 180;
+        if (line.spec.enclosed) {
+            const door = line.loadAt, wall = this.stationWidth(line) / 2;
+            const lane = 1.6, inner = wall + 0.3, outer = wall + 12;
+            for (const side of [-1, 1]) {
+                this.addNet(line, net, solid, door + side * lane, inner, door + side * lane, outer);
+                this.addNet(line, net, solid, door + side * lane, outer,
+                    door + side * (lane + Math.sin(funnel) * 10), outer + Math.cos(funnel) * 10);
+            }
+            const gates = wall + 3.5;
+            for (const along of [door - lane + 0.2, door, door + lane - 0.2]) this.addGatePost(solid, line, along, gates);
+            this.addLiftSign(solid, line, door - lane - 0.3, door + lane + 0.3, gates + 0.9, 1);
+        } else {
+            const track = line.gauge / 2, load = line.loadAt;
+            const inner = track - 1.1, outer = track + 1.2, back = -6;
+            this.addNet(line, net, solid, load - 1, inner, back, inner);
+            this.addNet(line, net, solid, load - 1, outer, back, outer);
+            this.addNet(line, net, solid, back, inner, back - Math.cos(funnel) * 9, inner - Math.sin(funnel) * 9);
+            this.addNet(line, net, solid, back, outer, back - Math.cos(funnel) * 9, outer + Math.sin(funnel) * 9);
+            const gates = back + 2.5;
+            for (const out of [inner + 0.2, outer - 0.2]) this.addGatePost(solid, line, gates, out);
+            this.addLiftSign(solid, line, gates, gates, track, 0, outer + 0.5, inner - 0.5);
+        }
+    }
+
+    // A ticket gate: a steel post with a card reader and a green light
+    private addGatePost(solid: MeshBuilder, line: LiftLine, along: number, out: number) {
+        const base = line.at(along, out);
+        placed(solid, base.x, this.ground.surfaceHeight(base.x, base.z), base.z, line.heading, () => {
+            solid.addRoundedBox([0, 0.55, 0], [0.32, 1.1, 0.42], 0.15, STEEL);
+            solid.addRoundedBox([0, 1.12, 0], [0.36, 0.08, 0.46], 0.3, POST);
+            solid.addRoundedBox([0, 1.0, 0], [0.34, 0.16, 0.2], 0.2, POST);          // card reader
+            solid.addEllipsoid([0, 1.19, 0.1], [0.05, 0.04, 0.05], { color: GREEN_LIGHT });
+        });
+    }
+
+    // A blue lift sign on two posts over the way in. `facing` 1: it faces
+    // out from the line (a lane coming from the side); 0: it faces down
+    // the line (a corridor coming from below), its posts at outA and outB
+    private addLiftSign(solid: MeshBuilder, line: LiftLine, alongA: number, alongB: number, out: number, facing: number, outA = out, outB = out) {
+        const wp = (along: number, o: number, height: number) => this.worldPoint(line, along, o, height);
+        const a = wp(alongA, outA, 2.45), b = wp(alongB, outB, 2.45);
+        solid.addBeam(wp(alongA, outA, -0.2), wp(alongA, outA, 3.0), 0.05, POST, 8);
+        solid.addBeam(wp(alongB, outB, -0.2), wp(alongB, outB, 3.0), 0.05, POST, 8);
+        const nx = facing ? line.rightX : -line.dirX, nz = facing ? line.rightZ : -line.dirZ;
+        solid.addSurface(1, 1, (row, column) => {
+            const p = column ? b : a;
+            return [p[0] + nx * 0.06, p[1] + (row ? 0.38 : -0.38), p[2] + nz * 0.06];
+        }, { color: () => SIGN_BLUE, facing: [nx, 0, nz] });
+        solid.addBeam([a[0] + nx * 0.08, a[1] - 0.2, a[2] + nz * 0.08], [b[0] + nx * 0.08, b[1] - 0.2, b[2] + nz * 0.08], 0.03, [235, 238, 240], 6);
     }
 
     // A run of netting on posts, following the ground
@@ -841,10 +1496,15 @@ export class ResortLifts {
 
     // Where to stand to get on a lift
     loadingSpot(line: LiftLine): { x: number; z: number } {
-        if (line.kind === 'chair') {
+        if (line.kind === 'tram') {
+            this.tramMatrix(line, 0);
+            const p = this.matrix.transformPoint(TRAM_RIDER, this.position);
+            return { x: p.x, z: p.z };
+        }
+        if (line.spec.seated) {
             line.ropePoint(line.loadAt, this.point);
             this.chairMatrix(this.point);
-            const p = this.matrix.transformPoint(RIDER_POSITION, this.position);
+            const p = this.matrix.transformPoint(riderPosition(line), this.position);
             return { x: p.x, z: p.z };
         }
         return line.at(line.loadAt, line.gauge / 2);
@@ -859,17 +1519,23 @@ export class ResortLifts {
     // ---------- EVERY FRAME ----------
 
     update(dt: number, input: PlayerInput, camera: pc.Vec3) {
+        this.frameDt = dt;
         this.updateSkip(dt);
 
         // Something else moved you (restart, the piste map): off the lift
         if (this.ride && !player.riding && player.towed < 0) this.stopRiding();
 
         for (const line of this.lines) {
-            const fast = line === this.ride && !this.waiting && input.accelerate;
-            line.travel += line.speed * (fast ? FAST_FORWARD : 1) * dt;
-            const near = Math.hypot(line.midX - camera.x, line.midZ - camera.z) < VISIBLE_DISTANCE + line.length / 2;
+            // (holding W also hurries the wait for a cable car cabin)
+            const fast = line === this.ride && input.accelerate && (!this.waiting || line.kind === 'tram');
+            // (a cable car's `travel` is a clock in seconds, the others' metres of rope)
+            line.travel += (line.kind === 'tram' ? 1 : line.speed) * (fast ? FAST_FORWARD : 1) * dt;
+            const near = Math.hypot(line.midX - camera.x, line.midZ - camera.z) < VISIBLE_DISTANCE + line.length / 2 + 200;
             line.movers.enabled = near;
-            if (near) this.placeMovers(line);
+            if (near) {
+                if (line.kind === 'tram') this.placeTram(line);
+                else this.placeMovers(line, camera);
+            }
         }
 
         // the carpets' rubber belts keep rolling (the texture moves)
@@ -893,20 +1559,27 @@ export class ResortLifts {
             this.offerRide(pressed);
             return;
         }
-        if (this.ride.kind === 'chair') this.rideChair(input, pressed);
+        if (this.ride.kind === 'tram') this.rideTram(input, pressed);
+        else if (this.ride.spec.seated) this.rideChair(input, pressed);
         else this.rideBar(input, pressed);
     }
 
-    private placeMovers(line: LiftLine) {
+    // Only the chairs near the camera go in the list to draw (packed at
+    // the front; the rest of the list is not drawn at all)
+    private placeMovers(line: LiftLine, camera: pc.Vec3) {
+        let shown = 0;
+        const far2 = VISIBLE_DISTANCE * VISIBLE_DISTANCE;
         for (let i = 0; i < line.count; i++) {
-            if (line === this.ride && i === this.mover && line.kind !== 'chair' && !this.waiting) {
-                line.matrices.set(this.hidden.data, i * 16);     // drawn by riderHanger instead
-                continue;
-            }
+            if (line === this.ride && i === this.mover && !line.spec.seated && !this.waiting) continue;  // (drawn by riderHanger)
+            if (line === this.ride && i === this.mover && line.kind === 'chair') continue;              // (drawn by riderChair)
             line.ropePoint(line.moverAt(i), this.point);
-            line.matrices.set(this.chairMatrix(this.point).data, i * 16);
+            const dx = this.point.x - camera.x, dz = this.point.z - camera.z;
+            if (dx * dx + dz * dz > far2) continue;
+            line.matrices.set(this.chairMatrix(this.point).data, shown * 16);
+            shown++;
         }
-        line.buffer.setData(line.matrices);
+        for (const instance of line.movers.render!.meshInstances) instance.instancingCount = shown;
+        if (shown > 0) line.buffer.setData(line.matrices);
     }
 
     private setHint(text: string) {
@@ -918,7 +1591,7 @@ export class ResortLifts {
         if (player.riding || player.onCarpet || player.towed >= 0 || player.airborne) return;
         let best: LiftLine | null = null, bestD = BOARDING_DISTANCE;
         for (const line of this.lines) {
-            const spot = this.loadingSpot(line);
+            const spot = this.boardingSpot(line);
             const d = Math.hypot(player.x - spot.x, player.z - spot.z);
             if (d < bestD) { bestD = d; best = line; }
         }
@@ -932,6 +1605,16 @@ export class ResortLifts {
             if (Math.hypot(player.x - gate.x, player.z - gate.z) < 45 && here.out > access.gateOut) gates = access;
         }
         const canBoard = player.crashTimer <= 0 && player.speed < 8;
+        // into a gondola or cable car station's doorway: in you go
+        for (const line of this.lines) {
+            if (!line.spec.enclosed || player.crashTimer > 0) continue;
+            const here = this.toStation(line, player.x, player.z);
+            const wall = this.stationWidth(line) / 2;
+            if (Math.abs(here.along - line.loadAt) < DOOR_HALF + 0.6 && here.out > wall - 1.5 && here.out < wall + 1.2) {
+                this.board(line);
+                return;
+            }
+        }
         if (gates && (!best || best === gates.line)) {
             this.setHint(`${gates.line.name}: SKI THROUGH THE GATES ONTO THE MOVING CARPET`);
         } else if (best) {
@@ -945,18 +1628,30 @@ export class ResortLifts {
     private board(line: LiftLine, chair = -1) {
         this.ride = line;
         this.waiting = true;
-        const spot = this.loadingSpot(line);
+        // (a cable car: wait at the door until a cabin is in; others: at the loading spot)
+        const spot = line.kind === 'tram' ? this.boardingSpot(line) : this.loadingSpot(line);
         player.x = spot.x;
         player.z = spot.z;
-        player.y = this.ground.surfaceHeight(spot.x, spot.z);
+        player.y = line.spec.enclosed && line.kind !== 'tram'
+            ? line.ropeY(line.loadAt) - line.spec.stationHeight      // on the station floor
+            : this.ground.surfaceHeight(spot.x, spot.z);
         player.heading = line.heading;
         player.speed = 0;
         player.carvingLean = 0;
         player.airRotation = 0;
         player.landedRotation = 0;
         player.airborne = false;
-        if (line.kind === 'chair') player.riding = true;
+        if (line.spec.seated) player.riding = true;
         else player.towed = 1;
+        // skis off and in the cabin's rack
+        if (line.spec.enclosed) stowSkis(true);
+
+        if (line.kind === 'tram') {
+            // the cabin that leaves the bottom next
+            this.mover = line.tramUntil(0, line.travel, false) <= line.tramUntil(1, line.travel, false) ? 0 : 1;
+            player.chairWait = 9;
+            return;
+        }
 
         // the next chair/bar to come round to the loading spot
         let best = 0, bestGap = Infinity;
@@ -967,7 +1662,8 @@ export class ResortLifts {
             if (g < bestGap) { bestGap = g; best = i; }
         }
         this.mover = chair >= 0 && this.chairGap(line, chair) > -1.5 ? chair : best;
-        if (line.kind !== 'chair' && this.riderBarKind !== line.kind) this.setRiderBar(line.kind);
+        if (line.kind === 'chair') this.setRiderChair(line);
+        if (!line.spec.seated && this.riderBarKind !== line.kind) this.setRiderBar(line.kind);
     }
 
     // Metres the rider's chair/bar still has to go to reach the loading spot
@@ -977,14 +1673,63 @@ export class ResortLifts {
         return gap > line.loop - 1.5 ? gap - line.loop : gap;
     }
 
+    // Your chair: its own copy, so the bar and the bubble can move
+    private setRiderChair(line: LiftLine) {
+        if (this.riderChairSeats !== line.seats) {
+            this.riderChairSeats = line.seats;
+            const parts = this.chairParts(line.seats);
+            const render = (entity: pc.Entity, mesh: pc.Mesh, material: pc.Material) => {
+                // (the meshes are kept for next time: removing the render
+                // must not destroy them)
+                mesh.incRefCount();
+                if (entity.render) entity.removeComponent('render');
+                const instance = new pc.MeshInstance(mesh, material);
+                entity.addComponent('render', { meshInstances: [instance], castShadows: true });
+            };
+            render(this.riderChair, parts.chair, liftMaterial);
+            render(this.riderChairBar, parts.bar, liftMaterial);
+            render(this.riderChairBubble, parts.bubble, getBubbleMaterial());
+            render(this.riderChairRim, parts.rim, liftMaterial);
+        }
+        this.riderChairBubble.enabled = line.bubble;
+        this.barAngle = BAR_UP;
+        this.bubbleAngle = BUBBLE_OPEN;
+        this.bubbleClosed = false;
+        this.riderChair.enabled = true;
+    }
+
+    // Move your chair along, lower or lift the bar (by itself: down once
+    // out of the station, up again before the top) and the bubble (S)
+    private updateRiderChair(line: LiftLine, input: PlayerInput) {
+        const dt = this.frameDt;
+        const s = line.moverAt(this.mover);
+        line.ropePoint(s, this.point);
+        this.riderChair.setPosition(this.point.x, this.point.y, this.point.z);
+        this.riderChair.setEulerAngles(0, this.point.heading, 0);
+
+        const riding = !this.waiting && s > line.loadAt + 4 && s < line.length - line.spec.unload - 14;
+        this.barAngle = approachAngle(this.barAngle, riding ? 0 : BAR_UP, 55 * dt);
+        this.riderChairBar.setLocalEulerAngles(this.barAngle, 0, 0);
+
+        const brake = input.brake && !this.brakeWasPressed;
+        this.brakeWasPressed = input.brake;
+        if (line.bubble) {
+            if (brake && riding) this.bubbleClosed = !this.bubbleClosed;
+            if (!riding) this.bubbleClosed = false;
+            this.bubbleAngle = approachAngle(this.bubbleAngle, this.bubbleClosed ? 0 : BUBBLE_OPEN, 70 * dt);
+            this.riderChairBubble.setLocalEulerAngles(this.bubbleAngle, 0, 0);
+        }
+    }
+
     private rideChair(input: PlayerInput, pressed: boolean) {
         const line = this.ride!;
+        if (line.kind === 'chair') this.updateRiderChair(line, input);
         if (this.waiting) {
             player.speed = 0;
             const gap = this.toLoading();
             player.chairWait = Math.max(0, gap / line.speed);
             if (gap > 0 && gap < line.loop - line.length) {
-                this.setHint('WAIT FOR THE CHAIR');
+                this.setHint(line.kind === 'gondola' ? 'WAIT FOR THE CABIN' : 'WAIT FOR THE CHAIR');
                 return;
             }
             this.waiting = false;
@@ -996,12 +1741,46 @@ export class ResortLifts {
         const s = line.moverAt(this.mover);
         line.ropePoint(s, this.point);
         this.chairMatrix(this.point);
-        const p = this.matrix.transformPoint(RIDER_POSITION, this.position);
+        const p = this.matrix.transformPoint(riderPosition(line), this.position);
         player.x = p.x; player.y = p.y; player.z = p.z;
         player.heading = this.point.heading;
         player.speed = line.speed;
 
-        if (s >= line.length - CHAIR_UNLOAD) this.getOff();
+        if (s >= line.length - line.spec.unload) this.getOff();
+    }
+
+    // A cable car: wait for the cabin, get in, ride to the top station
+    private rideTram(input: PlayerInput, pressed: boolean) {
+        const line = this.ride!;
+        const cabin = this.mover;
+        if (this.waiting) {
+            player.speed = 0;
+            let wait = line.tramUntil(cabin, line.travel, false);
+            if (wait > 0 && pressed) {
+                // E: skip the wait (the cabin is in)
+                line.travel += wait + 0.01;
+                wait = 0;
+            }
+            if (wait > 0) {
+                this.setHint(`THE NEXT CABIN COMES IN ${Math.ceil(wait)} S  ·  HOLD W TO HURRY  ·  E TO SKIP`);
+                player.chairWait = 9;
+                return;
+            }
+            this.waiting = false;
+            player.chairWait = 0;
+            showTrick('ALL ABOARD', 2);
+            pressed = false;          // (that press was for the wait, not to skip the ride)
+        }
+        // in the cabin (it waits a little before it leaves)
+        this.hintWhileRiding(input, pressed);
+        this.tramMatrix(line, cabin);
+        const p = this.matrix.transformPoint(TRAM_RIDER, this.position);
+        player.x = p.x; player.y = p.y; player.z = p.z;
+        player.heading = line.heading;
+        player.speed = 0;
+
+        // arrived: the cabin has started waiting at the top
+        if (line.tramAt(cabin, line.travel) >= line.length - TRAM_STOP - 0.01) this.getOff();
     }
 
     private rideBar(input: PlayerInput, pressed: boolean) {
@@ -1047,7 +1826,9 @@ export class ResortLifts {
     private hintWhileRiding(input: PlayerInput, pressed: boolean) {
         if (pressed && this.skipPhase === 'none') { this.skipPhase = 'out'; this.skipTimer = 0; }
         if (this.skipPhase !== 'none') this.setHint('');
-        else this.setHint(input.accelerate ? 'SPEEDING UP THE LIFT' : 'HOLD W TO SPEED UP  ·  PRESS E TO SKIP THE RIDE');
+        else if (input.accelerate) this.setHint('SPEEDING UP THE LIFT');
+        else if (this.ride?.bubble) this.setHint(`HOLD W TO SPEED UP  ·  S TO ${this.bubbleClosed ? 'OPEN' : 'CLOSE'} THE BUBBLE  ·  E TO SKIP`);
+        else this.setHint('HOLD W TO SPEED UP  ·  PRESS E TO SKIP THE RIDE');
     }
 
     // At the top: off the chair (or let go of the bar) and ski away
@@ -1058,7 +1839,11 @@ export class ResortLifts {
         player.riding = false;
         player.towed = -1;
 
-        if (chair) {
+        if (line.spec.enclosed) {
+            // out of the top station's side door
+            const p = line.at(line.length - line.loadAt, this.stationWidth(line) / 2 + 3);
+            player.x = p.x; player.z = p.z;
+        } else if (chair) {
             // step out to the side, away from the wheel and the other rope
             const p = line.at(line.length - CHAIR_UNLOAD - 2, line.gauge / 2 + 5);
             player.x = p.x; player.z = p.z;
@@ -1079,6 +1864,8 @@ export class ResortLifts {
     }
 
     private stopRiding() {
+        stowSkis(false);
+        this.riderChair.enabled = false;
         this.ride = null;
         this.mover = -1;
         this.waiting = false;
@@ -1095,8 +1882,11 @@ export class ResortLifts {
             if (this.skipTimer >= FADE_OUT) {
                 setFade(1);
                 const line = this.ride;
-                if (line && !this.waiting) {
-                    const unload = line.length - (line.kind === 'chair' ? CHAIR_UNLOAD : TBAR_UNLOAD);
+                if (line && !this.waiting && line.kind === 'tram') {
+                    // run the clock on until the cabin is in the top station
+                    line.travel += line.tramUntil(this.mover, line.travel, true) + 0.01;
+                } else if (line && !this.waiting) {
+                    const unload = line.length - line.spec.unload;
                     line.travel += Math.max(0, unload - line.moverAt(this.mover) + 0.01);
                 }
                 this.skipPhase = 'black';
@@ -1109,4 +1899,9 @@ export class ResortLifts {
             if (this.skipTimer >= FADE_IN) { setFade(0); this.skipPhase = 'none'; }
         }
     }
+}
+
+// Turn an angle towards a target by at most `step` degrees
+function approachAngle(angle: number, target: number, step: number): number {
+    return angle < target ? Math.min(target, angle + step) : Math.max(target, angle - step);
 }

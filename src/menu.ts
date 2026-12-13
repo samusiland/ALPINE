@@ -6,6 +6,7 @@ import type { Outfit, ShadowQuality, Weather } from './settings';
 import { WEATHERS, applyWeather } from './weather';
 import { worldName } from './world/ground';
 import { isKeyForPisteMap } from './pisteMap';
+import { nextSong } from './music';
 import {
     jacketMaterial,
     pantsMaterial,
@@ -15,6 +16,9 @@ import {
     gloveMaterial,
     poleMaterial
 } from './materials';
+
+// The "Other skiers" slider's steps
+const NPC_NAMES = ['NONE', 'FEW', 'NORMAL', 'MANY', 'LOTS'];
 
 // --------------------------------------------------
 // PAUSE MENU (press ESC)
@@ -246,9 +250,28 @@ function buildMenu(): HTMLDivElement {
                 </div>
 
                 <div class="menu-row">
+                    <div class="menu-label">Other skiers</div>
+                    <input type="range" min="0" max="4" step="1" data-setting="npcs">
+                    <div class="menu-value" data-value="npcs"></div>
+                </div>
+
+                <div class="menu-row">
                     <div class="menu-label">Sound volume</div>
                     <input type="range" min="0" max="1" step="0.1" data-setting="volume">
                     <div class="menu-value" data-value="volume"></div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Music volume</div>
+                    <input type="range" min="0" max="1" step="0.1" data-setting="musicVolume">
+                    <div class="menu-value" data-value="musicVolume"></div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Music</div>
+                    <div class="segmented">
+                        <button data-action="next-song">NEXT SONG</button>
+                    </div>
                 </div>
 
                 <div class="menu-row">
@@ -313,9 +336,17 @@ function refreshMenu(menu: HTMLDivElement) {
     cameraSlider.value = String(settings.cameraDistance);
     menu.querySelector('[data-value="cameraDistance"]')!.textContent = `${Math.round(settings.cameraDistance * 100)}%`;
 
+    const npcSlider = menu.querySelector<HTMLInputElement>('[data-setting="npcs"]')!;
+    npcSlider.value = String(settings.npcs);
+    menu.querySelector('[data-value="npcs"]')!.textContent = NPC_NAMES[settings.npcs] ?? '';
+
     const volumeSlider = menu.querySelector<HTMLInputElement>('[data-setting="volume"]')!;
     volumeSlider.value = String(settings.volume);
     menu.querySelector('[data-value="volume"]')!.textContent = settings.volume > 0 ? `${Math.round(settings.volume * 100)}%` : 'OFF';
+
+    const musicSlider = menu.querySelector<HTMLInputElement>('[data-setting="musicVolume"]')!;
+    musicSlider.value = String(settings.musicVolume);
+    menu.querySelector('[data-value="musicVolume"]')!.textContent = settings.musicVolume > 0 ? `${Math.round(settings.musicVolume * 100)}%` : 'OFF';
 
     menu.querySelectorAll<HTMLButtonElement>('[data-choice="shadowQuality"] button').forEach(button => {
         button.classList.toggle('selected', button.dataset.option === settings.shadowQuality);
@@ -369,6 +400,7 @@ export function initMenu(onRestart: () => void) {
         if (action === 'resume') setMenuOpen(menu, false);
         if (action === 'colours') showPage(menu, 'colours');
         if (action === 'back') showPage(menu, 'main');
+        if (action === 'next-song') nextSong();
 
         const weatherCard = target.closest<HTMLElement>('.weather-card');
         if (weatherCard) {
@@ -403,7 +435,9 @@ export function initMenu(onRestart: () => void) {
 
         if (slider.dataset.setting === 'maxSpeedKmh') settings.maxSpeedKmh = Number(slider.value);
         if (slider.dataset.setting === 'cameraDistance') settings.cameraDistance = Number(slider.value);
+        if (slider.dataset.setting === 'npcs') settings.npcs = Number(slider.value);
         if (slider.dataset.setting === 'volume') settings.volume = Number(slider.value);
+        if (slider.dataset.setting === 'musicVolume') settings.musicVolume = Number(slider.value);
 
         settingsChanged(menu);
     });

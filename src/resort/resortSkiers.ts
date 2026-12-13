@@ -22,11 +22,19 @@ import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { vertexColorMaterial } from '../materials';
 import { player } from '../player';
+import { settings } from '../settings';
 import { scoreKnockdown } from '../tricks';
-import type { ResortGround, PisteShape } from './resortGround.ts';
+import type { ResortGround } from './resortGround.ts';
+import type { Point } from './types.ts';
 
-const ADULTS = 16;
-const CLASSES = 3;
+// How many, for each step of the menu's "Other skiers" slider
+const CROWDS = [
+    { adults: 0, classes: 0 },        // none
+    { adults: 6, classes: 1 },        // few
+    { adults: 16, classes: 3 },       // normal
+    { adults: 32, classes: 5 },       // many
+    { adults: 56, classes: 8 }        // lots
+];
 const KIDS_PER_CLASS = 5;
 const KID_SCALE = 0.62;
 const KID_SPACING = 2.6;          // metres between kids in the snake
@@ -46,10 +54,49 @@ const INSTRUCTOR_POINTS = 150;
 const KID_POINTS = 50;
 const WHOLE_CLASS_BONUS = 300;
 
+// Smooth movement: how quickly heading, lean and tilt follow (per second)
+const TURN_SMOOTHING = 7;
+const LEAN_SMOOTHING = 4;
+const PITCH_SMOOTHING = 6;
+const CATCH_UP = 6;               // m/s faster than skiing, to glide over to a new spot
+
 // ---------- Piste lines, prepared for following ----------
 
+// A piste's centre line, smoothed: the map draws it as straight pieces
+// with sharp corners, and following those made people jump sideways at
+// every corner. Points every PATH_STEP metres, each the average of its
+// neighbours, and the piste's width evened out the same way.
+interface Path { points: Point[]; along: number[]; halves: number[] }
+const PATH_STEP = 2;
+const PATH_SMOOTHING = 7;         // points each side in the average (14 m)
+
+function smoothPath(points: Point[], along: number[], halves: number[]): Path {
+    const length = along[along.length - 1];
+    const count = Math.max(2, Math.ceil(length / PATH_STEP) + 1);
+    const raw: { x: number; z: number; half: number }[] = [];
+    const piecewise: Path = { points, along, halves };
+    for (let i = 0; i < count; i++) {
+        const p = pointOnLine(piecewise, length * i / (count - 1));
+        raw.push({ x: p.x, z: p.z, half: p.half });
+    }
+    const out: Path = { points: [], along: [], halves: [] };
+    for (let i = 0; i < count; i++) {
+        // (the window shrinks towards the ends, so the ends stay put)
+        const reach = Math.min(PATH_SMOOTHING, i, count - 1 - i);
+        let x = 0, z = 0, half = 0, n = 0;
+        for (let k = i - reach; k <= i + reach; k++) { x += raw[k].x; z += raw[k].z; n++; }
+        const wide = Math.min(PATH_SMOOTHING, Math.max(i, count - 1 - i));
+        let m = 0;
+        for (let k = Math.max(0, i - wide); k <= Math.min(count - 1, i + wide); k++) { half += raw[k].half; m++; }
+        out.points.push([x / n, z / n]);
+        out.halves.push(half / m);
+        out.along.push(i === 0 ? 0 : out.along[i - 1] + Math.hypot(x / n - out.points[i - 1][0], z / n - out.points[i - 1][1]));
+    }
+    return out;
+}
+
 interface Line {
-    shape: PisteShape;
+    path: Path;
     length: number;
     downhill: 1 | -1;             // +1: the line is drawn top to bottom
     easy: boolean;                // good for a ski school
@@ -59,8 +106,8 @@ interface Line {
 interface LinePoint { x: number; z: number; dirX: number; dirZ: number; half: number }
 
 // The point `d` metres along a line, its direction and the piste half-width there
-function pointOnLine(shape: PisteShape, d: number): LinePoint {
-    const { points, along, halves } = shape;
+function pointOnLine(path: Path, d: number): LinePoint {
+    const { points, along, halves } = path;
     const last = along.length - 1;
     d = Math.max(0, Math.min(along[last], d));
     // binary search for the piece that contains d
@@ -147,6 +194,9 @@ class Person {
     x = 0; z = 0; y = 0;
     heading = 0;
     lean = 0;
+    private pitch = 0;
+    private turnRate = 0;             // degrees per second, smoothed
+    private pace = 0;                 // metres per second, smoothed
 
     // knocked over?
     down = 0;                     // seconds left lying in the snow (0 = skiing)
@@ -155,6 +205,12 @@ class Person {
     private fallSide = 1;
 
     readonly kind: Kind;
+
+    // Gone (the menu asked for fewer people). The figure's mesh is shared,
+    // so it must stay (see the constructor of ResortSkiers)
+    remove() {
+        this.root.destroy();
+    }
 
     constructor(kind: Kind, mesh: pc.Mesh) {
         this.kind = kind;
@@ -168,6 +224,43 @@ class Person {
         this.root.addChild(this.tilt);
         this.root.enabled = false;
         app.root.addChild(this.root);
+    }
+
+    // Put down somewhere new (no gliding over), facing `heading`
+    snap(x: number, z: number, heading: number) {
+        this.x = x; this.z = z;
+        this.heading = heading;
+        this.lean = 0; this.turnRate = 0; this.pace = 0;
+        this.pitch = NaN;
+    }
+
+    // Ski towards where the line says to be. Normally that is a step
+    // ahead; if it is suddenly far (carrying on onto the next piste) glide
+    // over instead of jumping. The heading turns smoothly towards the way
+    // they go, and they lean into the turn as hard as their speed and the
+    // tightness of the turn say.
+    moveTo(tx: number, tz: number, dt: number, speed: number) {
+        const dx = tx - this.x, dz = tz - this.z;
+        const gap = Math.hypot(dx, dz);
+        const most = (speed + CATCH_UP) * dt;
+        const share = gap > most ? most / gap : 1;
+        const moved = gap * share;
+        this.x += dx * share;
+        this.z += dz * share;
+        const k = 1 - Math.exp(-LEAN_SMOOTHING * dt);
+        this.pace += (moved / Math.max(dt, 1e-3) - this.pace) * k;
+        let rate = 0;
+        if (moved > 0.005) {
+            const target = Math.atan2(dx, dz) * 180 / Math.PI;
+            const change = ((target - this.heading) % 360 + 540) % 360 - 180;
+            const turn = change * (1 - Math.exp(-TURN_SMOOTHING * dt));
+            this.heading += turn;
+            rate = turn / Math.max(dt, 1e-3);
+        }
+        this.turnRate += (rate - this.turnRate) * k;
+        // heading increasing = turning towards +x: lean the top that way
+        const lean = Math.atan(this.pace * this.turnRate * Math.PI / 180 / 9.81) * 180 / Math.PI;
+        this.lean = Math.max(-35, Math.min(35, -lean));
     }
 
     get points(): number {
@@ -216,9 +309,11 @@ class Person {
         const fx = Math.sin(rad), fz = Math.cos(rad);
         // slope under the skis: rise per metre ahead → nose down/up
         const rise = (ground.surfaceHeight(this.x + fx * 0.8, this.z + fz * 0.8) - ground.surfaceHeight(this.x - fx * 0.8, this.z - fz * 0.8)) / 1.6;
+        const pitch = -Math.atan(rise) * 180 / Math.PI;
+        this.pitch = Number.isNaN(this.pitch) ? pitch : this.pitch + (pitch - this.pitch) * (1 - Math.exp(-PITCH_SMOOTHING * dt));
         this.root.setPosition(this.x, this.y + ground.drawnLift(this.x, this.z), this.z);
         this.root.setEulerAngles(0, this.heading, 0);
-        this.tilt.setLocalEulerAngles(-Math.atan(rise) * 180 / Math.PI, 0, this.lean);
+        this.tilt.setLocalEulerAngles(this.pitch, 0, this.lean);
 
         if (this.down > 0 || this.standing < 1) {
             if (this.down <= 0) this.standing = Math.min(1, this.standing + dt / GET_UP_TIME);
@@ -264,7 +359,7 @@ class Rider {
                 this.stopped = true;
             }
         }
-        const p = pointOnLine(this.line!.shape, this.at);
+        const p = pointOnLine(this.line!.path, this.at);
         const side = Math.sin(this.phase) * Math.min(p.half * this.swing, 9);
         // right-hand side of the direction of travel
         const sx = -p.dirZ * this.line!.downhill, sz = p.dirX * this.line!.downhill;
@@ -274,11 +369,11 @@ class Rider {
 
 // A piste whose top is where this one ends
 function continuation(line: Line, lines: Line[]): Line | null {
-    const p = pointOnLine(line.shape, line.downhill > 0 ? line.length : 0);
+    const p = pointOnLine(line.path, line.downhill > 0 ? line.length : 0);
     let best: Line | null = null, bestD = 30;
     for (const other of lines) {
         if (other === line) continue;
-        const start = pointOnLine(other.shape, other.downhill > 0 ? 0 : other.length);
+        const start = pointOnLine(other.path, other.downhill > 0 ? 0 : other.length);
         const d = Math.hypot(start.x - p.x, start.z - p.z);
         if (d < bestD) { bestD = d; best = other; }
     }
@@ -308,6 +403,11 @@ export class ResortSkiers {
     private lastZ = 0;
 
     private readonly ground: ResortGround;
+    // the figures' meshes, shared by many people
+    private readonly adultMeshes: pc.Mesh[] = [];
+    private readonly kidMeshes: pc.Mesh[] = [];
+    private readonly instructorMesh: pc.Mesh;
+    private crowd = -1;               // the slider step the people were made for
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -322,8 +422,9 @@ export class ResortSkiers {
                 minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
             }
             const difficulty = shape.info.difficulty;
+            const path = smoothPath(shape.points, shape.along, shape.halves);
             this.lines.push({
-                shape, length,
+                path, length: path.along[path.along.length - 1],
                 downhill: ground.baseHeight(sx, sz) >= ground.baseHeight(ex, ez) ? 1 : -1,
                 easy: difficulty === 'green' || difficulty === 'blue',
                 minX, maxX, minZ, maxZ
@@ -333,35 +434,59 @@ export class ResortSkiers {
         const device = app.graphicsDevice;
         const random = () => this.random();
         // a handful of outfits, shared by many people
-        const adultMeshes: pc.Mesh[] = [];
+        const adultMeshes = this.adultMeshes;
         for (let i = 0; i < 8; i++) {
             adultMeshes.push(buildFigure({
                 jacket: JACKETS[i % JACKETS.length], pants: pick(PANTS, random),
                 helmet: pick(HELMETS, random), skis: pick(JACKETS, random), poles: true
             }).toMesh(device));
         }
-        const kidMeshes: pc.Mesh[] = [];
+        const kidMeshes = this.kidMeshes;
         for (let i = 0; i < KID_JACKETS.length; i++) {
             kidMeshes.push(buildFigure({
                 jacket: KID_JACKETS[i], pants: pick(PANTS, random), helmet: pick(KID_JACKETS, random),
                 skis: pick(KID_JACKETS, random), bib: BIBS[i % BIBS.length], poles: false
             }).toMesh(device));
         }
-        const instructorMesh = buildFigure({
+        this.instructorMesh = buildFigure({
             jacket: INSTRUCTOR_JACKET, pants: [20, 20, 25], helmet: [20, 20, 22], skis: [230, 230, 230], poles: true
         }).toMesh(device);
+        // (people come and go with the menu's slider: removing one must not
+        // destroy the mesh the others still use)
+        for (const mesh of [...adultMeshes, ...kidMeshes, this.instructorMesh]) mesh.incRefCount();
+        this.fitCrowd();
+    }
 
-        for (let i = 0; i < ADULTS; i++) {
-            this.adults.push({ person: new Person('adult', adultMeshes[i % adultMeshes.length]), rider: new Rider() });
+    // As many people as the menu's "Other skiers" slider asks for
+    private fitCrowd() {
+        const step = Math.max(0, Math.min(CROWDS.length - 1, Math.round(settings.npcs)));
+        if (step === this.crowd) return;
+        this.crowd = step;
+        const want = CROWDS[step];
+        while (this.adults.length > want.adults) this.adults.pop()!.person.remove();
+        while (this.adults.length < want.adults) {
+            const i = this.adults.length;
+            this.adults.push({ person: new Person('adult', this.adultMeshes[i % this.adultMeshes.length]), rider: new Rider() });
         }
-        for (let c = 0; c < CLASSES; c++) {
+        while (this.classes.length > want.classes) {
+            const group = this.classes.pop()!;
+            group.instructor.remove();
+            for (const kid of group.kids) kid.remove();
+        }
+        while (this.classes.length < want.classes) {
+            const c = this.classes.length;
             const kids: Person[] = [];
-            for (let k = 0; k < KIDS_PER_CLASS; k++) kids.push(new Person('kid', kidMeshes[(c * 2 + k) % kidMeshes.length]));
+            for (let k = 0; k < KIDS_PER_CLASS; k++) kids.push(new Person('kid', this.kidMeshes[(c * 2 + k) % this.kidMeshes.length]));
             this.classes.push({
-                instructor: new Person('instructor', instructorMesh), rider: new Rider(),
+                instructor: new Person('instructor', this.instructorMesh), rider: new Rider(),
                 kids, trail: [], trailLength: 0, knocked: new Set()
             });
         }
+    }
+
+    // For tests
+    get people(): Person[] {
+        return [...this.adults.map(a => a.person), ...this.classes.flatMap(g => [g.instructor, ...g.kids])];
     }
 
     private random(): number {
@@ -389,7 +514,7 @@ export class ResortSkiers {
             // leave room for a few turns before the end
             const left = line.downhill > 0 ? line.length - at : at;
             if (left < 80) continue;
-            const p = pointOnLine(line.shape, at);
+            const p = pointOnLine(line.path, at);
             const d = Math.hypot(p.x - px, p.z - pz);
             if (d < closest || d > SPAWN_FAR) continue;
             rider.line = line;
@@ -407,6 +532,7 @@ export class ResortSkiers {
 
     update(dt: number) {
         dt = Math.min(dt, 0.1);
+        this.fitCrowd();
         // after a jump across the map (teleport) it is like starting again
         if (Math.hypot(player.x - this.lastX, player.z - this.lastZ) > 200) this.started = false;
         this.lastX = player.x;
@@ -426,7 +552,7 @@ export class ResortSkiers {
             rider.turnRate = 0.7 + Math.random() * 0.7;
             rider.swing = 0.35 + Math.random() * 0.4;
             const p = rider.step(0, this.lines)!;
-            person.x = p.x; person.z = p.z;
+            person.snap(p.x, p.z, this.lineHeading(rider));
             person.down = 0; person.standing = 1;
         }
 
@@ -464,11 +590,15 @@ export class ResortSkiers {
                 const p = back.step(i === 0 ? 0 : behind / 40, this.lines)!;
                 this.addTrail(group, p.x, p.z);
             }
-            instructor.x = group.trail[group.trail.length - 1].x;
-            instructor.z = group.trail[group.trail.length - 1].z;
+            const end = group.trail[group.trail.length - 1];
+            instructor.snap(end.x, end.z, this.lineHeading(rider));
             Object.assign(rider, { at: back.at, phase: back.phase, line: back.line, stopped: false });
             instructor.down = 0; instructor.standing = 1;
-            for (const kid of kids) { kid.down = 0; kid.standing = 1; }
+            kids.forEach((kid, i) => {
+                const spot = this.trailPoint(group, group.trailLength - (i + 1) * KID_SPACING)!;
+                kid.snap(spot.x, spot.z, this.lineHeading(rider));
+                kid.down = 0; kid.standing = 1;
+            });
             group.knocked.clear();
         }
 
@@ -489,15 +619,7 @@ export class ResortSkiers {
         kids.forEach((kid, i) => {
             if (!kid.updateDown(dt) && kid.standing >= 1) {
                 const spot = this.trailPoint(group, group.trailLength - (i + 1) * KID_SPACING);
-                if (spot) {
-                    const moved = Math.hypot(spot.x - kid.x, spot.z - kid.z);
-                    if (moved > 0.02 && !instructorDown && !kidDown) {
-                        const target = Math.atan2(spot.x - kid.x, spot.z - kid.z) * 180 / Math.PI;
-                        kid.lean = turnLean(kid.heading, target, dt, moved / dt);
-                        kid.heading = target;
-                    }
-                    if (!instructorDown && !kidDown) { kid.x = spot.x; kid.z = spot.z; }
-                }
+                if (spot && !instructorDown && !kidDown) kid.moveTo(spot.x, spot.z, dt, rider.speed);
             } else if (kid.down <= 0 && kid.standing < 1) {
                 // back into the line once up again
                 const spot = this.trailPoint(group, group.trailLength - (i + 1) * KID_SPACING);
@@ -539,16 +661,14 @@ export class ResortSkiers {
     private ski(person: Person, rider: Rider, dt: number) {
         const p = rider.step(dt, this.lines);
         if (!p) return;
-        const moved = Math.hypot(p.x - person.x, p.z - person.z);
-        if (moved > 0.01) {
-            const target = Math.atan2(p.x - person.x, p.z - person.z) * 180 / Math.PI;
-            person.lean = turnLean(person.heading, target, dt, moved / Math.max(dt, 1e-3));
-            person.heading = target;
-        } else {
-            person.lean *= 0.9;
-        }
-        person.x = p.x;
-        person.z = p.z;
+        person.moveTo(p.x, p.z, dt, rider.stopped ? 0 : rider.speed);
+    }
+
+    // Which way the line goes down at the rider's spot (degrees)
+    private lineHeading(rider: Rider): number {
+        const line = rider.line!;
+        const p = pointOnLine(line.path, rider.at);
+        return Math.atan2(p.dirX * line.downhill, p.dirZ * line.downhill) * 180 / Math.PI;
     }
 
     // After getting up: carry on from the nearest point of the line
@@ -556,7 +676,7 @@ export class ResortSkiers {
         if (!rider.line) return;
         let best = rider.at, bestD = Infinity;
         for (let d = rider.at - 40; d <= rider.at + 40; d += 2) {
-            const p = pointOnLine(rider.line.shape, d);
+            const p = pointOnLine(rider.line.path, d);
             const dist = Math.hypot(p.x - person.x, p.z - person.z);
             if (dist < bestD) { bestD = dist; best = d; }
         }
@@ -599,13 +719,4 @@ export class ResortSkiers {
             }
         }
     }
-}
-
-// Lean into a turn: the faster and tighter the turn, the more lean (degrees)
-function turnLean(from: number, to: number, dt: number, speed: number): number {
-    const change = ((to - from) % 360 + 540) % 360 - 180;     // -180..180
-    const turnRate = change / Math.max(dt, 1e-3) * Math.PI / 180;   // rad/s
-    const lean = Math.atan(speed * turnRate / 9.81) * 180 / Math.PI;
-    // heading increasing = turning towards +x, so lean the top that way
-    return Math.max(-35, Math.min(35, -lean));
 }

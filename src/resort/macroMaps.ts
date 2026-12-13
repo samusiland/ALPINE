@@ -42,6 +42,7 @@ export function createMacroMaps(ground: ResortGround, forest: Float32Array, ligh
 
     const normalPixels = new Uint8Array(columns * rows * 4);
     const rockPixels = new Uint8Array(columns * rows * 4);
+    const rockAmounts = new Float32Array(columns * rows);    // (for the physics: skiing onto rock is a crash)
     const at = (c: number, r: number) => h[Math.min(rows - 1, Math.max(0, r)) * columns + Math.min(columns - 1, Math.max(0, c))];
 
     for (let r = 0; r < rows; r++) {
@@ -74,11 +75,14 @@ export function createMacroMaps(ground: ResortGround, forest: Float32Array, ligh
             rock *= 1 - ground.groomedAmount(x, z);
             const darkness = smoothStep((noise.noise(x * 0.012, z * 0.012) + 0.2) / 0.8);
             rockPixels[i * 4] = Math.round(rock * 255);
+            rockAmounts[i] = rock;
             rockPixels[i * 4 + 1] = Math.round(darkness * 255);
             rockPixels[i * 4 + 2] = Math.round(forest[i] * 255);
             rockPixels[i * 4 + 3] = Math.round(sun * 255);
         }
     }
+
+    ground.setRockMap(rockAmounts);
 
     const texture = (name: string, pixels: Uint8Array) => makeMapTexture(name, columns, rows, pixels);
 

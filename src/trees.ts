@@ -739,11 +739,19 @@ export interface TreeKit {
 }
 
 export function createTreeKit(): TreeKit {
+    const nearMeshes = Array.from({ length: VARIANTS }, (_, v) => buildNearTree(v));
+    const farMesh = buildFarTree();
+    // The tree shapes are shared by every patch of forest. PlayCanvas
+    // deletes a shape when the last thing using it is destroyed: when all
+    // the patches with one kind of tree had been removed (skiing far, a
+    // teleport), the next patches drew a deleted shape and every frame
+    // failed (the game froze). This keeps one use for ever.
+    for (const mesh of [...nearMeshes, farMesh]) mesh.incRefCount();
     return {
         nearMaterial: foliageMaterial(createNearTexture()),
         farMaterial: foliageMaterial(createFarTexture()),
-        nearMeshes: Array.from({ length: VARIANTS }, (_, v) => buildNearTree(v)),
-        farMesh: buildFarTree(),
+        nearMeshes,
+        farMesh,
         shapeOf,
         instanced,
         variants: VARIANTS,

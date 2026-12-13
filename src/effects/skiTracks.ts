@@ -32,6 +32,9 @@ const CARVE = { halfWidth: 0.025, color: [150, 168, 196], alpha: 0.75 };
 const SKID = { halfWidth: 0.16, color: [212, 222, 236], alpha: 0.5 };
 const HOCKEY = { halfWidth: 0.6, color: [205, 216, 232], alpha: 0.6 };
 const POWDER = { halfWidth: 0.09, color: [150, 170, 200], alpha: 0.8 };
+// on rock: the edges scratch thin pale lines; falling leaves a scuffed smear
+const ROCK_SCRATCH = { halfWidth: 0.012, color: [196, 190, 182], alpha: 0.5 };
+const ROCK_SMEAR = { halfWidth: 0.32, color: [150, 144, 136], alpha: 0.28 };
 
 const SKIS = 2;
 const VERTEX_COUNT = SKIS * POINTS_PER_TRACK * 2;
@@ -144,6 +147,7 @@ function nextSlot(slot: number): number {
 // Turning carves the same thin lines as skiing straight;
 // only braking scrapes the snow.
 function currentLook(braking: boolean, hockeyStopping: boolean) {
+    if (player.onRock > 0.5) return player.crashTimer > 0 ? ROCK_SMEAR : ROCK_SCRATCH;
     if (hockeyStopping) return HOCKEY;
     if (braking) return SKID;
 

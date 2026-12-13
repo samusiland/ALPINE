@@ -839,3 +839,18 @@ export function updateSkierModel(
         arm.pole.setLocalEulerAngles(poleTilt, 0, -arm.side * armOut * 0.6);
     }
 }
+
+// ---------- SKIS OFF (in a gondola or cable car cabin) ----------
+// Nobody sits in a cabin with skis on: they go in the rack on the
+// outside. This hides the skis, bindings and poles (the gloved fists stay).
+const SKI_PARTS = ['Ski', 'Binding Plate', 'Binding', 'Heel Lever'];
+const POLE_PARTS = ['Grip', 'Pole Strap', 'Shaft', 'Basket', 'Tip'];
+let stowable: pc.Entity[] | null = null;
+let stowed = false;
+
+export function stowSkis(off: boolean) {
+    if (off === stowed) return;
+    stowed = off;
+    stowable ??= skier.find(node => SKI_PARTS.includes(node.name) || POLE_PARTS.includes(node.name)) as pc.Entity[];
+    for (const part of stowable) part.enabled = !off;
+}

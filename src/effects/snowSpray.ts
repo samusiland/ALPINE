@@ -208,6 +208,8 @@ export function updateSnowSpray(
     hockeyStopping: boolean,
     landedThisFrame: boolean
 ) {
+    // (bare rock throws no snow)
+    onSnow = onSnow && player.onRock < 0.5;
     const speed = player.speed;
     const speedFactor = Math.min(1, speed / 20);
     const { forwardX, forwardZ, leftX, leftZ } = directions();

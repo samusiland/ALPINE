@@ -29,7 +29,7 @@ appElement.innerHTML = `
             A D / ← → &nbsp; TURN<br>
             SPACE &nbsp; HOLD TO LOAD, RELEASE TO JUMP<br>
             IN THE AIR: &nbsp; A D SPIN · W FRONTFLIP · S BACKFLIP · SHIFT GRAB<br>
-            E &nbsp; RIDE THE CHAIRLIFT (E AGAIN TO SKIP THE RIDE)<br>
+            E &nbsp; RIDE A LIFT (E AGAIN TO SKIP THE RIDE)<br>
             M &nbsp; PISTE MAP<br>
             R &nbsp; RESTART RUN<br>
             ESC &nbsp; MENU

@@ -23,14 +23,16 @@ const HALF_WIDTH: Record<PisteDifficulty, number> = {
     novice: 22, easy: 20, intermediate: 18, advanced: 15, expert: 13, freeride: 10, unknown: 17
 };
 const PATH_HALF_WIDTH = 4;        // a path across a steep slope: ~8 m wide
-const BENCH_KEEP = 0.25;          // how much of the hillside's sideways tilt a levelled piste keeps
-const BENCH_REACH = 6;            // metres past the piste edge the levelling blends out over
+const BENCH_KEEP = 0.2;           // how much of the hillside's sideways tilt a levelled piste keeps...
+const TILT_CAP = 1;               // ...softly capped: a piste's sides never end up more than ~1 m below or above its middle
+const BENCH_REACH = 12;           // metres past the piste edge the levelling blends out over
+const BANK_INSIDE = 2;            // ...starting this far inside the edge (a gentle bank, not a wall)
 const OVERLAP_BLEND = 25;         // metres over which overlapping pistes share their level
 export const DRAWN_SPACING = 2.5;  // metres between the points of the finest terrain squares
 const WIDTH_CHANGE = 15;          // metres over which a piste's width changes at a corner
 const CENTRE_STEP = 2;            // metres between the centre-line points bench() averages
-const CENTRE_SPREAD = 3;          // metres: how far that average reaches (bell-curve width)
-const CENTRE_REACH = 12;          // metres: points further along than this are ignored
+const CENTRE_SPREAD = 3;          // metres: each this much further away counts e times less
+const CENTRE_REACH = 24;          // metres: points further than this (beyond the nearest) are ignored
 const BEND_REACH = 12;           // metres: nearby pieces of a piste line within this count in a bend
 const EDGE_FEATHER = 3;           // metres over which groomed snow fades into powder
 const GROOM_SMOOTHING = 2;        // grid cells: how much the groomers even out the snow
@@ -92,7 +94,8 @@ export class ResortGround {
     readonly shapes: PisteShape[] = [];
     private centreHeights: Float32Array[] = [];
     // (scratch space for bench(), reused so it makes no garbage)
-    private readonly benchShapes = new Map<number, { stamp: number; nearest: number; half: number; sum: number; middle: number }>();
+    private readonly benchShapes = new Map<number, { stamp: number; margin: number; nearest: number; sum: number; middle: number }>();
+    private readonly benchPieces = new Float64Array(4 * 512);     // (bench()'s list of nearby pieces)
     private benchStamp = 0;
     private readonly index = new Map<number, number[]>();     // cell -> index entries
     private readonly terrain: LoadedGrid;
@@ -255,11 +258,16 @@ export class ResortGround {
         if (!list) return h;
         // The height of the piste's middle here is a soft average of the
         // ground at the centre-line points near this spot (points every
-        // CENTRE_STEP metres; nearer ones count more, in a bell curve).
+        // CENTRE_STEP metres; nearer ones count more, fading with distance).
         // Snapping to the nearest point of the line instead leaves a
         // little crest at every corner of the line, enough to throw a
         // fast skier into the air.
+        // First the pieces of piste line near here (and, for each piste,
+        // how near its nearest piece is); then the centre points, only
+        // those that can matter: each 3 m further than the nearest counts
+        // e times less, so beyond CENTRE_REACH more they count for nothing
         let pieces = 0;
+        const found = this.benchPieces;
         for (const code of list) {
             const id = Math.floor(code / 65536), segment = code - id * 65536;
             if (segment === AREA) continue;
@@ -270,36 +278,66 @@ export class ResortGround {
             const dx = p[segment][0] - ax, dz = p[segment][1] - az;
             const length2 = dx * dx + dz * dz;
             if (length2 < 1e-6) continue;
-            const length = Math.sqrt(length2);
-            const tRaw = ((x - ax) * dx + (z - az) * dz) / length2;
-            const t = Math.max(0, Math.min(1, tRaw));
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
             const distance = Math.hypot(x - ax - dx * t, z - az - dz * t);
-            const half = halfAt(shape, segment, t);
-            if (distance - half >= BENCH_REACH + BEND_REACH) continue;
+            // (pieces too far away to matter are skipped, all at the same
+            // distance: by the piece's own width, a narrow skiway's centre
+            // points (the nearest ones) dropped out while a wide piece's
+            // stayed, and the levelling jumped)
+            if (distance - shape.half >= BENCH_REACH + BEND_REACH) continue;
 
             let entry = this.benchShapes.get(id);
             if (!entry || entry.stamp !== this.benchStamp) {
-                entry = { stamp: this.benchStamp, nearest: Infinity, half: 0, sum: 0, middle: 0 };
+                entry = { stamp: this.benchStamp, margin: Infinity, nearest: Infinity, sum: 0, middle: 0 };
                 this.benchShapes.set(id, entry);
             }
-            if (distance < entry.nearest) { entry.nearest = distance; entry.half = half; }
-
-            // centre points on this piece, within reach of the projection
+            // how far outside the piste this spot is: by the piece it is
+            // MOST inside (not simply the nearest piece: where a wide run
+            // narrows into a skiway, the nearest piece can flip from wide
+            // to narrow in a step, and the levelling with it, leaving a
+            // ledge of several metres in the snow that launched skiers)
+            entry.margin = Math.min(entry.margin, distance - halfAt(shape, segment, t));
+            entry.nearest = Math.min(entry.nearest, distance);
+            if (pieces * 4 + 3 >= found.length) break;      // (never more than this many)
+            found[pieces * 4] = id;
+            found[pieces * 4 + 1] = segment;
+            found[pieces * 4 + 2] = t;
+            found[pieces * 4 + 3] = distance;
+            pieces++;
+        }
+        for (let n = 0; n < pieces; n++) {
+            const id = found[n * 4], segment = found[n * 4 + 1], t = found[n * 4 + 2], distance = found[n * 4 + 3];
+            const entry = this.benchShapes.get(id)!;
+            const reach = entry.nearest + CENTRE_REACH;
+            if (distance > reach) continue;
+            const shape = this.shapes[id];
+            const p = shape.points;
+            const ax = p[segment - 1][0], az = p[segment - 1][1];
+            const dx = p[segment][0] - ax, dz = p[segment][1] - az;
+            const length = Math.hypot(dx, dz);
             const startAlong = shape.along[segment - 1];
             const heights = this.centreHeights[id];
-            const from = Math.max(0, Math.ceil((startAlong + t * length - CENTRE_REACH) / CENTRE_STEP));
-            const to = Math.min(heights.length - 1, Math.floor((startAlong + t * length + CENTRE_REACH) / CENTRE_STEP));
+            // the points on this piece within `reach` of here
+            const window = Math.sqrt(reach * reach - distance * distance);
+            const from = Math.max(0, Math.ceil((startAlong + t * length - window) / CENTRE_STEP));
+            const to = Math.min(heights.length - 1, Math.floor((startAlong + t * length + window) / CENTRE_STEP));
+            const farthest = reach * reach;
             for (let k = from; k <= to; k++) {
                 const a = k * CENTRE_STEP - startAlong;
                 // each point belongs to exactly one piece (the last one gets its end too)
                 if (a < 0 || (a >= length && segment < p.length - 1) || a > length + 1e-6) continue;
                 const f = a / length;
                 const ex = x - ax - dx * f, ez = z - az - dz * f;
-                const w = Math.exp(-(ex * ex + ez * ez) / (2 * CENTRE_SPREAD * CENTRE_SPREAD));
+                const e2 = ex * ex + ez * ez;
+                if (e2 > farthest) continue;
+                // (by distance, not distance squared: inside a hairpin,
+                // between two arms of the run at different heights, the
+                // middle then changes from one arm's height to the
+                // other's over several metres, not in a sudden fold)
+                const w = Math.exp(-Math.sqrt(e2) / CENTRE_SPREAD);
                 entry.sum += w;
                 entry.middle += w * heights[k];
             }
-            pieces++;
         }
         if (pieces === 0) {
             this.benchStamp++;
@@ -311,17 +349,22 @@ export class ResortGround {
         for (const entry of this.benchShapes.values()) {
             if (entry.stamp !== this.benchStamp || entry.sum <= 0) continue;
             const middle = entry.middle / entry.sum;
-            const margin = entry.nearest - entry.half;
+            const margin = entry.margin;
             // (the levelling reaches a little past the edge, so the
             // hillside meets it in a bank, not a wall)
             if (margin >= BENCH_REACH) continue;
             // how much of the levelling is done here (none past the edge)
-            const weight = 1 - smoothStep((margin + EDGE_FEATHER) / (BENCH_REACH + EDGE_FEATHER));
+            // (nearly all of it up to the edge, so even a narrow skiway
+            // is level; then a wide bank down/up to the hillside)
+            const weight = 1 - smoothStep((margin + BANK_INSIDE) / (BENCH_REACH + BANK_INSIDE));
             // where pistes overlap, whose level to use: shared over a
             // wide distance, so two pistes at different heights side by
             // side meet in a gentle roll, not a ledge
             const share = smoothStep((BENCH_REACH - margin) / (BENCH_REACH + OVERLAP_BLEND));
-            total += share * (middle + (h - middle) * BENCH_KEEP - h);
+            // a little of the hillside's tilt stays (pistes do lean a
+            // bit), but on a steep hillside the groomers cut it flatter
+            const kept = (h - middle) * BENCH_KEEP;
+            total += share * (middle + kept / (1 + Math.abs(kept) / TILT_CAP) - h);
             weights += share;
             strongest = Math.max(strongest, weight);
         }
@@ -390,6 +433,21 @@ export class ResortGround {
     }
 
     // 0..1: how groomed the snow is (bilinear between grid points)
+    // How much bare rock shows at a point (0..1), from the same map the
+    // terrain is painted with (filled in by createMacroMaps)
+    private rockMap: Float32Array | null = null;
+    setRockMap(rock: Float32Array) { this.rockMap = rock; }
+    rockAt(x: number, z: number): number {
+        const map = this.rockMap;
+        if (!map) return 0;
+        const g = this.terrain;
+        const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
+        if (fc < 0 || fr < 0 || fc >= g.columns - 1 || fr >= g.rows - 1) return 0;
+        const c = Math.floor(fc), r = Math.floor(fr), tc = fc - c, tr = fr - r;
+        const i = r * g.columns + c, W = g.columns;
+        return (map[i] * (1 - tc) + map[i + 1] * tc) * (1 - tr) + (map[i + W] * (1 - tc) + map[i + W + 1] * tc) * tr;
+    }
+
     groomedAmount(x: number, z: number): number {
         const g = this.terrain;
         const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
@@ -587,6 +645,7 @@ export class ResortGround {
         setGround({
             surfaceHeight: (x, z) => this.surfaceHeight(x, z),
             drawnLift: (x, z) => this.drawnLift(x, z),
+            rockAt: (x, z) => this.rockAt(x, z),
             slopeAlong: (x, z, dirX, dirZ) =>
                 // (rise per metre along the direction: negative = downhill,
                 // the same as the classic mountain's slopeAlong)

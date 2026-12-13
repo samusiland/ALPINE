@@ -77,7 +77,7 @@ class VillageMesh {
     }
 }
 
-export function createVillage(ground: ResortGround, macro: MacroMaps) {
+export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear?: (x: number, z: number) => boolean) {
     const material = new pc.StandardMaterial();
     material.useMetalness = true;
     material.metalness = 0;
@@ -90,9 +90,14 @@ export function createVillage(ground: ResortGround, macro: MacroMaps) {
     const root = new pc.Entity('Village');
     app.root.addChild(root);
 
-    let count = 0;
+    let count = 0, cleared = 0;
     for (const building of ground.resort.buildings) {
         const centre = centroid(building.outline);
+        // a lift station's own hall (the lifts build their own stations)
+        if (keepClear && (keepClear(centre[0], centre[1]) || building.outline.some(([x, z]) => keepClear(x, z)))) {
+            cleared++;
+            continue;
+        }
         const key = `${Math.floor(centre[0] / CELL)},${Math.floor(centre[1] / CELL)}`;
         let mesh = cells.get(key);
         if (!mesh) cells.set(key, mesh = new VillageMesh());
@@ -109,7 +114,7 @@ export function createVillage(ground: ResortGround, macro: MacroMaps) {
         });
         root.addChild(entity);
     }
-    console.log(`ALPINE: ${count} buildings`);
+    console.log(`ALPINE: ${count} buildings (${cleared} left out at lift stations)`);
 }
 
 function addBuilding(mesh: VillageMesh, building: Building, ground: ResortGround): boolean {

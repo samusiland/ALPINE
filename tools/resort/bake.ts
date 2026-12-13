@@ -20,12 +20,12 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import { decodePng, encodePng } from './png.ts';
-import { RESORTS } from './resorts.ts';
+import { RESORTS, type Summit, type SummitFace } from './resorts.ts';
 import { toLocal, metresPerPixel } from '../../src/resort/geo.ts';
 import { sampleHeights, sampleGrid, packHeights, TERRARIUM_URL } from '../../src/resort/terrarium.ts';
 import { loadCopernicus } from '../../src/resort/copernicus.ts';
 import { SimplexNoise } from '../../src/world/noise.ts';
-import { overpassQuery, parseOverpass, OVERPASS_SERVERS } from '../../src/resort/osm.ts';
+import { overpassQuery, parseOverpass, railStopQuery, parseRailStops, OVERPASS_SERVERS } from '../../src/resort/osm.ts';
 import type { HeightGrid, ResortData, Point, Origin } from '../../src/resort/types.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -83,8 +83,16 @@ async function readRange(url: string, offset: number, length: number): Promise<U
 }
 
 async function loadOsm(): Promise<{ elements: never[] }> {
-    const query = overpassQuery(resort.box);
-    const bytes = await cachedFetch(`osm-${slug}-${hash(query)}.json`, async () => {
+    return askOverpass(overpassQuery(resort.box), 'osm');
+}
+
+// (the railway stops: their own question, cached on their own)
+async function loadRailStops(): Promise<{ elements: never[] }> {
+    return askOverpass(railStopQuery(resort.box), 'osm-stops');
+}
+
+async function askOverpass(query: string, name: string): Promise<{ elements: never[] }> {
+    const bytes = await cachedFetch(`${name}-${slug}-${hash(query)}.json`, async () => {
         for (let round = 0; round < 5; round++) for (const server of OVERPASS_SERVERS) {
             if (round > 0 && server === OVERPASS_SERVERS[0]) {
                 console.log(`  all busy: waiting ${20 * round} s before round ${round + 1} ...`);
@@ -243,6 +251,7 @@ const backdrop = await bakeGrid('backdrop', resort.backdropBox, resort.backdropS
 
 console.log('OpenStreetMap:');
 const features = parseOverpass(await loadOsm(), origin);
+const railStops = parseRailStops(await loadRailStops(), origin);
 fixSummits(terrain.grid, terrain.heights);
 // (the heights changed: write them again)
 {
@@ -290,9 +299,15 @@ function fixSummits(grid: HeightGrid, heights: Float32Array) {
             continue;
         }
 
+        if (Array.isArray(recipe.faces)) {
+            shapeSummit(grid, heights, peak.height, pc, pr, recipe, recipe.faces);
+            console.log(`  summit ${peak.name}: ${Math.round(measured)} -> ${peak.height} m (rebuilt from its faces)`);
+            continue;
+        }
+
         // Rebuilt summit: a pyramid of `faces` rock faces
         const rotation = recipe.rotation * Math.PI / 180;
-        const sector = (2 * Math.PI) / recipe.faces;
+        const sector = (2 * Math.PI) / (recipe.faces as number);
         const reach = Math.ceil(recipe.outer * 1.5 / grid.spacing) + 1;
         for (let r = Math.max(0, Math.floor(pr) - reach); r <= Math.min(grid.rows - 1, Math.ceil(pr) + reach); r++) {
             for (let c = Math.max(0, Math.floor(pc) - reach); c <= Math.min(grid.columns - 1, Math.ceil(pc) + reach); c++) {
@@ -322,6 +337,80 @@ function fixSummits(grid: HeightGrid, heights: Float32Array) {
     }
 }
 
+// A summit built from its real faces: each face is a slope of rock with
+// its own direction and steepness, and the height anywhere is the lowest
+// of them (so ridges form where two faces meet, as on a real mountain).
+// The top is steeper (the horn), leans over a little, and can be a short
+// ridge; layered rock makes bands of ledges where snow lies.
+function shapeSummit(grid: HeightGrid, heights: Float32Array, top: number, pc: number, pr: number,
+    recipe: Summit, faces: SummitFace[]) {
+    const smooth = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+    const noise = new SimplexNoise(4478);
+    // azimuth (degrees from north, clockwise) -> direction in x (east) / z (south)
+    const direction = (azimuth: number) => {
+        const a = azimuth * Math.PI / 180;
+        return { x: Math.sin(a), z: -Math.cos(a) };
+    };
+    const normals = faces.map(f => direction(f.azimuth));
+    // the summit ridge: from the top to its other end
+    const ridgeDir = recipe.summitRidge ? direction(recipe.summitRidge.azimuth) : { x: 0, z: 0 };
+    const ridgeLength = recipe.summitRidge?.metres ?? 0;
+    // how far out a face starts: it must not cut into the summit ridge
+    const offsets = normals.map(n => Math.max(0, (n.x * ridgeDir.x + n.z * ridgeDir.z) * ridgeLength));
+    const steepTop = recipe.steepTop ?? 0;
+    const lean = recipe.lean ? direction(recipe.lean.azimuth) : { x: 0, z: 0 };
+    const leanMetres = recipe.lean?.metres ?? 0;
+
+    // height below the top, at a point (dx, dz) from it
+    const drop = (dx: number, dz: number) => {
+        let deepest = 0, across = 0;
+        faces.forEach((face, i) => {
+            const out = Math.max(0, dx * normals[i].x + dz * normals[i].z - offsets[i]);
+            // steeper over the top `steepTop` metres (the horn: up to
+            // twice as steep at the very top)
+            const extra = steepTop > 0 ? 1.0 * steepTop * (1 - Math.exp(-out / steepTop)) : 0;
+            const d = face.slope * (out + extra);
+            if (d > deepest) { deepest = d; across = out; }
+        });
+        return { deepest, across };
+    };
+
+    const reach = Math.ceil(recipe.outer * 1.6 / grid.spacing) + 1;
+    for (let r = Math.max(0, Math.floor(pr) - reach); r <= Math.min(grid.rows - 1, Math.ceil(pr) + reach); r++) {
+        for (let c = Math.max(0, Math.floor(pc) - reach); c <= Math.min(grid.columns - 1, Math.ceil(pc) + reach); c++) {
+            let dx = (c - pc) * grid.spacing, dz = (r - pr) * grid.spacing;
+            // the horn leans over: near the top, the faces are measured
+            // from a top moved that way (how near: from a first guess)
+            const first = drop(dx, dz).deepest;
+            const leaning = leanMetres * (1 - smooth(first / 380));
+            dx -= lean.x * leaning; dz -= lean.z * leaning;
+            const { deepest, across } = drop(dx, dz);
+            if (across > recipe.outer) continue;
+            let h = top - deepest;
+            // gullies down the faces below the horn (not on the ridges)
+            h -= noise.ridged(dx * 0.005, dz * 0.005, 3) * 14 * smooth((across - 120) / 200);
+            // shoulders: steps on the ridges
+            for (const s of recipe.shoulders ?? []) {
+                const d = direction(s.azimuth);
+                const along = dx * d.x + dz * d.z, side = dx * d.z - dz * d.x;
+                h += s.height * Math.exp(-(((along - s.distance) / s.width) ** 2)) * Math.exp(-((side / (s.width * 0.7)) ** 2));
+            }
+            // ledges: the layered rock steps, so some bands are less steep
+            // (snow sticks there) and others steeper (bare rock); broken
+            // up and wavy, not neat stripes
+            if (recipe.ledges) {
+                const wobble = noise.noise(dx * 0.0025, dz * 0.0025) * 0.9 + noise.noise(dx * 0.011, dz * 0.011) * 0.25;
+                const u = (h + 0.06 * dx) / recipe.ledges + wobble;
+                const strength = 0.3 * (0.4 + 0.6 * smooth((noise.noise(dx * 0.006 + 40, dz * 0.006) + 0.2) / 0.8));
+                h -= strength * recipe.ledges / (2 * Math.PI) * Math.sin(2 * Math.PI * u) * smooth(across / 60);
+            }
+            const weight = 1 - smooth((across - recipe.inner) / (recipe.outer - recipe.inner));
+            const i = r * grid.columns + c;
+            heights[i] += (h - heights[i]) * weight;
+        }
+    }
+}
+
 const bounds = (() => {
     const [minX, maxZ] = toLocal(origin, west, south);
     const [maxX, minZ] = toLocal(origin, east, north);
@@ -338,6 +427,7 @@ const data: ResortData = {
     lifts: features.lifts.map(l => ({ ...l, points: l.points.map(round) })),
     stations: features.stations.map(s => ({ ...s, outline: s.outline.map(round), point: round(s.point) })),
     peaks: features.peaks.map(p => ({ ...p, point: round(p.point) })),
+    railStops: railStops.map(s => ({ ...s, point: round(s.point) })),
     forests: features.forests.map(f => ({ outer: f.outer.map(round), holes: f.holes.map(h => h.map(round)) })),
     glaciers: features.glaciers.map(f => ({ outer: f.outer.map(round), holes: f.holes.map(h => h.map(round)) })),
     water: features.water.map(f => ({ outer: f.outer.map(round), holes: f.holes.map(h => h.map(round)) })),
@@ -348,6 +438,6 @@ const data: ResortData = {
 writeFileSync(join(outDir, 'resort.json'), JSON.stringify(data));
 preview(data, terrain.heights);
 
-console.log(`pistes ${data.pistes.length}, lifts ${data.lifts.length}, stations ${data.stations.length}, peaks ${data.peaks.length}, ` +
+console.log(`pistes ${data.pistes.length}, lifts ${data.lifts.length}, stations ${data.stations.length}, railway stops ${railStops.length}, peaks ${data.peaks.length}, ` +
     `forests ${data.forests.length}, glaciers ${data.glaciers.length}, lakes ${data.water.length}, buildings ${data.buildings.length}`);
 console.log(`Done in ${((Date.now() - started) / 1000).toFixed(1)} s -> public/resorts/${slug}/`);

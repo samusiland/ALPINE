@@ -6,7 +6,7 @@ import { app } from './engine';
 
 // ---------- PAINTED TEXTURES ----------
 
-function canvasTexture(canvas: HTMLCanvasElement, name: string, srgb: boolean): pc.Texture {
+export function canvasTexture(canvas: HTMLCanvasElement, name: string, srgb: boolean): pc.Texture {
     const texture = new pc.Texture(app.graphicsDevice, {
         name,
         format: srgb ? pc.PIXELFORMAT_SRGBA8 : pc.PIXELFORMAT_RGBA8,

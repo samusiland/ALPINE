@@ -49,6 +49,8 @@ let glide: Loop;       // skis running straight on the snow
 let carveRip: Loop;    // the edge slicing into the snow in a turn
 let carveBody: Loop;   // the deep "pressure" of a hard carve
 let scrape: Loop;      // skidding: braking and hockey stops
+let rockScrape: Loop;  // steel edges grinding over bare rock
+let rockRumble: Loop;  // a body tumbling down the rocks
 let spray: Loop;       // snow sprayed into the air while skidding
 let grind: Loop;       // sliding on a rail or box (snowpark)
 let motor: Loop;       // the moving carpet's motor
@@ -126,6 +128,7 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 const random = (min: number, max: number) => min + Math.random() * (max - min);
 
 let carveFlutter: OscillatorNode;
+let rockClock = 0;
 let flapFlutter: OscillatorNode;
 
 function startAudio() {
@@ -162,6 +165,8 @@ function startAudio() {
     carveFlutter = addFlutter(carveRip, 22, 0.25);
     carveBody = makeLoop(brownNoise, 'lowpass', 260, 1.5);
     scrape = makeLoop(whiteNoise, 'bandpass', 2000, 0.9);
+    rockScrape = makeLoop(whiteNoise, 'bandpass', 650, 1.6);
+    rockRumble = makeLoop(brownNoise, 'lowpass', 170, 1.2);
     spray = makeLoop(whiteNoise, 'highpass', 4500, 0.7);
     grind = makeLoop(whiteNoise, 'bandpass', 3600, 9);
     motor = makeLoop(brownNoise, 'lowpass', 160);
@@ -329,7 +334,7 @@ function treeWhoosh(side: number, strength: number) {
 // For testing: the current volume of each looping sound
 export function audioLevels() {
     if (!context) return null;
-    const loops = { windLeft, windRight, windRoar, whistle, flap, ambientLeft, glide, carveRip, carveBody, scrape, spray, grind, motor };
+    const loops = { windLeft, windRight, windRoar, whistle, flap, ambientLeft, glide, carveRip, carveBody, scrape, spray, grind, motor, rockScrape, rockRumble };
     return {
         state: context.state,
         ...Object.fromEntries(Object.entries(loops).map(([name, loop]) => [name, +loop.gain.gain.value.toFixed(3)]))
@@ -377,6 +382,10 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     const onSnow = !player.airborne && !player.riding && !player.onCarpet
         && player.sliding < 0 && player.crashTimer <= 0;
     const powder = onSnow ? offPisteAmount(player.x, player.z) : 0;
+    // on rock the snow sounds give way to stone (0 snow .. 1 bare rock)
+    const onGround = !player.airborne && !player.riding && !player.onCarpet && player.sliding < 0;
+    const rocky = onGround ? clamp((player.onRock - 0.3) / 0.25, 0, 1) : 0;
+    const snowy = 1 - rocky;
     const moving = Math.min(1, speed / 4);        // fades in from a standstill
 
     // ---- Turning ----
@@ -421,13 +430,31 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     // ---- Skis on the snow ----
     // Gliding hiss: soft and deep in powder, bright and hard on the piste.
     // Quieter while carving or skidding (those sounds take over).
-    glideTo(glide.gain.gain, onSnow ? (0.05 + 0.11 * fast) * moving * (1 + 0.6 * powder) * (1 - 0.5 * skidding) * (1 - 0.35 * turning) : 0);
+    glideTo(glide.gain.gain, onSnow ? snowy * (0.05 + 0.11 * fast) * moving * (1 + 0.6 * powder) * (1 - 0.5 * skidding) * (1 - 0.35 * turning) : 0);
     glideTo(glide.filter.frequency, 3200 - 2300 * powder + 1200 * fast, 0.2);
 
     // Carving: the edge "rips" through the snow. Harder turns sound higher
     // and louder, and it comes from the side you're turning to. At speed
     // the ski starts to chatter (the flutter speeds up).
-    const carving = onSnow && skidding === 0 ? turning * moving : 0;
+    const carving = onSnow && skidding === 0 ? turning * moving * snowy : 0;
+
+    // ---- On rock ----
+    // Edges grinding and skittering over stone (rough and irregular), and
+    // falling down the rocks: a heavy rumble, thuds and stones knocked loose
+    const tumbling = player.tumbling && player.crashTimer > 0;
+    const grit = 0.5 + Math.random();
+    glideTo(rockScrape.gain.gain, rocky * moving * (tumbling ? 0.55 : 0.3 + 0.35 * fast) * grit, 0.02);
+    glideTo(rockScrape.filter.frequency, (tumbling ? 380 : 520) + 45 * speed + 400 * turning, 0.05);
+    glideTo(rockRumble.gain.gain, tumbling ? 0.7 * Math.min(1, speed / 5) : 0, 0.05);
+    if (rocky > 0 && speed > 1) {
+        rockClock += dt * rocky * (tumbling ? 9 : 3 + 10 * fast);
+        while (rockClock > 1) {
+            rockClock -= 1;
+            // a stone clicking off the skis (sharp, mid-high, here or there)
+            burst({ volume: random(0.06, 0.18), seconds: random(0.03, 0.08), frequency: random(1400, 3200), type: 'bandpass', q: 3, attack: 0.002, pan: random(-0.6, 0.6), delay: random(0, dt) });
+            if (tumbling && Math.random() < 0.45) thump(random(0.35, 0.7), random(55, 90), 0.22, random(0, dt));
+        }
+    }
     glideTo(carveRip.gain.gain, carving * (0.22 + 0.45 * fast) * (1 - 0.75 * powder), 0.06);
     glideTo(carveRip.filter.frequency, (700 + 900 * turning + 700 * fast) * (1 - 0.55 * powder), 0.1);
     glideTo(carveRip.pan.pan, lean * 0.55, 0.1);
@@ -453,8 +480,8 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
 
     // Snow crystals crackling under the skis: more of them the faster you
     // go, and many more while carving or skidding
-    if (onSnow && speed > 0.5) {
-        grainClock += dt * (6 + 30 * fast + 40 * carving + 60 * skidding) * (1 - 0.5 * powder);
+    if (onSnow && speed > 0.5 && rocky < 1) {
+        grainClock += dt * (6 + 30 * fast + 40 * carving + 60 * skidding) * (1 - 0.5 * powder) * snowy;
         while (grainClock > 1) {
             grainClock -= 1;
             const loud = 0.025 + 0.04 * fast + 0.05 * carving + 0.05 * skidding;

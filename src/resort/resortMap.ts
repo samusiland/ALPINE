@@ -40,12 +40,13 @@ type Hover =
 export class ResortMap {
     private readonly ground: ResortGround;
     private readonly overlay: HTMLDivElement;
-    private readonly canvas: HTMLCanvasElement;
-    private readonly ctx: CanvasRenderingContext2D;
+    private canvas: HTMLCanvasElement;
+    private ctx: CanvasRenderingContext2D;
     private readonly background: HTMLCanvasElement;
     private readonly lifts: Lift[];
     private open = false;
     private time = 0;
+    private names = true;          // lift names (not on the mini map)
 
     // The view: the world point at the middle of the screen and the zoom
     private centerX = 0;
@@ -314,22 +315,78 @@ export class ResortMap {
             .join('');
     }
 
-    update(dt: number) {
-        this.time += dt;
-        const canvas = this.canvas, ctx = this.ctx;
-        if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
-            canvas.width = window.innerWidth;
-            canvas.height = window.innerHeight;
-        }
-        ctx.fillStyle = '#26323f';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    // For the mini map: the mountains of the ski area (where the pistes
+    // and lifts are, and a margin around them) painted once into a
+    // picture of their own; the lines go on top, fresh every frame
+    // (drawLinesAround), so they stay sharp
+    renderMountains(maxPixels: number): { image: HTMLCanvasElement; minX: number; minZ: number; scale: number } {
+        let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+        const take = (points: Point[]) => {
+            for (const [x, z] of points) {
+                minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+                minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+            }
+        };
+        for (const shape of this.ground.shapes) take(shape.points);
+        for (const lift of this.lifts) take(lift.points);
+        const MARGIN = 1500;
+        const g = this.ground.resort.terrain;
+        minX = Math.max(g.minX, minX - MARGIN); minZ = Math.max(g.minZ, minZ - MARGIN);
+        maxX = Math.min(g.minX + (g.columns - 1) * g.spacing, maxX + MARGIN);
+        maxZ = Math.min(g.minZ + (g.rows - 1) * g.spacing, maxZ + MARGIN);
+        const scale = Math.min(0.3, Math.sqrt(maxPixels / ((maxX - minX) * (maxZ - minZ))));
 
-        // the painted mountains
+        const image = document.createElement('canvas');
+        image.width = Math.ceil((maxX - minX) * scale);
+        image.height = Math.ceil((maxZ - minZ) * scale);
+        this.drawInto(image, minX + image.width / 2 / scale, minZ + image.height / 2 / scale, scale, () => this.drawMountains());
+        return { image, minX, minZ, scale };
+    }
+
+    // For the mini map: the pistes and lifts around a point, drawn into
+    // its canvas (already turned and clipped by the mini map)
+    drawLinesAround(target: HTMLCanvasElement, centerX: number, centerZ: number, scale: number) {
+        this.drawInto(target, centerX, centerZ, scale, () => {
+            this.drawPistes();
+            this.drawLifts();
+        });
+    }
+
+    // Use this map's drawing code on another canvas, then switch back
+    private drawInto(target: HTMLCanvasElement, centerX: number, centerZ: number, scale: number, draw: () => void) {
+        const saved = { canvas: this.canvas, ctx: this.ctx, centerX: this.centerX, centerZ: this.centerZ, scale: this.scale, hover: this.hover };
+        this.canvas = target;
+        this.ctx = target.getContext('2d')!;
+        this.centerX = centerX;
+        this.centerZ = centerZ;
+        this.scale = scale;
+        this.hover = null;
+        this.names = false;
+        draw();
+        Object.assign(this, saved);
+        this.names = true;
+    }
+
+    private drawMountains() {
+        const ctx = this.ctx;
+        ctx.fillStyle = '#26323f';
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
         const g = this.ground.resort.terrain;
         const [ox, oy] = this.toScreen(g.minX - g.spacing / 2, g.minZ - g.spacing / 2);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(this.background, ox, oy, g.columns * g.spacing * this.scale, g.rows * g.spacing * this.scale);
+    }
+
+    update(dt: number) {
+        this.time += dt;
+        const canvas = this.canvas;
+        if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        // the painted mountains
+        this.drawMountains();
 
         this.drawPistes();
         this.drawLifts();
@@ -337,6 +394,24 @@ export class ResortMap {
         this.drawPisteNumbers();
         this.drawPlayer();
         this.drawHover();
+    }
+
+    // Is any of this line on the canvas? (each line's box is worked out
+    // once; lines off the canvas aren't drawn at all)
+    private readonly boxes = new WeakMap<Point[], number[]>();
+    private inView(points: Point[]): boolean {
+        let box = this.boxes.get(points);
+        if (!box) {
+            box = [Infinity, Infinity, -Infinity, -Infinity];
+            for (const [x, z] of points) {
+                box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], z);
+                box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], z);
+            }
+            this.boxes.set(points, box);
+        }
+        const margin = 60 / this.scale;     // (wide lines and station squares)
+        const [left, top] = this.toWorld(0, 0), [right, bottom] = this.toWorld(this.canvas.width, this.canvas.height);
+        return box[2] > left - margin && box[0] < right + margin && box[3] > top - margin && box[1] < bottom + margin;
     }
 
     private pathLine(points: Point[]) {
@@ -357,6 +432,7 @@ export class ResortMap {
 
         // areas (wide slopes drawn as outlines) first, softly filled
         for (const shape of this.ground.shapes) {
+            if (!this.inView(shape.points)) continue;
             if (!shape.piste.area) continue;
             this.pathLine(shape.points);
             ctx.closePath();
@@ -367,6 +443,7 @@ export class ResortMap {
         }
         // a white edge under every piste so they stand out on the rock
         for (const shape of this.ground.shapes) {
+            if (!this.inView(shape.points)) continue;
             if (shape.piste.area) continue;
             this.pathLine(shape.points);
             ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
@@ -376,7 +453,7 @@ export class ResortMap {
         }
         // easiest first, so the harder runs show where they overlap
         const order: Difficulty[] = ['green', 'blue', 'red', 'black', 'route', 'park'];
-        const shapes = this.ground.shapes.filter(s => !s.piste.area)
+        const shapes = this.ground.shapes.filter(s => !s.piste.area && this.inView(s.points))
             .sort((a, b) => order.indexOf(a.info.difficulty) - order.indexOf(b.info.difficulty));
         for (const shape of shapes) {
             const highlighted = this.hover?.kind === 'piste' && this.hover.shape === shape;
@@ -393,6 +470,7 @@ export class ResortMap {
     private drawLifts() {
         const ctx = this.ctx;
         for (const lift of this.lifts) {
+            if (!this.inView(lift.points)) continue;
             const highlighted = this.hover?.kind === 'lift' && this.hover.lift === lift;
             const a = lift.points[0], b = lift.points[lift.points.length - 1];
             // a straight line between the stations (lifts are straight;
@@ -420,7 +498,7 @@ export class ResortMap {
             }
             // names of the big lifts when zoomed in enough to read them
             const length = Math.hypot(b[0] - a[0], b[1] - a[1]) * this.scale;
-            if (lift.name && length > 140) {
+            if (this.names && lift.name && length > 140) {
                 const [ax, ay] = this.toScreen(a[0], a[1]);
                 const [bx, by] = this.toScreen(b[0], b[1]);
                 let angle = Math.atan2(by - ay, bx - ax);

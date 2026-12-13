@@ -1,4 +1,4 @@
-import type { Building, Lift, LiftType, Origin, Peak, Piste, PisteDifficulty, Point, Polygon, Station } from './types.ts';
+import type { Building, Lift, LiftType, Origin, Peak, Piste, PisteDifficulty, Point, Polygon, RailStop, Station } from './types.ts';
 import { toLocal } from './geo.ts';
 
 // --------------------------------------------------
@@ -51,6 +51,32 @@ export function overpassQuery(box: BoundingBox): string {
 out body;
 >;
 out body qt;`;
+}
+
+// The stops of the railways (stations and halts), asked separately so
+// adding them didn't change (and re-download) the big question above
+export function railStopQuery(box: BoundingBox): string {
+    const b = `(${box.south},${box.west},${box.north},${box.east})`;
+    return `[out:json][timeout:60];
+(
+  node["railway"~"^(station|halt|stop)$"]["name"]${b};
+  node["public_transport"~"^(station|stop_position|platform)$"]["train"="yes"]["name"]${b};
+  node["public_transport"~"^(station|stop_position|platform)$"]["funicular"="yes"]["name"]${b};
+);
+out body;`;
+}
+
+export function parseRailStops(json: { elements: OsmElement[] }, origin: Origin): RailStop[] {
+    const stops: RailStop[] = [];
+    for (const element of json.elements) {
+        if (element.type !== 'node' || element.lon === undefined || element.lat === undefined || !element.tags?.name) continue;
+        const point = toLocal(origin, element.lon, element.lat);
+        // (one stop is often mapped several times: station, platform, the
+        // spot the train stops at; keep one per name and place)
+        if (stops.some(s => s.name === element.tags!.name && Math.hypot(s.point[0] - point[0], s.point[1] - point[1]) < 200)) continue;
+        stops.push({ name: element.tags.name, point });
+    }
+    return stops;
 }
 
 interface OsmElement {
@@ -259,6 +285,8 @@ function makeLift(way: OsmElement, points: Point[], type: LiftType, tags: Record
         ref: tags.ref ?? '',
         type,
         occupancy: Number(tags['aerialway:occupancy']) || 0,
+        // a plastic weather cover on the chairs (yes / no; unknown if not mapped)
+        ...(tags['aerialway:bubble'] === 'yes' ? { bubble: true } : tags['aerialway:bubble'] === 'no' ? { bubble: false } : {}),
         points,
         towers: towers.slice(0, points.length),
         underground

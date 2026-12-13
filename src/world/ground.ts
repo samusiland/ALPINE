@@ -33,6 +33,9 @@ export interface Ground {
     // the snow mesh (which can be a little higher than the real surface
     // between its points). Leave out = 0.
     drawnLift?(x: number, z: number): number;
+    // Optional: how much bare rock is at a point (0 = snow, 1 = rock).
+    // Skiing onto rock is a crash. Leave out = no rock.
+    rockAt?(x: number, z: number): number;
     // Steepness along a direction: positive = going downhill
     slopeAlong(x: number, z: number, dirX: number, dirZ: number): number;
     // 0 = groomed piste, 1 = deep untouched snow
@@ -63,6 +66,7 @@ const notLoaded = (): never => { throw new Error('the world is not loaded yet');
 export let surfaceHeight: Ground['surfaceHeight'] = notLoaded;
 export let slopeAlong: Ground['slopeAlong'] = notLoaded;
 export let drawnLift: (x: number, z: number) => number = () => 0;
+export let rockAt: (x: number, z: number) => number = () => 0;
 export let offPisteAmount: Ground['offPisteAmount'] = notLoaded;
 export let pisteAt: Ground['pisteAt'] = notLoaded;
 export let groundStart: Ground['start'] = notLoaded;
@@ -79,6 +83,7 @@ export function setGround(ground: Ground) {
     surfaceHeight = ground.surfaceHeight;
     slopeAlong = ground.slopeAlong;
     drawnLift = ground.drawnLift ?? (() => 0);
+    rockAt = ground.rockAt ?? (() => 0);
     offPisteAmount = ground.offPisteAmount;
     pisteAt = ground.pisteAt;
     groundStart = ground.start;

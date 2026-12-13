@@ -28,6 +28,8 @@ export interface Settings {
     shadowQuality: ShadowQuality;
     showControls: boolean;
     volume: number;           // sound volume, 0 = off, 1 = full
+    musicVolume: number;      // background music volume, 0 = off, 1 = full
+    npcs: number;             // how many other skiers: 0 none .. 4 lots
 }
 
 const STORAGE_KEY = 'alpine.settings.v1';
@@ -48,7 +50,9 @@ const DEFAULT_SETTINGS: Settings = {
     cameraDistance: 1,
     shadowQuality: 'medium',
     showControls: true,
-    volume: 0.8
+    volume: 0.8,
+    musicVolume: 0.5,
+    npcs: 2
 };
 
 function loadSettings(): Settings {
@@ -66,6 +70,8 @@ function loadSettings(): Settings {
             settings.shadowQuality = saved.shadowQuality ?? settings.shadowQuality;
             settings.showControls = saved.showControls ?? settings.showControls;
             settings.volume = saved.volume ?? settings.volume;
+            settings.musicVolume = saved.musicVolume ?? settings.musicVolume;
+            settings.npcs = saved.npcs ?? settings.npcs;
         }
     } catch {
         // Broken or missing saved settings: just use the defaults

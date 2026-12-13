@@ -262,7 +262,12 @@ const FAR_OPACITY = `
 uniform float material_opacity;
 uniform float material_alphaDitherScale;
 void getOpacity() {
-    dAlpha = material_opacity * texture2DBias({STD_OPACITY_TEXTURE_NAME}, {STD_OPACITY_TEXTURE_UV}, {STD_TEXTURE_BIAS}).{STD_OPACITY_TEXTURE_CHANNEL};
+    dAlpha = material_opacity;
+    // (only where the picture is in use: some passes, like the depth
+    // pre-pass, build this without it, and reading it there broke the shader)
+    #ifdef STD_OPACITY_TEXTURE
+    dAlpha *= texture2DBias({STD_OPACITY_TEXTURE_NAME}, {STD_OPACITY_TEXTURE_UV}, {STD_TEXTURE_BIAS}).{STD_OPACITY_TEXTURE_CHANNEL};
+    #endif
     dAlpha = clamp(dAlpha * mix(1.0, 2.8, smoothstep(60.0, 900.0, distance(vPositionW, view_position))), 0.0, 1.0);
 }
 `;

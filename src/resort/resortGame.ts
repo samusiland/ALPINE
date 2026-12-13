@@ -11,6 +11,9 @@ import { ResortMap } from './resortMap.ts';
 import { bakeTerrainLight, gridSampler } from './terrainLight.ts';
 import { createRockTextures } from './rockTexture.ts';
 import { createVillage } from './resortVillage.ts';
+import { MiniMap } from './miniMap.ts';
+import { ResortRailways } from './resortRailways.ts';
+import { ResortCarpets } from './resortCarpets';
 import { PisteMarkers } from './resortMarkers.ts';
 import { ResortSkiers } from './resortSkiers.ts';
 import { ResortLifts } from './resortLifts.ts';
@@ -26,8 +29,11 @@ export function createResortWorld(slug: string): World {
     let terrain: ResortTerrain;
     let forest: ResortForest;
     let map: ResortMap;
+    let miniMap: MiniMap;
+    let railways: ResortRailways;
     let markers: PisteMarkers;
     let skiers: ResortSkiers;
+    let carpets: ResortCarpets;
     let lifts: ResortLifts;
 
     return {
@@ -86,24 +92,32 @@ export function createResortWorld(slug: string): World {
             forest.useMountainLight(macro);
             terrain = new ResortTerrain(ground, macro, rock);
             createBackdrop(resort.backdrop, terrain.extent, backdropLight, rock);
-            onProgress('Building the village');
-            await nextFrame();
-            createVillage(ground, macro);
-            onProgress('Planting the piste poles');
-            await nextFrame();
-            markers = new PisteMarkers(ground, macro);
+            // (the lifts go first: the village leaves their stations clear)
             onProgress('Building the lifts');
             await nextFrame();
             lifts = new ResortLifts(ground);
+            onProgress('Laying the railways');
+            await nextFrame();
+            railways = new ResortRailways(ground, (x, z) => lifts.keepsClear(x, z));
+            carpets = new ResortCarpets(ground);
+            onProgress('Building the village');
+            await nextFrame();
+            createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z));
+            onProgress('Planting the piste poles');
+            await nextFrame();
+            markers = new PisteMarkers(ground, macro);
             onProgress('Drawing the piste map');
             await nextFrame();
             map = new ResortMap(ground, forest.density);
+            miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
         },
 
         // (the lifts run first: they move you while you ride them)
         beforePlayer(dt, input) {
             lifts.update(dt, input, cameraEntity.getPosition());
+            railways.update(dt, input, cameraEntity.getPosition());
+            carpets.update(dt, input);
             terrain.update(cameraEntity.getPosition());
             forest.update(cameraEntity.getPosition());
             markers.update(cameraEntity.getPosition());
@@ -112,13 +126,14 @@ export function createResortWorld(slug: string): World {
         // (after the player has moved, so a hit is checked where you are now)
         afterPlayer(dt) {
             skiers.update(dt);
+            miniMap.update(dt);
         },
 
         mapOpen: () => map.isOpen(),
         updateMap: dt => map.update(dt),
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

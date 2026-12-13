@@ -9,7 +9,8 @@ import {
     featureTop,
     freeHeading,
     headingFromFallLine,
-    fallLineHeading
+    fallLineHeading,
+    rockAt
 } from './world/ground';
 import type { GroundFeature } from './world/ground';
 import { findTreeCollision } from './world/obstacles';
@@ -52,6 +53,7 @@ const POP_MIN = 2.5;              // upward speed from a quick tap of SPACE
 const POP_MAX = 5.0;              // ...and from a fully loaded jump
 const POP_CHARGE_TIME = 0.7;      // seconds of holding SPACE for a full load
 const LATE_POP = 0.15;            // releasing this soon after leaving a kicker still pops
+const MAX_CLIMB = 1.2;           // steepest the snow can rise under the skis (rise per metre, ~50°)
 const TAKEOFF_THRESHOLD = 0.002;  // metres the ground must fall away (per step) to leave it
 const MAX_HEADING = 90;           // degrees left/right of straight downhill
 const SPIN_RATE = 360;            // degrees per second while spinning in the air
@@ -106,6 +108,8 @@ export const player = {
     landingCompression: 0,
     tucking: false,
     crashTimer: 0,            // > 0 while lying in the snow after a crash
+    onRock: 0,                // how rocky it is under the skis (0 snow .. 1 bare rock; 0 in the air)
+    tumbling: false,          // crashed on rocks: falling down them until there is snow
     riding: false,            // sitting on the chairlift
     onCarpet: false,          // standing on the lift's moving carpet
     chairWait: 0,             // seconds until the chair arrives (waiting at the loading line)
@@ -156,6 +160,9 @@ export function resetPlayer() {
     player.carveTime = 0;
     player.landingCompression = 0;
     player.crashTimer = 0;
+    player.onRock = 0;
+    player.tumbling = false;
+    tumbleTime = 0;
     player.riding = false;
     player.onCarpet = false;
     player.chairWait = 0;
@@ -220,6 +227,58 @@ function land(groundY: number, frame: PlayerFrame) {
     }
 
     frame.landedThisFrame = true;
+}
+
+// ---------- ROCKS ----------
+// Bare rock (steep faces where the snow can't stick): skis can't hold on
+// it. Ski onto it and you fall, and keep tumbling down the steepest way
+// until you reach snow again; only there can you get up.
+const ROCK_CRASH = 0.55;            // how rocky (0..1) counts as rock
+const ROCK_SNOW = 0.4;              // ...and below this it's snow again
+const ROCK_GRACE = 1.0;             // seconds after getting up (to ski away)
+const TUMBLE_SPEED = 3;             // falling down the rocks at least this fast (m/s)
+const TUMBLE_LONGEST = 10;          // (stuck in a rocky hollow: get up anyway)
+let rockGrace = 0;
+let tumbleTime = 0;
+
+function hitRocks(dt: number) {
+    const rock = player.airborne ? 0 : rockAt(player.x, player.z);
+    player.onRock = rock;
+    if (player.crashTimer > 0) {
+        rockGrace = ROCK_GRACE;
+        // (bouncing down a steep face leaves the ground: what counts is
+        // the rock under you)
+        const under = rockAt(player.x, player.z);
+        // (any crash that slides onto rock becomes a fall down it too)
+        if (!player.tumbling && under >= ROCK_CRASH && tumbleTime < TUMBLE_LONGEST) player.tumbling = true;
+        if (player.tumbling) tumble(dt, under);
+        return;
+    }
+    rockGrace = Math.max(0, rockGrace - dt);
+    tumbleTime = 0;
+    if (player.airborne || rockGrace > 0 || player.speed < 1 || rock < ROCK_CRASH) return;
+    showTrick('ON THE ROCKS!');
+    player.crashTimer = CRASH_DURATION;
+    player.tumbling = true;
+    tumbleTime = 0;
+    player.speed = Math.max(TUMBLE_SPEED, player.speed * 0.5);
+    player.airRotation = 0;
+    player.flipRotation = 0;
+    player.landedRotation = 0;
+}
+
+// Falling down the rocks: turned to the fall line, never stopping on
+// them, and you only come to rest (and get up) once on snow
+function tumble(dt: number, rock: number) {
+    tumbleTime += dt;
+    if (rock < ROCK_SNOW || tumbleTime > TUMBLE_LONGEST) {
+        player.tumbling = false;
+        return;
+    }
+    player.crashTimer = Math.max(player.crashTimer, 0.9);
+    const turn = headingFromFallLine(player.heading, player.x, player.z);
+    player.heading -= Math.sign(turn) * Math.min(Math.abs(turn), 160 * dt);
+    player.speed = Math.max(player.speed, TUMBLE_SPEED);
 }
 
 // ---------- TREES ----------
@@ -547,6 +606,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
     [player.x, player.z] = clampPosition(player.x, player.z);
 
     hitTrees();
+    hitRocks(dt);
 
     // --- Up and down ---
     const groundY = surfaceHeight(player.x, player.z);
@@ -563,7 +623,14 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             player.verticalVelocity = player.groundVerticalSpeed - GRAVITY * dt;
             player.y = predictedY;
         } else {
-            player.groundVerticalSpeed = (groundY - player.y) / dt;
+            // how fast the snow under the skis rises, measured over this
+            // step, but never faster than skiing up a very steep slope
+            // could make it: being pushed out of a tree, a wall or a net
+            // moves you sideways in one jump, and that height difference
+            // must not count as the ground rising at 50 m/s (it would
+            // throw you into the air at that speed)
+            const limit = player.speed * MAX_CLIMB + 2;
+            player.groundVerticalSpeed = clamp((groundY - player.y) / dt, -limit, limit);
             player.y = groundY;
         }
     } else {

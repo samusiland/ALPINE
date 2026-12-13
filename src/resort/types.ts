@@ -54,6 +54,7 @@ export interface Lift {
     ref: string;
     type: LiftType;
     occupancy: number;          // seats per chair / people per cabin (0 = unknown)
+    bubble?: boolean;           // chairs with a plastic weather cover (missing = not mapped)
     // From the bottom to the top station. Points in between are towers
     // ("pylons") where the map has them.
     points: Point[];
@@ -71,6 +72,12 @@ export interface Peak {
     name: string;
     point: Point;
     height: number;             // metres, from the map (0 = unknown)
+}
+
+// A stop of a mountain railway or funicular (station or halt)
+export interface RailStop {
+    name: string;
+    point: Point;
 }
 
 export interface Polygon {
@@ -94,6 +101,7 @@ export interface ResortData {
     lifts: Lift[];
     stations: Station[];
     peaks: Peak[];
+    railStops?: RailStop[];     // the mountain railways' stops (older bakes don't have them)
     forests: Polygon[];
     glaciers: Polygon[];
     water: Polygon[];
