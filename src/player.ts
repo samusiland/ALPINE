@@ -219,9 +219,11 @@ function clamp(value: number, min: number, max: number) {
     return Math.max(min, Math.min(max, value));
 }
 
-// Put the skier somewhere else, standing still (used by the piste map)
-export function placePlayer(x: number, z: number, heading: number) {
+// Put the skier somewhere else, standing still (used by the piste map),
+// skis on (or off: onFoot)
+export function placePlayer(x: number, z: number, heading: number, onFoot = false) {
     resetPlayer();
+    player.onFoot = onFoot;
     player.x = x;
     player.z = z;
     player.y = surfaceHeight(x, z);
@@ -264,7 +266,7 @@ export function resetPlayer() {
     player.gliding = false;
     player.wingOpen = 0;
     player.glideBank = 0;
-    player.onFoot = false;
+    player.onFoot = !!start.onFoot;
     player.walkSpeed = 0;
     player.gearChange = '';
     player.gearProgress = 0;

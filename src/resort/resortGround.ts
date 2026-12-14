@@ -574,9 +574,9 @@ export class ResortGround {
     // Where to begin: the top of a lift with a view, facing down a piste
     // Your home (a property you bought): where the game starts, and where
     // "restart run" brings you back to (null: the resort's start)
-    home: (() => { x: number; z: number; heading: number } | null) | null = null;
+    home: (() => { x: number; z: number; heading: number; onFoot?: boolean } | null) | null = null;
 
-    startPoint(): { x: number; z: number; heading: number } {
+    startPoint(): { x: number; z: number; heading: number; onFoot?: boolean } {
         const home = this.home?.();
         if (home) return home;
         const chosen = START_SPOTS[this.resort.slug];

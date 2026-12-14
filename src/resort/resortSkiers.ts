@@ -24,7 +24,7 @@ import { vertexColorMaterial } from '../materials';
 import { player } from '../player';
 import { settings } from '../settings';
 import { scoreKnockdown } from '../tricks';
-import type { ResortGround } from './resortGround.ts';
+import type { ResortGround, PisteShape } from './resortGround.ts';
 import type { Point } from './types.ts';
 
 // How many, for each step of the menu's "Other skiers" slider
@@ -97,7 +97,8 @@ function smoothPath(points: Point[], along: number[], halves: number[]): Path {
     return out;
 }
 
-interface Line {
+export interface Line {
+    shape: PisteShape;            // the piste (its name, difficulty)
     path: Path;
     length: number;
     downhill: 1 | -1;             // +1: the line is drawn top to bottom
@@ -108,7 +109,7 @@ interface Line {
 interface LinePoint { x: number; z: number; dirX: number; dirZ: number; half: number }
 
 // The point `d` metres along a line, its direction and the piste half-width there
-function pointOnLine(path: Path, d: number): LinePoint {
+export function pointOnLine(path: Path, d: number): LinePoint {
     const { points, along, halves } = path;
     const last = along.length - 1;
     d = Math.max(0, Math.min(along[last], d));
@@ -189,7 +190,7 @@ function pick<T>(list: T[], random: () => number): T {
 
 type Kind = 'adult' | 'instructor' | 'kid';
 
-class Person {
+export class Person {
     readonly root = new pc.Entity('Skier NPC');
     private readonly tilt = new pc.Entity('tilt');     // follows the slope and leans into turns
     private readonly body = new pc.Entity('body');     // spins while tumbling
@@ -426,7 +427,7 @@ export class ResortSkiers {
             const difficulty = shape.info.difficulty;
             const path = smoothPath(shape.points, shape.along, shape.halves);
             this.lines.push({
-                path, length: path.along[path.along.length - 1],
+                shape, path, length: path.along[path.along.length - 1],
                 downhill: ground.baseHeight(sx, sz) >= ground.baseHeight(ex, ez) ? 1 : -1,
                 easy: difficulty === 'green' || difficulty === 'blue',
                 minX, maxX, minZ, maxZ
@@ -484,6 +485,16 @@ export class ResortSkiers {
                 kids, trail: [], trailLength: 0, knocked: new Set()
             });
         }
+    }
+
+    // The groomed pistes' lines (also used by the jobs: see resortJobs.ts)
+    get pisteLines(): Line[] {
+        return this.lines;
+    }
+
+    // A ski-school kid of your own (for the ski-school job)
+    makeKid(i: number): Person {
+        return new Person('kid', this.kidMeshes[i % this.kidMeshes.length]);
     }
 
     // For tests

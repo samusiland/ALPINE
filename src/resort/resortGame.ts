@@ -27,6 +27,7 @@ import { ResortRaces } from './resortRaces.ts';
 import { ResortShops } from './resortShops.ts';
 import { ResortProperties } from './resortProperties.ts';
 import { ResortTaxis } from './resortTaxis.ts';
+import { ResortJobs } from './resortJobs.ts';
 
 // --------------------------------------------------
 // A REAL SKI RESORT
@@ -53,6 +54,7 @@ export function createResortWorld(slug: string): World {
     let shops: ResortShops;
     let properties: ResortProperties;
     let taxis: ResortTaxis;
+    let jobs: ResortJobs;
 
     return {
         async build(onProgress) {
@@ -153,6 +155,8 @@ export function createResortWorld(slug: string): World {
             map.setTaxis(() => taxis.mapTaxis());
             miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
+            jobs = new ResortJobs(ground, skiers, village.places, middle);
+            map.setJob(() => jobs.mapTarget());
         },
 
         // (the lifts run first: they move you while you ride them)
@@ -168,6 +172,7 @@ export function createResortWorld(slug: string): World {
         // (after the player has moved, so a hit is checked where you are now)
         afterPlayer(dt) {
             skiers.update(dt);
+            jobs.update(dt, races.active);
             races.update(dt);
             shops.update(races.active);
             properties.update(dt, races.active);
@@ -187,7 +192,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, races, shops, properties, map, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, jobs, races, shops, properties, map, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

@@ -139,6 +139,7 @@ type Control = [key: string, what: string];
 
 const ALWAYS: Control[] = [
     ['M', 'PISTE MAP'],
+    ['J', 'JOBS'],
     ['R', 'RESTART RUN'],
     ['ESC', 'MENU']
 ];

@@ -190,7 +190,9 @@ export class ResortProperties {
         // start at your home (if you have one)
         ground.home = () => {
             const home = homeProperty();
-            return home ? { x: home.x, z: home.z, heading: home.heading } : null;
+            // (in the village you come out of the door on foot, skis on
+            // your shoulder; up on the mountain, ready to ski)
+            return home ? { x: home.x, z: home.z, heading: home.heading, onFoot: inVillage(home) } : null;
         };
 
         registerProperties(properties, p => this.goTo(p), () => this.refreshSigns());
@@ -206,7 +208,7 @@ export class ResortProperties {
 
     // Fast travel: to the door, facing the house
     goTo(p: Property) {
-        placePlayer(p.x, p.z, p.heading);
+        placePlayer(p.x, p.z, p.heading, inVillage(p));
         resetSkiTracks();
         snapCamera();
     }
@@ -377,4 +379,9 @@ function signMaterial(macro: MacroMaps, kind: 'sale' | 'sold', price: number): p
     applyMountainLight(m, macro);
     m.update();
     return m;
+}
+
+// A house down in the village (not one up on the pistes)
+function inVillage(p: Property): boolean {
+    return p.altitude < 1750;
 }

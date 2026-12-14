@@ -74,6 +74,7 @@ export class ResortMap {
     private races: ResortRaces | null = null;
     private properties: ResortProperties | null = null;
     private taxis: () => MapTaxi[] = () => [];
+    private jobTarget: () => { x: number; z: number } | null = () => null;
     private dragging = false;
     private dragMoved = 0;
     private lastPointer = [0, 0];
@@ -96,6 +97,7 @@ export class ResortMap {
                     <div><span class="legend-race"></span>RACE START</div>
                     <div><span class="legend-property"></span>PROPERTY</div>
                     <div><span class="legend-taxi"></span>TAXI</div>
+                    <div><span class="legend-job"></span>YOUR JOB (J)</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
                 <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
@@ -129,6 +131,11 @@ export class ResortMap {
     // The taxis driving round the village (where they are right now)
     setTaxis(taxis: () => MapTaxi[]) {
         this.taxis = taxis;
+    }
+
+    // Where your job says to go (a pin)
+    setJob(target: () => { x: number; z: number } | null) {
+        this.jobTarget = target;
     }
 
     isOpen(): boolean {
@@ -415,6 +422,7 @@ export class ResortMap {
             this.drawPistes();
             this.drawLifts();
             this.drawTaxis(1.4);
+            this.drawJob(1.3);
         });
     }
 
@@ -464,6 +472,7 @@ export class ResortMap {
         this.drawRaces();
         this.drawProperties();
         this.drawTaxis();
+        this.drawJob();
         this.drawPlayer();
         this.drawHover();
     }
@@ -830,6 +839,45 @@ export class ResortMap {
             ctx.fillRect(-2, -1.4, 2.6, 2.8);
             ctx.restore();
         }
+    }
+
+    // Your job's target: a gold pin with a pulse (pinned to the rim of
+    // the mini map when it's further away than the mini map shows)
+    private drawJob(size = 1) {
+        const target = this.jobTarget();
+        if (!target) return;
+        let [sx, sy] = this.toScreen(target.x, target.z);
+        const cx = this.canvas.width / 2, cy = this.canvas.height / 2;
+        if (size > 1) {
+            const r = Math.min(cx, cy) - 12 * size, d = Math.hypot(sx - cx, sy - cy);
+            if (d > r) { sx = cx + (sx - cx) * r / d; sy = cy + (sy - cy) * r / d; }
+        }
+        const ctx = this.ctx;
+        const pulse = (this.time * 0.8) % 1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, (8 + pulse * 16) * size, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 210, 60, ${1 - pulse})`;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.scale(size, size);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(-3, -6, -9, -10, -9, -16);
+        ctx.arc(0, -16, 9, Math.PI, 0);
+        ctx.bezierCurveTo(9, -10, 3, -6, 0, 0);
+        ctx.fillStyle = '#ffd23c';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#141414';
+        ctx.stroke();
+        ctx.fillStyle = '#141414';
+        ctx.font = 'bold 12px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('!', 0, -15.5);
+        ctx.restore();
     }
 
     private drawPeaks() {

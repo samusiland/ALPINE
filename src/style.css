@@ -1412,6 +1412,68 @@ body.piste-map-open .now-playing {
     margin-right: 12px;
 }
 
+.legend-job {
+    width: 12px;
+    height: 12px;
+    border-radius: 50% 50% 50% 0;
+    transform: rotate(-45deg);
+    border: 1.5px solid #141414;
+    background: #ffd23c;
+    margin-right: 12px;
+}
+
+/* ---------- JOBS: what to do now, at the top of the screen ---------- */
+
+.job-hud {
+    position: absolute;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    padding: 8px 20px 9px;
+    text-align: center;
+    background: rgba(12, 20, 30, 0.62);
+    border-radius: 6px;
+    pointer-events: none;
+    max-width: 70vw;
+}
+
+.job-hud.open {
+    display: block;
+}
+
+.job-hud-title {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2.5px;
+    color: #f5bd35;
+}
+
+.job-hud-objective {
+    margin-top: 3px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+    color: #fff;
+}
+
+.job-hud-objective.warn {
+    color: #ff6a4a;
+}
+
+.job-hud-distance {
+    margin-top: 3px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    color: #dfe7f1;
+}
+
+.job-arrow {
+    display: inline-block;
+    color: #ffd23c;
+}
+
 .legend-property::after {
     content: '';
     position: absolute;

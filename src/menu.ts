@@ -3,6 +3,7 @@ import { career, careerPageHtml, formatChf, goToRace, levelOf, resetCareer } fro
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { bookTaxi, taxiPageHtml } from './taxi';
+import { jobsPageHtml, quitJob, takeJob } from './jobs';
 import { sun } from './engine';
 import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
@@ -171,6 +172,13 @@ export function openProperty(id: string) {
 }
 
 // Walk into a sports shop: the menu opens on the shop's page
+// The job board (J)
+export function openJobs() {
+    if (!menuElement) return;
+    setMenuOpen(menuElement, true);
+    showPage(menuElement, 'jobs');
+}
+
 // The taxi page (T in the village)
 export function openTaxi() {
     if (!menuElement) return;
@@ -350,6 +358,14 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-footer">ESC &nbsp; BACK OUTSIDE</div>
           </div>
 
+          <div class="menu-page" data-page="jobs">
+            <button class="back-button" data-action="leave-shop">&lsaquo; BACK TO THE MOUNTAIN</button>
+            <div class="menu-title">JOBS<span>.</span></div>
+            <div class="menu-subtitle">WORK FOR MONEY AND REPUTATION</div>
+            <div class="jobs-page"></div>
+            <div class="menu-footer">ESC &nbsp; CLOSE</div>
+          </div>
+
           <div class="menu-page" data-page="taxi">
             <button class="back-button" data-action="leave-shop">&lsaquo; NOT NOW</button>
             <div class="menu-title">TAXI<span>.</span></div>
@@ -431,7 +447,7 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-type Page = 'main' | 'colours' | 'career' | 'shop' | 'property' | 'taxi';
+type Page = 'main' | 'colours' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs';
 let menuPage: Page = 'main';
 let shopName = '';
 let propertyId = '';
@@ -442,6 +458,7 @@ function showPage(menu: HTMLDivElement, page: Page, message = '') {
     if (page === 'career') menu.querySelector('.career-page')!.innerHTML = careerPageHtml(gearSummaryHtml() + propertiesSummaryHtml());
     if (page === 'shop') menu.querySelector('.shop-page')!.innerHTML = shopPageHtml(shopName, message);
     if (page === 'property') menu.querySelector('.property-page')!.innerHTML = propertyPageHtml(propertyId, message);
+    if (page === 'jobs') menu.querySelector('.jobs-page')!.innerHTML = jobsPageHtml(message);
     if (page === 'taxi') menu.querySelector('.taxi-page')!.innerHTML = taxiPageHtml(message);
     menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
         element.classList.toggle('active', element.dataset.page === page);
@@ -502,6 +519,15 @@ export function initMenu(onRestart: () => void) {
             }
             showPage(menu, 'shop', message);
         }
+        if (action === 'job-take') {
+            const message = takeJob(target.closest<HTMLElement>('[data-job]')?.dataset.job ?? '');
+            if (message) showPage(menu, 'jobs', message);
+            else setMenuOpen(menu, false);
+        }
+        if (action === 'job-quit') {
+            quitJob();
+            showPage(menu, 'jobs');
+        }
         if (action === 'taxi-go') {
             const message = bookTaxi(target.closest<HTMLElement>('[data-taxi]')?.dataset.taxi ?? '');
             if (message) showPage(menu, 'taxi', message);
@@ -560,7 +586,7 @@ export function initMenu(onRestart: () => void) {
             event.preventDefault();
             // On the colours page ESC goes back; otherwise it opens/closes
             // (and in a shop it takes you out of the shop)
-            if (menuOpen && (menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi')) setMenuOpen(menu, false);
+            if (menuOpen && (menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi' || menuPage === 'jobs')) setMenuOpen(menu, false);
             else if (menuOpen && menuPage !== 'main') showPage(menu, 'main');
             else setMenuOpen(menu, !menuOpen);
         }

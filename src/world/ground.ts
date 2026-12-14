@@ -42,8 +42,9 @@ export interface Ground {
     offPisteAmount(x: number, z: number): number;
     // The piste at a point (null = off piste)
     pisteAt(x: number, z: number): PisteInfo | null;
-    // Where a run (and a restart, R) begins
-    start(): { x: number; z: number; heading: number };
+    // Where a run (and a restart, R) begins (onFoot: skis off, e.g. at
+    // your home in the village)
+    start(): { x: number; z: number; heading: number; onFoot?: boolean };
     // Keep the skier inside the world
     clampPosition(x: number, z: number): [number, number];
     // True once the skier has skied out of the end of the run

@@ -47,6 +47,7 @@ export interface CareerSave {
         tricks: number;             // landed
         bestTrick: number;          // points
         flights: number;            // speed-flying flights
+        jobs: number;               // jobs done (see jobs.ts)
     };
     owned: { equipment: string[]; properties: string[] };    // (stages 5 and 6)
     races: Record<string, RaceRecord>;                         // by race id
@@ -65,7 +66,7 @@ export interface RaceRecord {
 function fresh(): CareerSave {
     return {
         version: 1, chf: 250, reputation: 0, pistes: [], lifts: [],
-        stats: { metres: 0, topSpeed: 0, tricks: 0, bestTrick: 0, flights: 0 },
+        stats: { metres: 0, topSpeed: 0, tricks: 0, bestTrick: 0, flights: 0, jobs: 0 },
         owned: { equipment: [], properties: [] },
         races: {},
         equipped: {},
@@ -366,6 +367,7 @@ export function careerPageHtml(extra = ''): string {
             ${row('Tricks landed', String(s.tricks))}
             ${row('Best trick', `${s.bestTrick} pts`)}
             ${row('Speed-flying flights', String(s.flights))}
+            ${row('Jobs done', String(s.jobs))}
         </div>
         ${extra}
         ${racesHtml()}
