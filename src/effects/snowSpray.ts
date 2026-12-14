@@ -253,37 +253,42 @@ export function updateSnowSpray(
         );
     });
 
-    // --- Deep powder: a plume kicked up behind the skier ---
+    // --- Deep powder: a light plume thrown up from the ski tails ---
+    // (behind the skier and quick to settle: the skier stays in sight,
+    // standing on the snow, not wrapped in a cloud)
     const powder = offPisteAmount(player.x, player.z);
-    emit('powder', onSnow && speed > 3 ? powder * 80 * speedFactor : 0, dt, () => {
-        const sx = player.x + random(-0.35, 0.35) - forwardX * 0.4;
-        const sz = player.z + random(-0.35, 0.35) - forwardZ * 0.4;
+    emit('powder', onSnow && speed > 3 ? powder * 45 * speedFactor : 0, dt, () => {
+        const back = random(0.9, 1.4);
+        const sx = player.x + random(-0.2, 0.2) - forwardX * back;
+        const sz = player.z + random(-0.2, 0.2) - forwardZ * back;
 
         spawn(
-            sx, groundHeight(sx, sz) + 0.1, sz,
-            carryX * 0.6 + random(-1, 1), random(1, 2.8) * (0.6 + speedFactor), carryZ * 0.6 + random(-1, 1),
-            random(1.3, 2.4), random(0.25, 0.4), random(3.5, 6), random(0.45, 0.7)
+            sx, groundHeight(sx, sz) + 0.05, sz,
+            carryX * 0.4 + random(-0.6, 0.6), random(0.6, 1.8) * (0.6 + speedFactor), carryZ * 0.4 + random(-0.6, 0.6),
+            random(0.8, 1.4), random(0.12, 0.22), random(1.2, 2.2), random(0.3, 0.5)
         );
     });
 
     // Powder turns: the outside of the skis throws a wave of snow up and
     // out, which hangs in the air as a cloud
     const turning = onSnow && steering !== 0 && speed > 5;
-    emit('powderTurn', turning ? powder * 170 * speedFactor : 0, dt, () => {
+    emit('powderTurn', turning ? powder * 120 * speedFactor : 0, dt, () => {
         const outside = -steering;
-        const sx = player.x + leftX * 0.35 * outside + forwardX * random(-0.6, 0.3);
-        const sz = player.z + leftZ * 0.35 * outside + forwardZ * random(-0.6, 0.3);
-        const out = random(1.5, 4.5) * speedFactor;
+        // (from the tails, on the outside of the turn: a fan of snow
+        // thrown up and out, away from the skier)
+        const sx = player.x + leftX * 0.45 * outside + forwardX * random(-1.3, -0.4);
+        const sz = player.z + leftZ * 0.45 * outside + forwardZ * random(-1.3, -0.4);
+        const out = random(2, 5) * speedFactor;
 
         spawn(
-            sx, groundHeight(sx, sz) + 0.15, sz,
-            carryX * 0.7 + leftX * out * outside, random(1.8, 4.6) * speedFactor + 0.6, carryZ * 0.7 + leftZ * out * outside,
-            random(1.8, 3.2), random(0.3, 0.55), random(4, 7), random(0.4, 0.65)
+            sx, groundHeight(sx, sz) + 0.1, sz,
+            carryX * 0.5 + leftX * out * outside, random(1.5, 3.8) * speedFactor + 0.5, carryZ * 0.5 + leftZ * out * outside,
+            random(1.1, 2), random(0.18, 0.32), random(1.8, 3.2), random(0.32, 0.5)
         );
     });
 
     // Face shots: deep and fast, snow puffs up in front of the chest
-    emit('faceShot', turning && speed > 9 ? powder * 45 * speedFactor : 0, dt, () => {
+    emit('faceShot', turning && speed > 13 ? powder * 12 * speedFactor : 0, dt, () => {
         const sx = player.x + forwardX * random(0.6, 1.4) + leftX * random(-0.5, 0.5);
         const sz = player.z + forwardZ * random(0.6, 1.4) + leftZ * random(-0.5, 0.5);
 

@@ -714,9 +714,9 @@ let powderFloat = 0;         // 0..1 how much the skis are planing on top of it
 // surface standing still (the boots stay out), floating up on top as you
 // speed up; pressing into a turn sinks them a little and you rise
 // between turns (the powder rhythm)
-const SINK_STANDING = 0.1;
-const SINK_FLOATING = 0.02;
-const SINK_TURNING = 0.04;
+const SINK_STANDING = 0.04;
+const SINK_FLOATING = 0;
+const SINK_TURNING = 0.02;
 
 // 0 = standing, 1 = lying in the snow (falls quickly, gets up at the end)
 function crashPose(): number {
