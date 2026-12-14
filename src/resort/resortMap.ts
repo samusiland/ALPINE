@@ -13,6 +13,9 @@ import { formatChf, formatTime, placeName, career } from '../career';
 import { allProperties, ownsProperty, type Property } from '../properties';
 import type { ResortProperties } from './resortProperties.ts';
 
+
+// A taxi as the map shows it
+export interface MapTaxi { x: number; z: number; heading: number; yours: boolean }
 // --------------------------------------------------
 // THE RESORT'S PISTE MAP (M)
 //
@@ -70,6 +73,7 @@ export class ResortMap {
     private places: Place[] = [];
     private races: ResortRaces | null = null;
     private properties: ResortProperties | null = null;
+    private taxis: () => MapTaxi[] = () => [];
     private dragging = false;
     private dragMoved = 0;
     private lastPointer = [0, 0];
@@ -91,6 +95,7 @@ export class ResortMap {
                     <div><span class="legend-lift legend-lift-dark"></span>LIFT</div>
                     <div><span class="legend-race"></span>RACE START</div>
                     <div><span class="legend-property"></span>PROPERTY</div>
+                    <div><span class="legend-taxi"></span>TAXI</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
                 <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
@@ -119,6 +124,11 @@ export class ResortMap {
     // The properties for sale (a house symbol each; yours: click to go there)
     setProperties(properties: ResortProperties) {
         this.properties = properties;
+    }
+
+    // The taxis driving round the village (where they are right now)
+    setTaxis(taxis: () => MapTaxi[]) {
+        this.taxis = taxis;
     }
 
     isOpen(): boolean {
@@ -404,6 +414,7 @@ export class ResortMap {
         this.drawInto(target, centerX, centerZ, scale, () => {
             this.drawPistes();
             this.drawLifts();
+            this.drawTaxis(1.4);
         });
     }
 
@@ -452,6 +463,7 @@ export class ResortMap {
         this.drawPisteNumbers();
         this.drawRaces();
         this.drawProperties();
+        this.drawTaxis();
         this.drawPlayer();
         this.drawHover();
     }
@@ -779,6 +791,44 @@ export class ResortMap {
             ctx.closePath();
             ctx.fill();
             ctx.fillRect(sx - 4.2, sy - 1, 8.4, 6.5);
+        }
+    }
+
+    // Taxis: a little yellow car pointing the way it drives (yours: with a
+    // gold ring, at any zoom; the others only once the village is big
+    // enough to tell them apart)
+    private drawTaxis(size = 1) {
+        const ctx = this.ctx;
+        for (const taxi of this.taxis()) {
+            if (!taxi.yours && this.scale < 0.2) continue;
+            const [sx, sy] = this.toScreen(taxi.x, taxi.z);
+            if (sx < -20 || sy < -20 || sx > this.canvas.width + 20 || sy > this.canvas.height + 20) continue;
+            const k = size * (taxi.yours ? 1.3 : 1);
+            if (taxi.yours) {
+                const pulse = (this.time * 0.9) % 1;
+                ctx.beginPath();
+                ctx.arc(sx, sy, (11 + pulse * 6) * size, 0, Math.PI * 2);
+                ctx.strokeStyle = `rgba(245, 189, 53, ${1 - pulse * 0.7})`;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+            }
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.rotate(Math.atan2(Math.cos(taxi.heading), Math.sin(taxi.heading)));
+            ctx.scale(k, k);
+            // the body, the windscreen at the front, the roof sign
+            ctx.beginPath();
+            ctx.roundRect(-7, -4, 14, 8, 2.5);
+            ctx.fillStyle = '#ffd23c';
+            ctx.fill();
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = '#141414';
+            ctx.stroke();
+            ctx.fillStyle = '#26323f';
+            ctx.fillRect(2.2, -3, 2.6, 6);
+            ctx.fillStyle = '#141414';
+            ctx.fillRect(-2, -1.4, 2.6, 2.8);
+            ctx.restore();
         }
     }
 

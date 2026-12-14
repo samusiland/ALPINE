@@ -101,6 +101,11 @@ export class ResortTaxis {
         console.log(`ALPINE: taxis can go to ${this.places.length} places (${this.graph.nodes.length} road crossings)`);
     }
 
+    // For the map: every taxi, and which one is yours
+    mapTaxis() {
+        return this.traffic.taxis.map(v => ({ x: v.x, z: v.z, heading: v.heading, yours: v === this.taxi }));
+    }
+
     // ---------- THE TAXI PAGE ----------
 
     // Your properties (bought since the game started) as places to go

@@ -1403,6 +1403,15 @@ body.piste-map-open .now-playing {
     position: relative;
 }
 
+.legend-taxi {
+    width: 14px;
+    height: 8px;
+    border-radius: 2.5px;
+    border: 1.5px solid #141414;
+    background: #ffd23c;
+    margin-right: 12px;
+}
+
 .legend-property::after {
     content: '';
     position: absolute;

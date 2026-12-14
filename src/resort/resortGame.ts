@@ -150,6 +150,7 @@ export function createResortWorld(slug: string): World {
             map.setVillage(streets.index.streets, village.places);
             map.setRaces(races);
             map.setProperties(properties);
+            map.setTaxis(() => taxis.mapTaxis());
             miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
         },
