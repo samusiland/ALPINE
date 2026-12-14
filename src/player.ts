@@ -122,6 +122,7 @@ export const player = {
     tumbling: false,          // crashed on rocks: falling down them until there is snow
     riding: false,            // sitting on the chairlift
     inTaxi: false,            // riding in a taxi (riding is true too)
+    inHeli: false,            // flying in the helicopter (riding and inTaxi are true too)
     onCarpet: false,          // standing on the lift's moving carpet
     chairWait: 0,             // seconds until the chair arrives (waiting at the loading line)
     towed: -1,                // which T-bar is pulling the skier up (-1 = none)
@@ -254,6 +255,7 @@ export function resetPlayer() {
     tumbleTime = 0;
     player.riding = false;
     player.inTaxi = false;
+    player.inHeli = false;
     player.onCarpet = false;
     player.chairWait = 0;
     player.towed = -1;

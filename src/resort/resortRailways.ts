@@ -399,7 +399,14 @@ function buildTrack(b: MeshBuilder, track: Track, from: number, to: number, grou
         const first = Math.max(from, a - 1), last = Math.min(to, z + 1);
         if (last <= first) return;
         for (const way of [-1, 1]) {
-            b.addSurface(last - first, 1, (r, c) => {
+            // (in bands across: dark stones by the track, then snow lying
+            // on the bank, unevenly, with stones showing through)
+            const BANDS = 4;
+            const patch = (i: number) => {
+                const v = Math.sin(i * 1.7 + way * 3.1) * 0.5 + Math.sin(i * 0.43 + way) * 0.5;
+                return v * 0.5 + 0.5;
+            };
+            b.addSurface(last - first, BANDS, (r, c) => {
                 const i = first + r;
                 const edge = side(i, way * 1.7, -TRACK_HEIGHT + 0.12);
                 if (!c) return edge;
@@ -409,8 +416,20 @@ function buildTrack(b: MeshBuilder, track: Track, from: number, to: number, grou
                 const drop = Math.max(0, edge[1] - groundAtEdge);
                 const out = 1.7 + 0.3 + Math.min(drop, BRIDGE_ABOVE + 1) * 1.4;
                 const x = track.xs[i] + f.lx * way * out, z = track.zs[i] + f.lz * way * out;
-                return [x, Math.min(ground.surfaceHeight(x, z), edge[1]) - 0.25, z];
-            }, { color: () => EMBANKMENT, facing: [0, 1, 0] });
+                const bottom: Vec3Tuple = [x, Math.min(ground.surfaceHeight(x, z), edge[1]) - 0.25, z];
+                const t = c / BANDS;
+                // (a little rounded: a bank of stones and snow, not a flat board)
+                const swell = Math.sin(t * Math.PI) * 0.18;
+                return [edge[0] + (bottom[0] - edge[0]) * t, edge[1] + (bottom[1] - edge[1]) * t + swell, edge[2] + (bottom[2] - edge[2]) * t];
+            }, {
+                color: (r, c) => {
+                    const snow = Math.min(1, Math.max(0, (c - 0.6 + patch(first + r) * 1.2) / 1.6));
+                    const k = 0.85 + 0.3 * patch(first + r + 7);
+                    const stone: RGB = [EMBANKMENT[0] * k, EMBANKMENT[1] * k, EMBANKMENT[2] * k];
+                    return [stone[0] + (238 - stone[0]) * snow, stone[1] + (241 - stone[1]) * snow, stone[2] + (246 - stone[2]) * snow];
+                },
+                facing: [0, 1, 0]
+            });
         }
     });
     // bridges: two steel girders under the track, concrete piers down to
@@ -505,6 +524,15 @@ function buildPlatform(b: MeshBuilder, track: Track, stop: Stop, signs: pc.Entit
         for (const x of [-0.9, 0.9]) b.addRoundedBox([x, 1.2, 0], [0.08, 2.4, 0.08], 0.2, STEEL);
     });
     signs.push(makeSign(stop.name, end[0], end[1] + 2.25, end[2], heading + 90, 2.2, 0.5));
+    // solid: you can't ski over the platform or through the shelter
+    // (circles every 2 m along it, covering 1.9 to 5.7 m out from the track)
+    for (let i = from; i <= to; i++) {
+        for (const half of [0, 0.5]) {
+            if (half && i === to) continue;
+            const a = side(i, 3.8, 0), z = half ? side(i + 1, 3.8, 0) : a;
+            addObstacle(a[0] + (z[0] - a[0]) * half, a[2] + (z[2] - a[2]) * half, 1.9, 'THE PLATFORM');
+        }
+    }
 }
 
 // A station sign standing up at a point, facing `yaw` (degrees)

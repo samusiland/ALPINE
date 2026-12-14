@@ -153,38 +153,120 @@ const GOGGLE: RGB = [40, 120, 160];
 
 interface Look { jacket: RGB; pants: RGB; helmet: RGB; skis: RGB; bib?: RGB; poles: boolean }
 
-// A skier in a relaxed skiing stance, feet at (0,0,0), facing +z
+// A smooth, tapering limb from one joint to the next: built standing up
+// along y, then turned and moved into place. `radius` is the size at
+// each end; `bulge` swells the middle a little (a calf, baggy trousers)
+function limb(m: MeshBuilder, from: Vec3Tuple, to: Vec3Tuple, radius: [number, number], color: RGB, bulge = 1.08, sides = 10) {
+    const dir = new pc.Vec3(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+    const length = dir.length();
+    if (length < 1e-4) return;
+    dir.mulScalar(1 / length);
+    const up = pc.Vec3.UP;
+    const axis = new pc.Vec3().cross(up, dir);
+    const turn = new pc.Quat();
+    if (axis.lengthSq() < 1e-8) turn.setFromEulerAngles(dir.y < 0 ? 180 : 0, 0, 0);
+    else turn.setFromAxisAngle(axis.normalize(), Math.acos(Math.max(-1, Math.min(1, up.dot(dir)))) * 180 / Math.PI);
+    m.transform = new pc.Mat4().setTRS(new pc.Vec3(from[0], from[1], from[2]), turn, pc.Vec3.ONE);
+    const [r0, r1] = radius, mid = (r0 + r1) / 2 * bulge;
+    m.addLoft([
+        { y: 0, w: r0, d: r0 },
+        { y: length * 0.45, w: mid, d: mid },
+        { y: length, w: r1, d: r1 }
+    ], { sides, steps: 2, color: () => color, open: 'both' });
+    m.transform = null;
+}
+
+// A skier in a relaxed skiing stance, feet at (0,0,0), facing +z:
+// smooth shapes (tapered legs in baggy ski trousers, a padded jacket,
+// a helmet with wrap-around goggles), not blocks
 function buildFigure(look: Look): MeshBuilder {
     const m = new MeshBuilder();
+    const darker = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
     for (const s of [-1, 1]) {
         const x = 0.11 * s;
-        // ski, boot, shin and thigh
-        m.addRoundedBox([x, 0.02, 0.12], [0.09, 0.03, 1.66], 0.3, look.skis);
-        m.addRoundedBox([x, 0.16, 0.02], [0.12, 0.28, 0.3], 0.3, BOOT);
-        m.addBeam([x, 0.27, 0.04], [x * 1.05, 0.6, 0.2], 0.075, look.pants);
-        m.addBeam([x * 1.05, 0.6, 0.2], [x * 1.1, 0.94, -0.04], 0.095, look.pants);
-        m.addEllipsoid([x * 1.05, 0.6, 0.2], [0.085, 0.085, 0.085], { sides: 8, stacks: 6, color: look.pants });
-        // arm: shoulder → elbow → hand, then the pole
-        const shoulder: Vec3Tuple = [0.2 * s, 1.38, 0.05];
+        // the ski: narrow in the middle, wider at the tip and tail, the
+        // tip curling up, a dark base under a coloured top
+        m.addLoft([
+            { x, y: 0.035, z: -0.74, w: 0.045, d: 0.01 },
+            { x, y: 0.02, z: -0.6, w: 0.05, d: 0.012 },
+            { x, y: 0.02, z: 0.1, w: 0.036, d: 0.013 },
+            { x, y: 0.02, z: 0.72, w: 0.052, d: 0.011 },
+            { x, y: 0.05, z: 0.86, w: 0.044, d: 0.009 },
+            { x, y: 0.09, z: 0.9, w: 0.03, d: 0.007 }
+        ], { axis: 'z', sides: 10, steps: 3, power: 0.35, color: (_a, angle) => Math.sin(angle) > 0 ? look.skis : [30, 30, 32] });
+        // binding
+        m.addRoundedBox([x, 0.05, 0.02], [0.07, 0.04, 0.42], 0.4, [70, 72, 78]);
+        // the boot: a hard shell, the cuff leaning forward
+        m.addLoft([
+            { x, y: 0.05, z: 0.03, w: 0.058, d: 0.155 },
+            { x, y: 0.12, z: 0.04, w: 0.064, d: 0.145 },
+            { x, y: 0.22, z: 0.06, w: 0.066, d: 0.1 },
+            { x, y: 0.33, z: 0.1, w: 0.068, d: 0.085 }
+        ], { sides: 12, steps: 2, power: 0.7, color: () => BOOT });
+        // buckles
+        for (const y of [0.16, 0.26]) m.addRoundedBox([x + 0.06 * s, y, 0.08], [0.012, 0.02, 0.06], 0.5, POLE);
+        // shin and thigh in baggy trousers, a rounded knee between them
+        const knee: Vec3Tuple = [x * 1.05, 0.6, 0.22];
+        const hip: Vec3Tuple = [x * 1.15, 0.95, -0.03];
+        limb(m, [x, 0.3, 0.1], knee, [0.072, 0.074], look.pants, 1.1);
+        limb(m, knee, hip, [0.078, 0.098], look.pants, 1.1);
+        m.addEllipsoid(knee, [0.08, 0.082, 0.085], { sides: 10, stacks: 7, color: look.pants });
+        // the arm: a padded sleeve to the elbow and the wrist, a cuff, the glove
+        const shoulder: Vec3Tuple = [0.19 * s, 1.36, 0.06];
         const elbow: Vec3Tuple = [0.27 * s, 1.14, 0.2];
-        const hand: Vec3Tuple = [0.25 * s, 1.04, 0.4];
-        m.addBeam(shoulder, elbow, 0.065, look.jacket);
-        m.addBeam(elbow, hand, 0.055, look.jacket);
-        m.addEllipsoid(hand, [0.05, 0.055, 0.06], { sides: 8, stacks: 6, color: GLOVE });
-        if (look.poles) m.addBeam(hand, [0.31 * s, 0.08, -0.25], 0.011, POLE, 5);
+        const wrist: Vec3Tuple = [0.25 * s, 1.05, 0.37];
+        const hand: Vec3Tuple = [0.25 * s, 1.02, 0.43];
+        limb(m, shoulder, elbow, [0.066, 0.056], look.jacket, 1.1);
+        limb(m, elbow, wrist, [0.056, 0.046], look.jacket, 1.05);
+        m.addEllipsoid(shoulder, [0.07, 0.07, 0.07], { sides: 10, stacks: 7, color: look.jacket });
+        m.addEllipsoid(elbow, [0.058, 0.058, 0.058], { sides: 8, stacks: 6, color: look.jacket });
+        m.addEllipsoid(hand, [0.045, 0.055, 0.065], { sides: 10, stacks: 7, color: GLOVE });
+        if (look.poles) {
+            // grip, shaft and a small basket near the tip
+            const tip: Vec3Tuple = [0.31 * s, 0.04, -0.28];
+            limb(m, [hand[0], hand[1] + 0.06, hand[2] + 0.02], [hand[0], hand[1] - 0.08, hand[2]], [0.018, 0.016], GLOVE, 1, 6);
+            m.addBeam(hand, tip, 0.009, POLE, 5);
+            const bx = hand[0] + (tip[0] - hand[0]) * 0.92, by = hand[1] + (tip[1] - hand[1]) * 0.92, bz = hand[2] + (tip[2] - hand[2]) * 0.92;
+            m.addEllipsoid([bx, by, bz], [0.04, 0.008, 0.04], { sides: 8, stacks: 3, color: [30, 30, 30] });
+        }
     }
-    // hips, body and shoulders (leaning forward a little)
-    m.addEllipsoid([0, 0.97, -0.05], [0.19, 0.12, 0.14], { sides: 12, stacks: 8, color: look.pants });
-    m.addBeam([0, 1.0, -0.04], [0, 1.36, 0.06], 0.175, look.jacket, 12);
-    m.addEllipsoid([0, 1.38, 0.06], [0.22, 0.1, 0.14], { sides: 12, stacks: 8, color: look.jacket });
-    if (look.bib) {
-        m.addBeam([0, 1.04, -0.03], [0, 1.34, 0.06], 0.182, look.bib, 12);
+    // hips and the jacket: a padded body leaning forward, its hem
+    // flaring a little over the trousers, a high collar
+    m.addEllipsoid([0, 0.96, -0.05], [0.18, 0.12, 0.14], { sides: 12, stacks: 8, color: look.pants });
+    const body = look.bib ?? look.jacket;
+    m.addLoft([
+        { y: 0.95, z: -0.05, w: 0.19, d: 0.145 },
+        { y: 1.02, z: -0.03, w: 0.185, d: 0.14 },
+        { y: 1.15, z: 0.0, w: 0.175, d: 0.13 },
+        { y: 1.28, z: 0.04, w: 0.195, d: 0.135 },
+        { y: 1.38, z: 0.06, w: 0.2, d: 0.12 },
+        { y: 1.44, z: 0.08, w: 0.11, d: 0.085 }
+    ], { sides: 16, steps: 3, color: (along, angle) => {
+        // the bib is a vest: the sleeves' colour shows at the top
+        if (look.bib && along > 0.8) return look.jacket;
+        // a darker zip down the front
+        return Math.abs(Math.cos(angle)) < 0.08 && Math.sin(angle) > 0 ? darker(body, 0.6) : body;
+    } });
+    // the collar / neck gaiter
+    m.addLoft([
+        { y: 1.43, z: 0.09, w: 0.075, d: 0.07 },
+        { y: 1.53, z: 0.11, w: 0.07, d: 0.068 }
+    ], { sides: 12, steps: 1, color: () => darker(look.jacket, 0.75), open: 'both' });
+    // head: face (mostly hidden), helmet with a little peak at the back,
+    // big wrap-around goggles with their strap
+    m.addEllipsoid([0, 1.61, 0.12], [0.09, 0.105, 0.1], { sides: 12, stacks: 8, color: SKIN });
+    m.addEllipsoid([0, 1.625, 0.105], [0.118, 0.122, 0.128], { sides: 16, stacks: 8, to: Math.PI * 0.56, color: look.helmet });
+    // (the lens: a curved band round the front of the helmet; the strap round the back)
+    m.addSurface(1, 12, (r, c) => {
+        const a = (-75 + 150 * c / 12) * Math.PI / 180;
+        return [Math.sin(a) * 0.128, 1.565 + r * 0.072, 0.115 + Math.cos(a) * 0.128];
+    }, { facing: [0, 0, 1], color: () => GOGGLE });
+    const strap: Vec3Tuple[] = [];
+    for (let k = 0; k <= 10; k++) {
+        const a = (75 + 210 * k / 10) * Math.PI / 180;
+        strap.push([Math.sin(a) * 0.124, 1.6, 0.115 + Math.cos(a) * 0.124]);
     }
-    // neck, head, helmet and goggles
-    m.addBeam([0, 1.42, 0.08], [0, 1.5, 0.11], 0.06, look.jacket);
-    m.addEllipsoid([0, 1.6, 0.12], [0.095, 0.11, 0.1], { sides: 12, stacks: 8, color: SKIN });
-    m.addEllipsoid([0, 1.61, 0.11], [0.115, 0.12, 0.12], { sides: 12, stacks: 6, to: Math.PI * 0.55, color: look.helmet });
-    m.addRoundedBox([0, 1.6, 0.21], [0.17, 0.055, 0.04], 0.4, GOGGLE);
+    m.addTube(strap, 0.014, 5, [25, 25, 28]);
     return m;
 }
 

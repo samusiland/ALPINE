@@ -63,6 +63,13 @@ void getAlbedo() {
     float ridgesPerPixel = length(fwidth({STD_DIFFUSE_TEXTURE_UV})) * 128.0;
     tCorduroy = 1.0 - smoothstep(0.2, 0.55, ridgesPerPixel);
     groomed = mix(vec3(0.905, 0.93, 0.965), groomed, tCorduroy);
+    // The groomer's passes: each 4 m lane was pressed a little
+    // differently, so from a distance a piste shows faint stripes
+    // running down it (they fade out far away, where they'd flicker)
+    vec2 laneUv = {STD_DIFFUSE_TEXTURE_UV};
+    float laneShade = fract(sin(floor(laneUv.x) * 12.9898) * 43758.5453) - 0.5;
+    float laneSize = fwidth(laneUv.x);
+    groomed *= 1.0 + laneShade * 0.055 * (1.0 - smoothstep(0.08, 0.35, laneSize));
     vec3 snow = mix(powder, groomed, vVertexColor.a);
 
     // Where rock shows: the mountain-wide map says roughly where; the
@@ -72,6 +79,10 @@ void getAlbedo() {
     vec4 rockNear = rockSample(rockColorMap, 1.0 / 9.0);
     vec4 rockFar = rockSample(rockColorMap, 1.0 / 53.0);
     vec4 rockVast = rockSample(rockColorMap, 1.0 / 290.0);
+    // Snow is never one even white: wind-packed and sun-crusted patches,
+    // a little greyer or brighter, over tens of metres
+    snow *= 1.0 + (rockFar.a - 0.5) * 0.06 + (rockVast.a - 0.5) * 0.07;
+    snow = mix(snow, snow * vec3(0.96, 0.98, 1.02), smoothstep(0.55, 0.75, rockFar.a) * (1.0 - vVertexColor.a));
     float rockHeight = rockNear.a * 0.12 + rockFar.a * 0.5 + rockVast.a * 0.38;
     // (the backdrop has no rock map: there, less red = more rock)
     float rockAmount = mix(1.0 - vVertexColor.r, macro.r, macroStrength);
@@ -130,7 +141,12 @@ void getNormal() {
     // (the snow's lumps also fade out at a distance, where they'd shimmer)
     powder = mix(vec3(0.0, 0.0, 1.0), powder, material_normalDetailMapBumpiness * (1.0 - smoothstep(40.0, 160.0, tDistance)));
     vec3 snowNormal = powder;
-    vec3 detailed = normalize(dTBN * normalize(mix(snowNormal, groomed, vVertexColor.a)));
+    // Gentle swells in the snow, metres across: the same pattern, much
+    // bigger (otherwise, past where the small lumps fade, the snow is
+    // perfectly smooth)
+    vec3 swell = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, {STD_NORMALDETAIL_TEXTURE_UV} * 0.13));
+    float swellAmount = (1.0 - smoothstep(250.0, 900.0, tDistance)) * mix(0.6, 0.3, vVertexColor.a);
+    vec3 detailed = normalize(dTBN * normalize(mix(snowNormal, groomed, vVertexColor.a) + vec3(swell.xy * swellAmount, 0.0)));
 
     // The ground's shape: close by, the terrain's own points are fine
     // enough (and include the small bumps); further away the 10 m

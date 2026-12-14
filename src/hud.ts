@@ -133,13 +133,14 @@ export function showScore(runScore: number, bestScore: number) {
 // the ride's own keys while a lift, carpet or train carries you.
 // --------------------------------------------------
 
-export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train' | 'lift' | 'taxi';
+export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train' | 'lift' | 'taxi' | 'heli';
 
 type Control = [key: string, what: string];
 
 const ALWAYS: Control[] = [
     ['M', 'PISTE MAP'],
     ['J', 'JOBS'],
+    ['H', 'HELI-SKIING'],
     ['R', 'RESTART RUN'],
     ['ESC', 'MENU']
 ];
@@ -182,13 +183,15 @@ const RIDE_CONTROLS: Record<RideKind, Control[]> = {
     carpet: [SPEED_UP],
     train: [SPEED_UP, ['E', 'SKIP TO THE NEXT STOP · GET OFF AT A STATION']],
     lift: [SPEED_UP, SKIP],
-    taxi: [['W', 'HOLD TO HURRY'], ['E', 'SKIP TO THE END OF THE RIDE']]
+    taxi: [['W', 'HOLD TO HURRY'], ['E', 'SKIP TO THE END OF THE RIDE']],
+    heli: [['W', 'HOLD TO FLY FASTER'], ['E', 'SKIP TO THE LANDING']]
 };
 
 const RIDE_NAMES: Record<RideKind, string> = {
     chair: 'ON THE CHAIRLIFT', bubble: 'ON THE CHAIRLIFT', cabin: 'IN THE CABIN',
     tow: 'ON THE DRAG LIFT', carpet: 'ON THE MAGIC CARPET', train: 'ON THE TRAIN', lift: 'ON THE LIFT',
-    taxi: 'IN A TAXI'
+    taxi: 'IN A TAXI',
+    heli: 'IN THE HELICOPTER'
 };
 
 const controlsDisplay = document.querySelector<HTMLDivElement>('#controls')!;
@@ -201,7 +204,7 @@ let shownControls = '';
 // The ride you're on (its name), for the career's discoveries
 export function rideName(): string {
     // (a taxi isn't a lift to discover)
-    return rideKind === 'taxi' ? '' : rideTitle;
+    return rideKind === 'taxi' || rideKind === 'heli' ? '' : rideTitle;
 }
 
 export function setRideControls(kind: RideKind, name = '') {

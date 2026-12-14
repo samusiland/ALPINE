@@ -97,7 +97,7 @@ export class ResortMap {
                     <div><span class="legend-race"></span>RACE START</div>
                     <div><span class="legend-property"></span>PROPERTY</div>
                     <div><span class="legend-taxi"></span>TAXI</div>
-                    <div><span class="legend-job"></span>YOUR JOB (J)</div>
+                    <div><span class="legend-job"></span>YOUR JOB (J) · HELICOPTER (H)</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
                 <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>

@@ -50,7 +50,9 @@ const LOOKS: Record<Weather, WeatherLook> = {
         shadows: true,
         fogColor: [0.66, 0.77, 0.91],
         fogDensity: 0.00011,
-        exposure: 0.72,
+        // (a little under: sunlit snow keeps its shape instead of
+        // burning out to flat white, as in a good photo)
+        exposure: 0.64,
         snow: NO_SNOW
     },
     cloudy: {

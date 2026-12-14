@@ -117,7 +117,7 @@ app.on('update', (dt: number) => {
     showSpeed(player.speed, !onRide);
     showControls(onRide ? 'ride' : player.gliding ? 'fly' : player.onFoot ? 'walk' : 'ski');
     // (under the wing or in a taxi you aren't on a piste, whatever is below)
-    const place = player.gliding ? 'Gliding' : player.inTaxi ? 'Taxi' : world.placeAt?.(player.x, player.z) ?? '';
+    const place = player.gliding ? 'Gliding' : player.inHeli ? 'Helicopter' : player.inTaxi ? 'Taxi' : world.placeAt?.(player.x, player.z) ?? '';
     const piste = player.gliding || player.inTaxi ? null : pisteAt(player.x, player.z);
     showPiste(piste, place);
     // The career: kilometres skied, top speed, pistes and lifts discovered

@@ -61,7 +61,7 @@ sun.addComponent('light', {
     // (Each band redraws everything that casts shadows, so more bands
     // cost a lot of speed.)
     numCascades: 3,
-    cascadeDistribution: 0.7,
+    cascadeDistribution: 0.86,      // (most of the detail close by, where you look)
     shadowDistance: 400,
     shadowBias: 0.15,
     normalOffsetBias: 0.04

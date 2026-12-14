@@ -3,6 +3,7 @@ import { career, careerPageHtml, formatChf, goToRace, levelOf, resetCareer } fro
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { bookTaxi, taxiPageHtml } from './taxi';
+import { bookHeli, heliPageHtml } from './heli';
 import { jobsPageHtml, quitJob, takeJob } from './jobs';
 import { sun } from './engine';
 import { clearKeys } from './input';
@@ -177,6 +178,13 @@ export function openJobs() {
     if (!menuElement) return;
     setMenuOpen(menuElement, true);
     showPage(menuElement, 'jobs');
+}
+
+// The heli-skiing page (H)
+export function openHeli() {
+    if (!menuElement) return;
+    setMenuOpen(menuElement, true);
+    showPage(menuElement, 'heli');
 }
 
 // The taxi page (T in the village)
@@ -366,6 +374,14 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-footer">ESC &nbsp; CLOSE</div>
           </div>
 
+          <div class="menu-page" data-page="heli">
+            <button class="back-button" data-action="leave-shop">&lsaquo; NOT NOW</button>
+            <div class="menu-title">HELI-SKIING<span>.</span></div>
+            <div class="menu-subtitle">UNTRACKED POWDER, FAR FROM THE LIFTS</div>
+            <div class="heli-page"></div>
+            <div class="menu-footer">ESC &nbsp; CLOSE</div>
+          </div>
+
           <div class="menu-page" data-page="taxi">
             <button class="back-button" data-action="leave-shop">&lsaquo; NOT NOW</button>
             <div class="menu-title">TAXI<span>.</span></div>
@@ -447,7 +463,7 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-type Page = 'main' | 'colours' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs';
+type Page = 'main' | 'colours' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli';
 let menuPage: Page = 'main';
 let shopName = '';
 let propertyId = '';
@@ -460,6 +476,7 @@ function showPage(menu: HTMLDivElement, page: Page, message = '') {
     if (page === 'property') menu.querySelector('.property-page')!.innerHTML = propertyPageHtml(propertyId, message);
     if (page === 'jobs') menu.querySelector('.jobs-page')!.innerHTML = jobsPageHtml(message);
     if (page === 'taxi') menu.querySelector('.taxi-page')!.innerHTML = taxiPageHtml(message);
+    if (page === 'heli') menu.querySelector('.heli-page')!.innerHTML = heliPageHtml(message);
     menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
         element.classList.toggle('active', element.dataset.page === page);
     });
@@ -533,6 +550,11 @@ export function initMenu(onRestart: () => void) {
             if (message) showPage(menu, 'taxi', message);
             else setMenuOpen(menu, false);
         }
+        if (action === 'heli-go') {
+            const message = bookHeli(target.closest<HTMLElement>('[data-heli]')?.dataset.heli ?? '');
+            if (message) showPage(menu, 'heli', message);
+            else setMenuOpen(menu, false);
+        }
         if (action === 'race-go') {
             const id = target.closest<HTMLElement>('[data-race]')?.dataset.race;
             setMenuOpen(menu, false);
@@ -586,7 +608,7 @@ export function initMenu(onRestart: () => void) {
             event.preventDefault();
             // On the colours page ESC goes back; otherwise it opens/closes
             // (and in a shop it takes you out of the shop)
-            if (menuOpen && (menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi' || menuPage === 'jobs')) setMenuOpen(menu, false);
+            if (menuOpen && (menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi' || menuPage === 'jobs' || menuPage === 'heli')) setMenuOpen(menu, false);
             else if (menuOpen && menuPage !== 'main') showPage(menu, 'main');
             else setMenuOpen(menu, !menuOpen);
         }
