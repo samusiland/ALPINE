@@ -18,7 +18,7 @@
 // close to you again ("recycled"), so the mountain always feels busy.
 
 import * as pc from 'playcanvas';
-import { app } from '../engine';
+import { app, cameraEntity } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { vertexColorMaterial } from '../materials';
 import { player } from '../player';
@@ -61,6 +61,10 @@ const TURN_SMOOTHING = 7;
 const LEAN_SMOOTHING = 4;
 const PITCH_SMOOTHING = 6;
 const CATCH_UP = 6;               // m/s faster than skiing, to glide over to a new spot
+const SHORT_PIECE = 15;           // shorter bits of piste are ignored (only joins between pistes)
+const JOIN_GAP = 30;              // a piste whose top is this close carries on from the end
+const MAP_GAP = 130;              // a gap in the map data (one piste in pieces) skiers cross
+const REST_TIME = 6;              // seconds standing at the bottom before leaving (when unseen)
 
 // ---------- Piste lines, prepared for following ----------
 
@@ -102,6 +106,8 @@ export interface Line {
     path: Path;
     length: number;
     downhill: 1 | -1;             // +1: the line is drawn top to bottom
+    topHeight: number;            // ground height at its top and bottom (metres)
+    bottomHeight: number;
     easy: boolean;                // good for a ski school
     minX: number; maxX: number; minZ: number; maxZ: number;
 }
@@ -342,6 +348,7 @@ class Rider {
     turnRate = 1;                 // S-turns per ~6 s
     swing = 0.5;                  // how far out to the side (share of the piste half-width)
     stopped = false;
+    stoppedFor = 0;               // seconds standing at the bottom
 
     // Moves along the line and returns the new spot
     step(dt: number, lines: Line[]): { x: number; z: number } | null {
@@ -350,16 +357,20 @@ class Rider {
         if (!this.stopped) {
             this.at += line.downhill * this.speed * dt;
             this.phase += dt * this.turnRate;
+        } else {
+            this.stoppedFor += dt;
         }
         const end = line.downhill > 0 ? line.length : 0;
-        if (line.downhill * (this.at - end) >= -2) {
-            // end of the piste: carry on onto one that starts here, or stop
+        if (!this.stopped && line.downhill * (this.at - end) >= -2) {
+            // end of the piste: carry on down the piste that goes on from
+            // here, or stop
             const next = continuation(line, lines);
             if (next) {
-                this.line = next;
-                this.at = next.downhill > 0 ? 1 : next.length - 1;
+                this.line = next.line;
+                this.at = next.at;
             } else {
                 this.stopped = true;
+                this.stoppedFor = 0;
             }
         }
         const p = pointOnLine(this.line!.path, this.at);
@@ -370,15 +381,40 @@ class Rider {
     }
 }
 
-// A piste whose top is where this one ends
-function continuation(line: Line, lines: Line[]): Line | null {
+// Where to carry on at the end of a piste:
+//   • a piste whose top is right here
+//   • a piste this one runs into partway down (pistes join from the side)
+//   • the next piece of the same piste across a gap in the map data
+//     (real pistes are often drawn in several pieces that don't quite meet)
+function continuation(line: Line, lines: Line[]): { line: Line; at: number } | null {
     const p = pointOnLine(line.path, line.downhill > 0 ? line.length : 0);
-    let best: Line | null = null, bestD = 30;
+    let best: { line: Line; at: number } | null = null, bestScore = Infinity;
     for (const other of lines) {
         if (other === line) continue;
-        const start = pointOnLine(other.path, other.downhill > 0 ? 0 : other.length);
-        const d = Math.hypot(start.x - p.x, start.z - p.z);
-        if (d < bestD) { bestD = d; best = other; }
+        const topAt = other.downhill > 0 ? 0 : other.length;
+        const top = pointOnLine(other.path, topAt);
+        const d = Math.hypot(top.x - p.x, top.z - p.z);
+        const onFrom = { line: other, at: topAt + other.downhill };
+        if (d < JOIN_GAP) {
+            if (d < bestScore) { bestScore = d; best = onFrom; }
+        } else if (d < MAP_GAP && other.topHeight <= line.bottomHeight + 5) {
+            // (only downhill, and second choice: a real join is better)
+            const sameName = !!line.shape.info.name && other.shape.info.name === line.shape.info.name;
+            const score = d + (sameName ? 20 : 60);
+            if (score < bestScore) { bestScore = score; best = onFrom; }
+        }
+        // running into the side of another piste
+        if (p.x < other.minX - JOIN_GAP || p.x > other.maxX + JOIN_GAP ||
+            p.z < other.minZ - JOIN_GAP || p.z > other.maxZ + JOIN_GAP) continue;
+        const { points, along } = other.path;
+        for (let i = 0; i < points.length; i++) {
+            const side = Math.hypot(points[i][0] - p.x, points[i][1] - p.z);
+            if (side >= JOIN_GAP) continue;
+            const left = other.downhill > 0 ? other.length - along[i] : along[i];
+            if (left < 40) continue;
+            const score = side + 5;
+            if (score < bestScore) { bestScore = score; best = { line: other, at: along[i] }; }
+        }
     }
     return best;
 }
@@ -397,7 +433,8 @@ interface SkiClass {
 // ---------- Everybody ----------
 
 export class ResortSkiers {
-    private readonly lines: Line[] = [];
+    private readonly lines: Line[] = [];        // pistes people ski down
+    private readonly links: Line[] = [];        // ...and the short pieces between them
     private readonly adults: Adult[] = [];
     private readonly classes: SkiClass[] = [];
     private seed = 12345;
@@ -417,7 +454,7 @@ export class ResortSkiers {
         for (const shape of ground.shapes) {
             if (shape.piste.area || !shape.groomed || shape.points.length < 2) continue;
             const length = shape.along[shape.along.length - 1];
-            if (length < 150) continue;
+            if (length < SHORT_PIECE) continue;
             const [sx, sz] = shape.points[0], [ex, ez] = shape.points[shape.points.length - 1];
             let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
             for (const [x, z] of shape.points) {
@@ -426,12 +463,17 @@ export class ResortSkiers {
             }
             const difficulty = shape.info.difficulty;
             const path = smoothPath(shape.points, shape.along, shape.halves);
-            this.lines.push({
+            const startHeight = ground.baseHeight(sx, sz), endHeight = ground.baseHeight(ex, ez);
+            const line: Line = {
                 shape, path, length: path.along[path.along.length - 1],
-                downhill: ground.baseHeight(sx, sz) >= ground.baseHeight(ex, ez) ? 1 : -1,
+                downhill: startHeight >= endHeight ? 1 : -1,
+                topHeight: Math.max(startHeight, endHeight), bottomHeight: Math.min(startHeight, endHeight),
                 easy: difficulty === 'green' || difficulty === 'blue',
                 minX, maxX, minZ, maxZ
-            });
+            };
+            // (short pieces only join pistes together: nobody starts on one)
+            this.links.push(line);
+            if (length >= 150) this.lines.push(line);
         }
 
         const device = app.graphicsDevice;
@@ -533,10 +575,25 @@ export class ResortSkiers {
             rider.line = line;
             rider.at = at;
             rider.stopped = false;
+            rider.stoppedFor = 0;
             return true;
         }
         rider.line = null;
         return false;
+    }
+
+    // At the bottom of a piste that doesn't go on: after a short rest they
+    // leave (they go somewhere else when you aren't looking), so people
+    // never pile up there
+    private restedAtBottom(rider: Rider, person: Person): boolean {
+        if (!rider.stopped) return false;
+        if (this.farFromPlayer(person.x, person.z, 150)) return true;
+        if (rider.stoppedFor < REST_TIME) return false;
+        const camera = cameraEntity.getPosition(), forward = cameraEntity.forward;
+        const dx = person.x - camera.x, dz = person.z - camera.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const seen = (dx * forward.x + dz * forward.z) / (d * (Math.hypot(forward.x, forward.z) || 1)) > 0.45;
+        return !seen || d > 90;
     }
 
     private farFromPlayer(x: number, z: number, distance: number): boolean {
@@ -558,13 +615,13 @@ export class ResortSkiers {
     private updateAdult(adult: Adult, dt: number) {
         const { person, rider } = adult;
         const needsPlace = !rider.line || (this.farFromPlayer(person.x, person.z, RECYCLE_DISTANCE) && person.down <= 0)
-            || (rider.stopped && this.farFromPlayer(person.x, person.z, 150));
+            || this.restedAtBottom(rider, person);
         if (needsPlace) {
             if (!this.placeRider(rider, false)) { person.root.enabled = false; return; }
             rider.speed = 7 + Math.random() * 8;
             rider.turnRate = 0.7 + Math.random() * 0.7;
             rider.swing = 0.35 + Math.random() * 0.4;
-            const p = rider.step(0, this.lines)!;
+            const p = rider.step(0, this.links)!;
             person.snap(p.x, p.z, this.lineHeading(rider));
             person.down = 0; person.standing = 1;
         }
@@ -581,7 +638,7 @@ export class ResortSkiers {
     private updateClass(group: SkiClass, dt: number) {
         const { instructor, rider, kids } = group;
         const needsPlace = !rider.line || this.farFromPlayer(instructor.x, instructor.z, RECYCLE_DISTANCE)
-            || (rider.stopped && this.farFromPlayer(instructor.x, instructor.z, 150));
+            || this.restedAtBottom(rider, instructor);
         if (needsPlace) {
             if (!this.placeRider(rider, true)) {
                 instructor.root.enabled = false;
@@ -600,7 +657,7 @@ export class ResortSkiers {
             back.at = rider.at - rider.line!.downhill * rider.speed * behind;
             back.phase -= rider.turnRate * behind;
             for (let i = 0; i <= 40; i++) {
-                const p = back.step(i === 0 ? 0 : behind / 40, this.lines)!;
+                const p = back.step(i === 0 ? 0 : behind / 40, this.links)!;
                 this.addTrail(group, p.x, p.z);
             }
             const end = group.trail[group.trail.length - 1];
@@ -672,7 +729,7 @@ export class ResortSkiers {
 
     // Skiing along the rider's line: move, face the way they go, lean into turns
     private ski(person: Person, rider: Rider, dt: number) {
-        const p = rider.step(dt, this.lines);
+        const p = rider.step(dt, this.links);
         if (!p) return;
         person.moveTo(p.x, p.z, dt, rider.stopped ? 0 : rider.speed);
     }
@@ -694,7 +751,7 @@ export class ResortSkiers {
             if (dist < bestD) { bestD = dist; best = d; }
         }
         rider.at = best;
-        const p = rider.step(0, this.lines);
+        const p = rider.step(0, this.links);
         if (p) { person.x += (p.x - person.x) * 0.15; person.z += (p.z - person.z) * 0.15; }
     }
 

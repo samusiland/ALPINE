@@ -71,7 +71,7 @@ function random(): number {
     return seed / 4294967296;
 }
 
-const ATLAS = 512;      // texture size in pixels
+const ATLAS = 1024;     // texture size in pixels (sharp needles up close)
 const HALF = ATLAS / 2;
 
 // A spruce branch seen from above: a stem with side twigs covered in
@@ -297,7 +297,7 @@ function canvasToTexture(canvas: HTMLCanvasElement, name: string): pc.Texture {
         magFilter: pc.FILTER_LINEAR,
         addressU: pc.ADDRESS_CLAMP_TO_EDGE,
         addressV: pc.ADDRESS_CLAMP_TO_EDGE,
-        anisotropy: 4,
+        anisotropy: 8,
         levels: buildMipmaps(new Uint8Array(data.buffer), canvas.width, canvas.height)
     });
     return texture;
@@ -359,7 +359,7 @@ function buildMipmaps(base: Uint8Array, width: number, height: number): Uint8Arr
 //   top-left / top-right corners: bark, and the dense inner needles
 const FROND_BASE_Y = ATLAS - 6;
 const FROND_LENGTH = ATLAS - 50;
-const BARK_BOX = [2, 2, 40, 40];
+const BARK_BOX = [2, 2, 40, 40];      // (small: the tips of the branches reach up to y = 44)
 const CORE_BOX = [HALF - 42, 2, 40, 40];
 
 function createNearTexture(): pc.Texture {
@@ -369,8 +369,8 @@ function createNearTexture(): pc.Texture {
     const ctx = canvas.getContext('2d')!;
     ctx.lineCap = 'round';
 
-    paintFrond(ctx, HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH);
-    paintSnow(ctx, HALF + HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH, HALF * 0.55);
+    paintFrond(ctx, HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH, 1.3);
+    paintSnow(ctx, HALF + HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH, HALF * 0.55, 1.6);
     paintBark(ctx, BARK_BOX[0], BARK_BOX[1], BARK_BOX[2], BARK_BOX[3]);
 
     // Dense dark needles for the core of the tree
@@ -428,9 +428,9 @@ function createLarchTexture(): pc.Texture {
     canvas.height = ATLAS;
     const ctx = canvas.getContext('2d')!;
     ctx.lineCap = 'round';
-    paintBareBranch(ctx, HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH);
+    paintBareBranch(ctx, HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH, 1.6);
     // only a thin line of snow can lie on bare twigs
-    paintSnow(ctx, HALF + HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH * 0.8, HALF * 0.22, 0.6);
+    paintSnow(ctx, HALF + HALF / 2, FROND_BASE_Y, -Math.PI / 2, FROND_LENGTH * 0.8, HALF * 0.22, 1.0);
     paintLarchBark(ctx, BARK_BOX[0], BARK_BOX[1], BARK_BOX[2], BARK_BOX[3]);
     return canvasToTexture(canvas, 'Larch Branches');
 }
@@ -463,8 +463,17 @@ function createLarchFarTexture(): pc.Texture {
     return canvasToTexture(canvas, 'Larch Far');
 }
 
-function foliageMaterial(texture: pc.Texture): pc.StandardMaterial {
+function foliageMaterial(texture: pc.Texture, fill = 0): pc.StandardMaterial {
     const material = new pc.StandardMaterial();
+    // Light bounced up from the sunny snow and from the bright sky reaches
+    // into the shade of a tree too: without it, the shady side of a dense
+    // tree is black. (A little of the needles' own colour, darker inside
+    // the tree where the branches are shaded)
+    if (fill > 0) {
+        material.emissiveMap = texture;
+        material.emissive = new pc.Color(fill * 0.85, fill, fill * 0.95);
+        material.emissiveVertexColor = true;
+    }
     material.useMetalness = true;
     material.metalness = 0;
     material.gloss = 0.18;
@@ -475,7 +484,9 @@ function foliageMaterial(texture: pc.Texture): pc.StandardMaterial {
     material.alphaTest = 0.35;
     material.alphaToCoverage = true;          // smooth needle edges with anti-aliasing
     material.cull = pc.CULLFACE_NONE;         // branches are seen from above and below
-    material.twoSidedLighting = true;
+    // (both sides lit alike: light shines through a spray of needles, so
+    // a branch seen from below isn't black)
+    material.twoSidedLighting = false;
     material.update();
     return material;
 }
@@ -556,14 +567,14 @@ function buildNearTree(variant: number): pc.Mesh {
     const coreBottom = 1.1, coreTop = BASE_HEIGHT * 0.72;
     for (let ring = 0; ring <= 1; ring++) {
         const y = ring ? coreTop : coreBottom;
-        const r = ring ? 0.06 : radius * 0.36;
+        const r = ring ? 0.05 : radius * 0.2;
         for (let s = 0; s <= sides; s++) {
             const a = (s / sides) * Math.PI * 2;
             // Lit from above like the branches around it (lit from the
             // side, the shady half turned into a black cone)
             const n = new pc.Vec3(Math.cos(a) * 0.3, 1, Math.sin(a) * 0.3).normalize();
             b.vertex(new pc.Vec3(Math.cos(a) * r, y, Math.sin(a) * r), n,
-                atlasU(CORE_BOX[0] + CORE_BOX[2] * s / sides), atlasV(CORE_BOX[1] + CORE_BOX[3] * ring), 0.85);
+                atlasU(CORE_BOX[0] + CORE_BOX[2] * s / sides), atlasV(CORE_BOX[1] + CORE_BOX[3] * ring), 0.5);
         }
     }
     for (let s = 0; s < sides; s++) b.quad(coreStart + s, coreStart + s + sides + 1, coreStart + s + sides + 2, coreStart + s + 1);
@@ -655,7 +666,7 @@ function buildNearTree(variant: number): pc.Mesh {
 // One branch: a gently curved card with the needle texture, and a
 // second card just above it carrying the snow
 function addBranch(b: TreeBuilder, angle: number, height: number, length: number, droopiness: number, shade: number, up: pc.Vec3,
-    snow = 1, curtain = false, detailed = true) {
+    snow = 1, curtain = false, detailed = true, base = { x: 0, z: 0 }) {
     const out = new pc.Vec3(Math.cos(angle), 0, Math.sin(angle));
     const across = new pc.Vec3(-out.z, 0, out.x);
     const width = length * 0.68;
@@ -685,14 +696,17 @@ function addBranch(b: TreeBuilder, angle: number, height: number, length: number
         for (let s = 0; s <= segments; s++) {
             const d = s / segments;
             const along = 0.12 + d * layerLength;
-            const centre = new pc.Vec3(out.x * along, height - dropAt(d * layerLength / length) + lift, out.z * along);
+            const centre = new pc.Vec3(base.x + out.x * along, height - dropAt(d * layerLength / length) + lift, base.z + out.z * along);
             const tilt = roll * layerWidth;
             const v = atlasV(FROND_BASE_Y - FROND_LENGTH * d);
             const uLeft = layer === 'snow' ? atlasU(HALF) : atlasU(0);
             const uRight = layer === 'snow' ? atlasU(ATLAS) : atlasU(HALF);
             // Darker where the branch meets the trunk (inside the tree)
             const vertexShade = layer === 'snow' ? 1 : shade * (0.7 + 0.3 * d);
-            const normal = up.clone().add(new pc.Vec3(out.x * 0.25, 0, out.z * 0.25)).normalize();
+            // (pointing out of the crown as well as up: the sunny side of
+            // the tree is bright, the far side in its own shade, so the
+            // crown looks round rather than evenly lit)
+            const normal = up.clone().add(new pc.Vec3(out.x * 0.7, 0, out.z * 0.7)).normalize();
 
             // Cross-section shaped like a roof: the middle of the branch
             // is highest and the side twigs hang down like a curtain
@@ -722,7 +736,7 @@ function addBranch(b: TreeBuilder, angle: number, height: number, length: number
         for (let s = 0; s <= steps; s++) {
             const d = from + (to - from) * (s / steps);
             const along = 0.12 + d * length;
-            const top = new pc.Vec3(out.x * along, height - dropAt(d) - 0.04, out.z * along);
+            const top = new pc.Vec3(base.x + out.x * along, height - dropAt(d) - 0.04, base.z + out.z * along);
             // Swing a little to one side so it isn't a perfectly flat sheet
             const swing = (s - steps / 2) * 0.06;
             const bottom = new pc.Vec3(top.x + across.x * swing, top.y - depth * (0.6 + 0.4 * (s / steps)), top.z + across.z * swing);
@@ -736,6 +750,18 @@ function addBranch(b: TreeBuilder, angle: number, height: number, length: number
             b.quad(i, i + 2, i + 3, i + 1);
         }
     }
+
+    // Side sprays: smaller twigs fanning out from each side of a big
+    // branch, so its outline is feathery rather than one flat blade
+    if (detailed && length > 0.7) {
+        for (const side of [-1, 1]) {
+            const d0 = 0.28 + random() * 0.2;
+            const along0 = 0.12 + d0 * length;
+            addBranch(b, angle + side * (0.55 + random() * 0.25), height - dropAt(d0) - 0.03,
+                length * (0.36 + random() * 0.14), droopiness * 1.1, shade * 0.92, up, 0, false, false,
+                { x: base.x + out.x * along0, z: base.z + out.z * along0 });
+        }
+    }
 }
 
 // ---------- FAR TREE MODEL ----------
@@ -743,6 +769,8 @@ function addBranch(b: TreeBuilder, angle: number, height: number, length: number
 // Darker than the painted picture so far trees match the near ones,
 // whose insides are shaded by their own branches
 const FAR_SHADE = 0.62;
+// The fill light in the shade of near trees (see foliageMaterial)
+const NEAR_FILL = 0.75;
 
 function buildFarTree(width = 1, tint: [number, number, number] = [1, 1, 1]): pc.Mesh {
     const b = new TreeBuilder();
@@ -794,7 +822,7 @@ function shapeOf(tree: TreePlacement): number {
 }
 
 export function createTrees(trees: TreePlacement[]) {
-    const nearMaterial = foliageMaterial(createNearTexture());
+    const nearMaterial = foliageMaterial(createNearTexture(), NEAR_FILL);
     const farMaterial = foliageMaterial(createFarTexture());
     const nearMeshes = Array.from({ length: VARIANTS }, (_, v) => buildNearTree(v));
     const farMesh = buildFarTree();
@@ -918,8 +946,8 @@ export function createTreeKit(): TreeKit {
     // teleport), the next patches drew a deleted shape and every frame
     // failed (the game froze). This keeps one use for ever.
     for (const mesh of [...nearMeshes, ...farMeshes]) mesh.incRefCount();
-    const spruce = foliageMaterial(createNearTexture());
-    const larch = foliageMaterial(createLarchTexture());
+    const spruce = foliageMaterial(createNearTexture(), NEAR_FILL);
+    const larch = foliageMaterial(createLarchTexture(), NEAR_FILL);
     const spruceFar = foliageMaterial(createFarTexture());
     const larchFar = foliageMaterial(createLarchFarTexture());
     return {
