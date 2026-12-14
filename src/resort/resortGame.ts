@@ -16,6 +16,7 @@ import { VillageStreets, StreetIndex, addChristmasSquare } from './villageStreet
 import { VillagePeople } from './villagePeople.ts';
 import { VillageTraffic } from './villageTraffic.ts';
 import { findTreeCollision } from '../world/obstacles';
+import { pisteAt, setNoSnow, noSnowAt } from '../world/ground';
 import type { Point } from './types.ts';
 import { MiniMap } from './miniMap.ts';
 import { ResortRailways } from './resortRailways.ts';
@@ -163,6 +164,14 @@ export function createResortWorld(slug: string): World {
             skiers = new ResortSkiers(ground);
             jobs = new ResortJobs(ground, skiers, village.places, middle);
             // (the helicopter: after the village, so it lands clear of the houses)
+            // roads and stations are bare ground: no skiing on them (a
+            // piste that runs along a road still can be skied)
+            setNoSnow((x, z) => {
+                const road = streets.index.nearest(x, z, 10);
+                const what = road && road.distance <= road.street.width / 2 + 0.5 ? 'THE ROAD'
+                    : railways.atStation(x, z) ? 'THE STATION' : '';
+                return what && !pisteAt(x, z) ? what : '';
+            });
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
             map.setJob(() => jobs.mapTarget() ?? heli.mapTarget());
         },
@@ -202,7 +211,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, jobs, races, shops, properties, map, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

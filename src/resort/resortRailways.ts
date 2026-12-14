@@ -60,6 +60,7 @@ const SERVICE_WAIT = 30;            // the other train waits this long at each e
 const VISIBLE = 2500;               // trains this far from the camera are not drawn
 const STOP_REACH = 45;              // a stop this close to the track is on the line
 const BOARD_REACH = 22;             // how close to a platform to get on
+const STATION_GROUND = 18;          // metres round a station that are bare ground, not snow
 const FUNICULAR_REACH = 16;         // ...to a funicular station's door
 const FADE_OUT = 0.45, BLACK = 0.5, FADE_IN = 0.6;
 const TUNNEL_BLACK = 2.2;           // the funicular ride, in the dark
@@ -872,6 +873,21 @@ export class ResortRailways {
                 if (!stop.building) continue;
                 const [cx, cz] = stationCentre(stop);
                 if (Math.hypot(x - cx, z - cz) < 14) return true;
+            }
+        }
+        return false;
+    }
+
+    // At a station (its platform and the ground round it, or round a
+    // funicular's building): no snow to ski on
+    atStation(x: number, z: number): boolean {
+        for (const railway of this.railways) {
+            for (const stop of railway.stops) {
+                // (a funicular's door in a lift's station: the lift's ground)
+                if (railway.kind === 'funicular' && !stop.building) continue;
+                const [cx, cz] = railway.kind === 'funicular' ? stationCentre(stop) : [stop.x, stop.z];
+                if (Math.abs(x - cx) < STATION_GROUND && Math.abs(z - cz) < STATION_GROUND
+                    && Math.hypot(x - cx, z - cz) < STATION_GROUND) return true;
             }
         }
         return false;

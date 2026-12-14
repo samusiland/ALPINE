@@ -10,7 +10,8 @@ import {
     freeHeading,
     headingFromFallLine,
     fallLineHeading,
-    rockAt
+    rockAt,
+    noSnowAt
 } from './world/ground';
 import type { GroundFeature } from './world/ground';
 import { findTreeCollision } from './world/obstacles';
@@ -37,6 +38,7 @@ import { gear, waxFriction } from './equipment';
 // ---------- TUNING VALUES ----------
 const GRAVITY = 9.81;
 const SNOW_FRICTION = 0.045;      // how sticky the groomed snow is (0 = ice)
+const BARE_FRICTION = 0.6;        // skis on a road or a station's floor: they scrape to a stop
 // Deep off-piste powder: slow, you sink in and it holds you back hard;
 // fast, the skis float up and plane over it (much less drag)
 const DEEP_SNOW_FRICTION_SLOW = 0.13;
@@ -610,6 +612,8 @@ function settleRotation(angle: number, unit: number, maxRate: number, dt: number
 }
 
 // ---------- ONE SMALL PHYSICS STEP ----------
+let bareWarned = false;          // (the 'no snow' warning is shown once on the way in)
+
 function physicsStep(dt: number, frame: PlayerFrame) {
     if (player.sliding >= 0) {
         slideStep(dt);
@@ -632,6 +636,8 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // (your skis' base and wax make the groomed snow faster; deep snow is deep snow)
         const friction = SNOW_FRICTION * gear.friction * waxFriction() + powder * (DEEP_SNOW_FRICTION_FAST + (DEEP_SNOW_FRICTION_SLOW - DEEP_SNOW_FRICTION_FAST) * sinking);
         acceleration -= friction * GRAVITY / slopeLength;
+        // (no snow on a road or at a station: the skis grind to a halt)
+        if (noSnowAt(player.x, player.z)) acceleration -= BARE_FRICTION * GRAVITY;
 
         // Push off with the poles when slow
         if (player.tucking && player.speed < PUSH_MAX_SPEED) {
@@ -820,7 +826,22 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         player.walkSpeed = 0;
         return frame;
     }
-    if (feetPressed && !crashed && !player.airborne && player.sliding < 0) {
+    // No snow (a road, a station): the skis come off once you've stopped
+    const bare = !player.airborne && player.sliding < 0 ? noSnowAt(player.x, player.z) : '';
+    if (bare && !player.onFoot && !crashed && !player.gliding) {
+        if (player.speed < 3) {
+            player.gearChange = 'off';
+            player.gearProgress = 0;
+            player.speed = 0;
+            showTrick(`NO SNOW ON ${bare}: SKIS OFF`, 1.6);
+            return frame;
+        }
+        if (!bareWarned) showTrick(`NO SNOW ON ${bare}`, 1.2);
+    }
+    bareWarned = !!bare;
+    if (feetPressed && player.onFoot && bare) {
+        showTrick(`NO SNOW ON ${bare}: WALK TO THE SNOW`, 1.4);
+    } else if (feetPressed && !crashed && !player.airborne && player.sliding < 0) {
         if (player.onFoot) {
             player.gearChange = 'on';
             player.gearProgress = 0;

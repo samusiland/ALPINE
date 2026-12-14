@@ -79,6 +79,12 @@ export let liftUpSide = 1;
 export let freeHeading = false;
 export let worldId = '';
 export let worldName = '';
+// Bare ground you can't ski on (a road, a station): what it is, or ''
+export let noSnowAt: (x: number, z: number) => string = () => '';
+
+export function setNoSnow(fn: (x: number, z: number) => string) {
+    noSnowAt = fn;
+}
 
 export function setGround(ground: Ground) {
     surfaceHeight = ground.surfaceHeight;
@@ -96,6 +102,7 @@ export function setGround(ground: Ground) {
     freeHeading = ground.freeHeading;
     worldId = ground.id;
     worldName = ground.name;
+    noSnowAt = () => '';
 }
 
 // The direction straight down the slope ("fall line"), in degrees like
