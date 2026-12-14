@@ -55,6 +55,7 @@ export interface CareerSave {
     equipped: Record<string, string>;                          // gear worn: slot -> item id
     wax: { id: string; km: number };                           // the wax on your skis, and how long it lasts
     home: string;                                              // the property you start from ('' = the resort's start)
+    restaurants?: string[];                                    // mountain restaurants found (see restaurants.ts)
 }
 
 // Your best result in one race

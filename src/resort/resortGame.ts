@@ -30,6 +30,7 @@ import { ResortProperties } from './resortProperties.ts';
 import { ResortHeli } from './resortHeli.ts';
 import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
+import { ResortRestaurants } from './resortRestaurants.ts';
 import { ResortTaxis } from './resortTaxis.ts';
 import { ResortJobs } from './resortJobs.ts';
 
@@ -61,6 +62,7 @@ export function createResortWorld(slug: string): World {
     let heli: ResortHeli;
     let avalanche: ResortAvalanche;
     let parks: ResortParks;
+    let restaurants: ResortRestaurants;
     let jobs: ResortJobs;
     let villageName = 'The';
 
@@ -183,6 +185,7 @@ export function createResortWorld(slug: string): World {
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
             map.setJob(() => jobs.mapTarget() ?? heli.mapTarget());
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot());
+            restaurants = new ResortRestaurants(ground, village.places);
         },
 
         // (the lifts run first: they move you while you ride them)
@@ -203,6 +206,7 @@ export function createResortWorld(slug: string): World {
             avalanche.update(dt, races.active);
             races.update(dt);
             shops.update(races.active);
+            restaurants.update(races.active);
             properties.update(dt, races.active);
             people.update(dt, cameraEntity.getPosition());
             // (your taxi first: it tells the traffic where your taxi goes)
@@ -221,7 +225,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

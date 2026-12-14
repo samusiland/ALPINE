@@ -22,6 +22,7 @@ import { settings } from './settings';
 import { glideStep, openWing, flight, LOWEST_OPENING } from './gliderFlight';
 import { careerFlight } from './career';
 import { gear, waxFriction } from './equipment';
+import { energy } from './restaurants';
 
 // --------------------------------------------------
 // PLAYER MOVEMENT PHYSICS
@@ -212,6 +213,7 @@ function walkStep(dt: number, input: PlayerInput) {
     // wading through powder (not in the village: its lanes are trodden down)
     const nearHouse = findTreeCollision(player.x, player.z, 12)?.name === 'house';
     if (!nearHouse) target *= 1 - 0.45 * offPisteAmount(player.x, player.z);
+    target *= 1 + 0.15 * energy();          // (fed at a mountain restaurant: a quicker walk)
 
     const h = player.heading * Math.PI / 180;
     const dirX = Math.sin(h) * Math.sign(target || 1), dirZ = Math.cos(h) * Math.sign(target || 1);
@@ -665,7 +667,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
         // Push off with the poles when slow
         if (player.tucking && player.speed < PUSH_MAX_SPEED) {
-            acceleration += PUSH_ACCELERATION * gear.push;
+            acceleration += PUSH_ACCELERATION * gear.push * (1 + 0.3 * energy());     // (fed at a mountain restaurant: stronger)
         }
 
         // Air resistance grows with speed squared
