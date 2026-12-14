@@ -20,7 +20,7 @@ import type { Difficulty } from '../world/maps';
 
 // Half the width of a piste drawn as a line on the map, by difficulty
 const HALF_WIDTH: Record<PisteDifficulty, number> = {
-    novice: 22, easy: 20, intermediate: 18, advanced: 15, expert: 13, freeride: 10, unknown: 17
+    novice: 22, easy: 20, intermediate: 18, advanced: 15, expert: 13, freeride: 10, park: 20, unknown: 17
 };
 const PATH_HALF_WIDTH = 4;        // a path across a steep slope: ~8 m wide
 const BENCH_KEEP = 0.2;           // how much of the hillside's sideways tilt a levelled piste keeps...
@@ -38,7 +38,7 @@ const EDGE_FEATHER = 3;           // metres over which groomed snow fades into p
 const GROOM_SMOOTHING = 2;        // grid cells: how much the groomers even out the snow
 
 const DIFFICULTY_TO_COLOUR: Record<PisteDifficulty, Difficulty> = {
-    novice: 'green', easy: 'blue', intermediate: 'red', advanced: 'black', expert: 'black', freeride: 'route', unknown: 'blue'
+    novice: 'green', easy: 'blue', intermediate: 'red', advanced: 'black', expert: 'black', freeride: 'route', park: 'park', unknown: 'blue'
 };
 
 // ---------- PISTE SHAPES ----------
@@ -692,9 +692,25 @@ export class ResortGround {
         return Math.max(0, this.drawnHeight(x, z) - this.surfaceHeight(x, z));
     }
 
+    // Snow built up on top (a park's kickers): extra height at a point,
+    // inside a box (so the rest of the mountain doesn't ask)
+    private readonly builtUp: { minX: number; maxX: number; minZ: number; maxZ: number; height: (x: number, z: number) => number }[] = [];
+
+    addSnow(shape: { minX: number; maxX: number; minZ: number; maxZ: number; height: (x: number, z: number) => number }) {
+        this.builtUp.push(shape);
+    }
+
+    private built(x: number, z: number): number {
+        let h = 0;
+        for (const s of this.builtUp) {
+            if (x >= s.minX && x <= s.maxX && z >= s.minZ && z <= s.maxZ) h += s.height(x, z);
+        }
+        return h;
+    }
+
     // The snow surface: the land plus natural bumps off the piste
     surfaceHeight(x: number, z: number): number {
-        const base = this.landHeight(x, z);
+        const base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0);
         const powder = 1 - this.groomedAmount(x, z);
         if (powder <= 0) return base;
         // wind-blown drifts and buried rocks (a few tens of cm)

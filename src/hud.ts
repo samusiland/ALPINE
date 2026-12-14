@@ -133,7 +133,7 @@ export function showScore(runScore: number, bestScore: number) {
 // the ride's own keys while a lift, carpet or train carries you.
 // --------------------------------------------------
 
-export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train' | 'lift' | 'taxi' | 'heli';
+export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train' | 'lift' | 'taxi' | 'heli' | 'pilot';
 
 type Control = [key: string, what: string];
 
@@ -166,7 +166,7 @@ const FLY_CONTROLS: Control[] = [
 const WALK_CONTROLS: Control[] = [
     ['W / S', 'WALK FORWARDS / BACK'],
     ['A D / ← →', 'TURN'],
-    ['SHIFT', 'HOLD TO JOG'],
+    ['SHIFT', 'HOLD TO RUN'],
     ['F', 'PUT YOUR SKIS ON'],
     ['E', 'TAKE A GONDOLA OR TRAIN (WALK IN)'],
     ['T', 'CALL A TAXI (IN THE VILLAGE)']
@@ -184,14 +184,23 @@ const RIDE_CONTROLS: Record<RideKind, Control[]> = {
     train: [SPEED_UP, ['E', 'SKIP TO THE NEXT STOP · GET OFF AT A STATION']],
     lift: [SPEED_UP, SKIP],
     taxi: [['W', 'HOLD TO HURRY'], ['E', 'SKIP TO THE END OF THE RIDE']],
-    heli: [['W', 'HOLD TO FLY FASTER'], ['E', 'SKIP TO THE LANDING']]
+    heli: [['W', 'HOLD TO FLY FASTER'], ['E', 'SKIP TO THE LANDING'], ['G', 'FLY IT YOURSELF']],
+    pilot: [
+        ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
+        ['A D / ← →', 'TURN'],
+        ['SPACE', 'CLIMB (AND LIFT OFF)'],
+        ['SHIFT', 'GO DOWN (AND LAND)'],
+        ['E', 'GET OUT (LANDED ON LEVEL SNOW)'],
+        ['G', 'AUTOPILOT TO THE PIN']
+    ]
 };
 
 const RIDE_NAMES: Record<RideKind, string> = {
     chair: 'ON THE CHAIRLIFT', bubble: 'ON THE CHAIRLIFT', cabin: 'IN THE CABIN',
     tow: 'ON THE DRAG LIFT', carpet: 'ON THE MAGIC CARPET', train: 'ON THE TRAIN', lift: 'ON THE LIFT',
     taxi: 'IN A TAXI',
-    heli: 'IN THE HELICOPTER'
+    heli: 'IN THE HELICOPTER',
+    pilot: 'FLYING THE HELICOPTER'
 };
 
 const controlsDisplay = document.querySelector<HTMLDivElement>('#controls')!;
@@ -204,7 +213,7 @@ let shownControls = '';
 // The ride you're on (its name), for the career's discoveries
 export function rideName(): string {
     // (a taxi isn't a lift to discover)
-    return rideKind === 'taxi' || rideKind === 'heli' ? '' : rideTitle;
+    return rideKind === 'taxi' || rideKind === 'heli' || rideKind === 'pilot' ? '' : rideTitle;
 }
 
 export function setRideControls(kind: RideKind, name = '') {

@@ -705,7 +705,7 @@ let walkTwist = 0;           // shoulders turning against the hips with each ste
 
 // 0 walking .. 1 jogging (from the speed)
 function jogAmount() {
-    return player.onFoot ? Math.min(1, Math.max(0, (player.speed - 1.6) / 1.4)) : 0;
+    return player.onFoot ? Math.min(1, Math.max(0, (player.speed - 2.4) / 1.8)) : 0;
 }
 let powderSink = 0;          // metres the skier sits down in deep powder
 let powderFloat = 0;         // 0..1 how much the skis are planing on top of it

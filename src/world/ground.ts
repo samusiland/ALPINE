@@ -24,6 +24,10 @@ export interface PisteInfo {
 // A park rail/box, placed in the world (classic world only)
 export interface GroundFeature extends ParkFeature {
     centerX(z: number): number;
+    // A feature that runs its own way (a real resort's park): x and z
+    // above are across and along it, from this point in this direction.
+    // Leave out: it runs straight down the slope (+z), as on the classic maps.
+    frame?: { ox: number; oz: number; dirX: number; dirZ: number };
 }
 
 export interface Ground {
@@ -81,6 +85,12 @@ export let worldId = '';
 export let worldName = '';
 // Bare ground you can't ski on (a road, a station): what it is, or ''
 export let noSnowAt: (x: number, z: number) => string = () => '';
+
+// A resort's park, once it's built (after the ground is registered)
+export function setParkFeatures(features: GroundFeature[], top: Ground['featureTop']) {
+    parkFeatures = features;
+    featureTop = top;
+}
 
 export function setNoSnow(fn: (x: number, z: number) => string) {
     noSnowAt = fn;

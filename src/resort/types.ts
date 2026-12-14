@@ -32,7 +32,7 @@ export interface HeightGrid {
     file: string;           // the .bin file with the Uint16 values
 }
 
-export type PisteDifficulty = 'novice' | 'easy' | 'intermediate' | 'advanced' | 'expert' | 'freeride' | 'unknown';
+export type PisteDifficulty = 'novice' | 'easy' | 'intermediate' | 'advanced' | 'expert' | 'freeride' | 'park' | 'unknown';
 
 export interface Piste {
     id: number;                 // OpenStreetMap id

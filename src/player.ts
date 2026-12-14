@@ -80,6 +80,26 @@ function featureX(feature: GroundFeature, z: number): number {
     return feature.centerX(z) + feature.x;
 }
 
+// A point in a feature's own frame: [across, along]. (Classic features
+// run down the slope, +z: their frame is the world's.)
+function toFeature(feature: GroundFeature, x: number, z: number): [number, number] {
+    const f = feature.frame;
+    if (!f) return [x, z];
+    const dx = x - f.ox, dz = z - f.oz;
+    return [dx * f.dirZ - dz * f.dirX, dx * f.dirX + dz * f.dirZ];
+}
+
+function fromFeature(feature: GroundFeature, across: number, along: number): [number, number] {
+    const f = feature.frame;
+    if (!f) return [across, along];
+    return [f.ox + f.dirX * along + f.dirZ * across, f.oz + f.dirZ * along - f.dirX * across];
+}
+
+// The way a feature runs (degrees, like the skier's heading)
+function featureHeading(feature: GroundFeature): number {
+    return feature.frame ? Math.atan2(feature.frame.dirX, feature.frame.dirZ) * 180 / Math.PI : 0;
+}
+
 // Physics runs in small fixed steps so it behaves the same at any frame rate
 const PHYSICS_STEP = 1 / 120;
 
@@ -162,9 +182,9 @@ let feetWasPressed = false;
 // Ski boots are not made for walking: slow, careful steps. Running
 // (SHIFT) is a clumsy jog. Deep snow and uphill slow you down, and
 // slopes steeper than about 37° are too steep to climb.
-const WALK_SPEED = 1.4;
-const RUN_SPEED = 3.2;
-const BACK_SPEED = 0.8;
+const WALK_SPEED = 2.2;          // m/s: a brisk walk (8 km/h)
+const RUN_SPEED = 4.8;           // ...and a run (SHIFT, 17 km/h)
+const BACK_SPEED = 1.2;
 const WALK_TURN = 150;            // degrees per second
 const MAX_WALK_SLOPE = 0.75;      // rise per metre (~37°)
 // Metres per full step cycle (left + right): longer steps when jogging,
@@ -492,7 +512,9 @@ function startSlide(index: number, top: number) {
     const across = Math.abs(stance - 90) < 30;
     const flipOk = Math.abs(player.flipRotation) % 360 < 40 || Math.abs(player.flipRotation) % 360 > 320;
 
-    if ((!along && !across) || !flipOk || Math.abs(player.heading) > 35) {
+    const feature = parkFeatures[index];
+    const off = ((player.heading - featureHeading(feature)) % 360 + 540) % 360 - 180;
+    if ((!along && !across) || !flipOk || Math.abs(off) > 35) {
         bail('BAILED!');
         return;
     }
@@ -502,7 +524,7 @@ function startSlide(index: number, top: number) {
     player.slideDistance = 0;
     player.airborne = false;
     player.y = top;
-    player.heading = 0;
+    player.heading = featureHeading(feature);
     player.airRotation = 0;
     player.flipRotation = 0;
     player.landedRotation = Math.round(player.landedRotation / 180) * 180;
@@ -533,7 +555,8 @@ function bail(message: string) {
 // While sliding: gravity along the feature, a little friction
 function slideStep(dt: number) {
     const feature = parkFeatures[player.sliding];
-    const slope = (featureTop(feature, player.z + 0.5) - featureTop(feature, player.z - 0.5));
+    let along = toFeature(feature, player.x, player.z)[1];
+    const slope = (featureTop(feature, along + 0.5) - featureTop(feature, along - 0.5));
     const slopeLength = Math.sqrt(1 + slope * slope);
     const friction = feature.kind === 'rail' ? RAIL_FRICTION : BOX_FRICTION;
 
@@ -541,15 +564,15 @@ function slideStep(dt: number) {
     acceleration -= AIR_DRAG_UPRIGHT * player.speed * player.speed;
     player.speed = Math.max(0, player.speed + acceleration * dt);
 
-    player.z += player.speed * dt;
+    along += player.speed * dt;
     player.slideDistance += player.speed * dt;
-    player.x = featureX(feature, player.z);
-    const top = featureTop(feature, player.z);
+    [player.x, player.z] = fromFeature(feature, featureX(feature, along), along);
+    const top = featureTop(feature, along);
     player.groundVerticalSpeed = (top - player.y) / dt;
     player.y = top;
 
     // Off the end (or too slow to stay on)
-    if (player.z > feature.z + feature.length || player.speed < 0.5) {
+    if (along > feature.z + feature.length || player.speed < 0.5) {
         endSlide(0);
     }
 }
@@ -558,13 +581,14 @@ function slideStep(dt: number) {
 function checkFeatures() {
     for (let i = 0; i < parkFeatures.length; i++) {
         const feature = parkFeatures[i];
-        if (player.z < feature.z || player.z > feature.z + feature.length) continue;
+        const [across, along] = toFeature(feature, player.x, player.z);
+        if (along < feature.z || along > feature.z + feature.length) continue;
 
-        const dx = player.x - featureX(feature, player.z);
+        const dx = across - featureX(feature, along);
         const reach = feature.width / 2 + 0.3;      // skis are wider than a rail
         if (Math.abs(dx) > reach) continue;
 
-        const top = featureTop(feature, player.z);
+        const top = featureTop(feature, along);
         const fromAbove = player.y >= top - 0.25 && player.y <= top + 0.06;
 
         if (fromAbove && (!player.airborne || player.verticalVelocity <= 0.5)) {
@@ -574,7 +598,7 @@ function checkFeatures() {
 
         if (player.y < top - 0.25 && player.speed > 3 && player.crashTimer <= 0) {
             // Ran into its side: knocked out of the way
-            player.x = featureX(feature, player.z) + Math.sign(dx || 1) * (reach + 0.05);
+            [player.x, player.z] = fromFeature(feature, featureX(feature, along) + Math.sign(dx || 1) * (reach + 0.05), along);
             bail(feature.kind === 'rail' ? 'HIT THE RAIL!' : 'HIT THE BOX!');
             return;
         }

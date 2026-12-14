@@ -9,6 +9,8 @@ import { career, earn, formatChf, spend } from '../career';
 import { registerHeli, heliPrice, type HeliRow } from '../heli';
 import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
 import { findTreeCollision } from '../world/obstacles';
+import { app } from '../engine';
+import { MeshBuilder } from '../meshBuilder';
 import { toLocal } from './geo.ts';
 import { createHelicopter, createHelipad, spinRotors, ROTOR_RADIUS, type Helicopter } from './helicopter.ts';
 import type { MacroMaps } from './macroMaps.ts';
@@ -46,7 +48,18 @@ const DROPS = 6;
 const AWAY_FROM_PISTES = 400;       // metres from any piste
 const LEAST_VERTICAL = 650;
 
-type Phase = 'parked' | 'starting' | 'toPickup' | 'waiting' | 'flying' | 'dropping' | 'returning';
+// You at the controls (see pilot())
+const PILOT_FORWARD = 8;            // m/s² with W
+const PILOT_BACK = 6;               // m/s² with S (slowing down, then backwards)
+const PILOT_DRAG = 0.13;            // top speed about 8 / 0.13 = 61 m/s (220 km/h)
+const PILOT_YAW = 55;               // degrees per second turning (A D)
+const PILOT_CLIMB = 9;              // m/s up (SPACE)
+const PILOT_SINK = 7;               // m/s down (SHIFT)
+const PILOT_CEILING = 5200;         // metres: as high as it goes
+const AT_DROP = 150;                // metres from the pin: landed at the drop
+const PIN_HEIGHT = 45;              // metres the pin floats above the drop
+
+type Phase = 'parked' | 'starting' | 'toPickup' | 'waiting' | 'piloting' | 'flying' | 'dropping' | 'returning';
 
 interface Drop {
     id: string;
@@ -87,6 +100,10 @@ export class ResortHeli {
     private boardWas = false;
     private skipWas = false;
     private guide = 0;              // seconds the guide's warning still shows
+    private readonly velocity = new pc.Vec3();
+    private yawRate = 0;
+    private autoWas = false;
+    private readonly pin: pc.Entity;
 
     constructor(ground: ResortGround, macro: MacroMaps, keepsClear: (x: number, z: number) => boolean) {
         this.ground = ground;
@@ -98,6 +115,21 @@ export class ResortHeli {
         this.heading = this.pad.heading;
         this.findDrops();
         this.place();
+        this.pin = createPin();
+        // a ring on the snow at each drop, to land in
+        for (const d of this.drops) {
+            const b = new MeshBuilder();
+            const ring: [number, number, number][] = [];
+            for (let k = 0; k <= 48; k++) {
+                const a = k / 48 * Math.PI * 2;
+                const x = d.x + Math.cos(a) * 14, z = d.z + Math.sin(a) * 14;
+                ring.push([x, ground.drawnHeight(x, z) + 0.15, z]);
+            }
+            b.addTube(ring, 0.35, 6, [255, 120, 20]);
+            const entity = new pc.Entity(`ring ${d.id}`);
+            entity.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), (this.pin.findByName('Pin head') as pc.Entity).render!.meshInstances[0].material!)], castShadows: false });
+            this.pin.addChild(entity);
+        }
         registerHeli({ rows: () => this.rows(), book: id => this.book(id) });
         window.addEventListener('keydown', event => {
             if (event.key.toLowerCase() === 'h' && !event.repeat && !isMenuOpen()) this.call = true;
@@ -329,10 +361,24 @@ export class ResortHeli {
                 }
                 break;
             }
+            case 'piloting':
+                if (!player.riding || !player.inTaxi) { this.abandon(); break; }      // moved by the map, a restart...
+                this.pilot(dt, input);
+                break;
             case 'flying': {
                 const skip = input.board && !this.skipWas;
                 this.skipWas = input.board;
                 if (!player.riding || !player.inTaxi) { this.abandon(); break; }      // moved by the map, a restart...
+                // G: take the controls back
+                const take = input.glide && !this.autoWas;
+                this.autoWas = input.glide;
+                if (take && this.spin >= 0.98) {
+                    this.flight = null;
+                    this.velocity.set(Math.sin(this.heading * Math.PI / 180), 0, Math.cos(this.heading * Math.PI / 180)).mulScalar(this.lastSpeed);
+                    this.phase = 'piloting';
+                    setRideControls('pilot', `FLYING TO ${this.drop!.name}`);
+                    break;
+                }
                 const f = this.flight!;
                 if (skip && f.distance < f.along[f.along.length - 1] - 120) {
                     f.distance = f.along[f.along.length - 1] - 120;
@@ -346,7 +392,7 @@ export class ResortHeli {
                 this.sit();
                 const left = f.along[f.along.length - 1] - f.distance;
                 if (this.spin < 0.98) this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
-                else this.setHint(`FLYING TO ${this.drop!.name.toUpperCase()} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP`);
+                else this.setHint(`AUTOPILOT TO ${this.drop!.name.toUpperCase()} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP · G TO FLY IT YOURSELF`);
                 if (landed) this.getOut();
                 break;
             }
@@ -366,6 +412,7 @@ export class ResortHeli {
                 }
                 break;
         }
+        this.updatePin();
         this.updateRun();
         if (this.guide > 0) {
             this.guide -= dt;
@@ -382,6 +429,134 @@ export class ResortHeli {
         if (Math.hypot(player.x - p.x, player.z - p.z) <= WALKED_OFF) return false;
         this.cancel('YOU WENT AWAY · HELICOPTER CANCELLED');
         return true;
+    }
+
+    // ---------- YOU FLY IT ----------
+    // W S speed up and slow down (the nose dips and lifts), A D turn,
+    // SPACE climbs, SHIFT sinks, nothing: it holds its height. Land
+    // (SHIFT down onto level snow) and press E to get out. G: autopilot.
+    private pilot(dt: number, input: ReturnType<typeof readInput>) {
+        const g = this.ground;
+        const ready = this.spin >= 0.98;
+        const exit = input.board && !this.skipWas;
+        this.skipWas = input.board;
+        const auto = input.glide && !this.autoWas;
+        this.autoWas = input.glide;
+        const h = this.heading * Math.PI / 180;
+        const fx = Math.sin(h), fz = Math.cos(h), sx = Math.cos(h), sz = -Math.sin(h);
+        const v = this.velocity;
+        let forward = v.x * fx + v.z * fz, side = v.x * sx + v.z * sz;
+        const ground = g.surfaceHeight(this.position.x, this.position.z);
+        const onGround = this.position.y - ground < 0.35;
+        if (auto && ready) {
+            // the autopilot flies you there (as when you just ride along)
+            this.flight = this.plan(this.position, this.drop!);
+            this.flight.speed = Math.hypot(v.x, v.z);
+            this.phase = 'flying';
+            setRideControls('heli', `HELICOPTER TO ${this.drop!.name}`);
+            return;
+        }
+        if (ready) {
+            const push = (input.accelerate ? PILOT_FORWARD : 0) - (input.brake ? PILOT_BACK : 0);
+            // (on the skids it only moves once it's off the snow)
+            if (!onGround || input.jump) forward += push * dt;
+            forward -= forward * PILOT_DRAG * dt;
+            side -= side * Math.min(1, 2.5 * dt);
+            const turn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+            this.yawRate += (turn * PILOT_YAW - this.yawRate) * Math.min(1, 3 * dt);
+            if (onGround && !input.jump) this.yawRate *= Math.max(0, 1 - 6 * dt);
+            this.heading += this.yawRate * dt;
+            const wantUp = input.jump ? PILOT_CLIMB : input.grab ? -PILOT_SINK : 0;
+            v.y += Math.max(-6 * dt, Math.min(6 * dt, wantUp - v.y));
+        } else {
+            forward = side = 0;
+            v.y = 0;
+        }
+        const nh = this.heading * Math.PI / 180;
+        v.x = Math.sin(nh) * forward + Math.cos(nh) * side;
+        v.z = Math.cos(nh) * forward - Math.sin(nh) * side;
+        const p = this.position;
+        p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt;
+        p.y = Math.min(p.y, PILOT_CEILING);
+        // the snow: it sits on its skids; flown into the hillside, it stops
+        const below = g.surfaceHeight(p.x, p.z);
+        if (p.y < below) {
+            const speed = Math.hypot(v.x, v.z);
+            if (speed > 15 || v.y < -8) {
+                showTrick('TOO LOW! PULL UP (SPACE)', 1.5);
+                v.x *= 0.15; v.z *= 0.15;
+            } else {
+                // (sliding on the skids: the snow slows it quickly)
+                v.x *= Math.exp(-4 * dt); v.z *= Math.exp(-4 * dt);
+            }
+            p.y = below;
+            if (v.y < 0) v.y = 0;
+        }
+        // houses, trees and lift towers: never into them near the ground
+        if (p.y - below < 15) {
+            const hit = findTreeCollision(p.x, p.z, ROTOR_RADIUS);
+            if (hit) {
+                const dx = p.x - hit.x, dz = p.z - hit.z, d = Math.hypot(dx, dz) || 1;
+                p.x = hit.x + dx / d * (hit.radius + ROTOR_RADIUS + 0.05);
+                p.z = hit.z + dz / d * (hit.radius + ROTOR_RADIUS + 0.05);
+                v.x *= 0.2; v.z *= 0.2;
+            }
+        }
+        // the nose dips speeding up, lifts slowing down; it banks in turns
+        const accel = dt > 0 ? (forward - this.lastSpeed) / dt : 0;
+        this.lastSpeed = forward;
+        const wantPitch = Math.max(-12, Math.min(14, forward / CRUISE * 7 + accel * 1.1));
+        this.pitch += (wantPitch - this.pitch) * Math.min(1, 2 * dt);
+        this.roll += (-this.yawRate * 0.35 * Math.min(1, Math.abs(forward) / 15) - this.roll) * Math.min(1, 2 * dt);
+        if (p.y - below < 0.4) { this.pitch *= 0.9; this.roll *= 0.9; }
+        this.place();
+        this.sit();
+        player.speed = Math.hypot(v.x, v.z);            // (for the speedometer)
+
+        // where to: the pin
+        const drop = this.drop!;
+        const toX = drop.x - p.x, toZ = drop.z - p.z, far = Math.hypot(toX, toZ);
+        const landed = p.y - below < 0.35 && Math.hypot(v.x, v.z) < 3;
+        if (!ready) {
+            this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
+        } else if (landed && exit) {
+            if (this.tooSteep(p.x, p.z)) showTrick('TOO STEEP HERE: LAND ON LEVEL SNOW', 2);
+            else { this.getOut(far < AT_DROP); return; }
+        } else if (far < AT_DROP) {
+            this.setHint(landed ? 'LANDED AT THE DROP · PRESS E TO GET OUT' : `YOU'RE AT THE DROP · SHIFT TO GO DOWN AND LAND IN THE RING · ${Math.round(p.y - below)} M ABOVE THE SNOW`);
+        } else {
+            const bearing = Math.atan2(toX, toZ) * 180 / Math.PI;
+            const off = ((bearing - this.heading) % 360 + 540) % 360 - 180;
+            const way = Math.abs(off) < 12 ? 'STRAIGHT AHEAD' : Math.abs(off) > 150 ? 'BEHIND YOU' : `${Math.round(Math.abs(off))}° ${off > 0 ? 'LEFT' : 'RIGHT'}`;
+            const climb = drop.y + 60 > p.y ? ' · CLIMB (SPACE): IT IS HIGHER UP' : '';
+            this.setHint(`FLY TO THE PIN · ${(far / 1000).toFixed(1)} KM · ${way}${climb}${landed ? ' · E TO GET OUT HERE' : ''}`);
+        }
+    }
+
+    private tooSteep(x: number, z: number): boolean {
+        const g = this.ground, y = g.surfaceHeight(x, z);
+        for (let k = 0; k < 8; k++) {
+            const a = k / 8 * Math.PI * 2;
+            if (Math.abs(g.surfaceHeight(x + Math.cos(a) * 4, z + Math.sin(a) * 4) - y) > 1.6) return true;
+        }
+        return false;
+    }
+
+    // The pin over the drop (and its ring on the snow), while you're on your way
+    private updatePin() {
+        const show = (this.phase === 'piloting' || this.phase === 'flying') && !!this.drop;
+        this.pin.enabled = show;
+        if (!show) return;
+        const d = this.drop!;
+        const cam = this.position;
+        // (bigger far away, so it's always easy to see)
+        const far = Math.hypot(d.x - cam.x, d.z - cam.z, d.y - cam.y);
+        const scale = Math.max(1.5, far / 180);
+        for (const child of this.pin.children) if (child.name.startsWith('ring ')) child.enabled = child.name === `ring ${d.id}`;
+        const head = this.pin.findByName('Pin head')!;
+        head.setPosition(d.x, d.y + PIN_HEIGHT * Math.min(scale, 3), d.z);
+        head.setLocalScale(scale, scale, scale);
+        head.setEulerAngles(0, (performance.now() / 20) % 360, 0);
     }
 
     // ---------- FLYING ----------
@@ -494,9 +669,12 @@ export class ResortHeli {
             return;
         }
         const drop = this.drop!;
-        this.flight = this.plan(this.position, drop);
-        this.phase = 'flying';
-        this.skipWas = true;            // (the E that got you in doesn't skip the flight)
+        this.flight = null;
+        this.phase = 'piloting';
+        this.velocity.set(0, 0, 0);
+        this.yawRate = 0;
+        this.skipWas = true;            // (the E that got you in doesn't get you out again)
+        this.autoWas = true;
         player.riding = true;
         player.inTaxi = true;
         player.inHeli = true;
@@ -504,7 +682,7 @@ export class ResortHeli {
         player.airborne = false;
         skier.enabled = false;
         stowSkis(true);
-        setRideControls('heli', `HELICOPTER TO ${drop.name}`);
+        setRideControls('pilot', `FLYING TO ${drop.name}`);
         showTrick(`PAID ${formatChf(this.price)}`, 2);
         this.sit();
     }
@@ -518,18 +696,36 @@ export class ResortHeli {
         player.speed = 0;
     }
 
-    // At the top: out on your skis beside the helicopter, facing down the run
-    private getOut() {
+    // At the top: out on your skis beside the helicopter, facing down the
+    // run (or, landed somewhere else, down the slope there)
+    private getOut(atDrop = true) {
         const drop = this.drop!;
-        const h = drop.heading * Math.PI / 180;
+        const g = this.ground;
+        let heading = drop.heading;
+        if (!atDrop) {
+            const x = this.position.x, z = this.position.z;
+            heading = Math.atan2(g.surfaceHeight(x - 5, z) - g.surfaceHeight(x + 5, z), g.surfaceHeight(x, z - 5) - g.surfaceHeight(x, z + 5)) * 180 / Math.PI;
+        }
+        const h = heading * Math.PI / 180;
         // (beside it, a few metres down the slope)
         let x = this.position.x + Math.sin(h) * 6 + Math.cos(h) * 3, z = this.position.z + Math.cos(h) * 6 - Math.sin(h) * 3;
         if (findTreeCollision(x, z, 0.6)) { x = this.position.x + Math.sin(h) * 6; z = this.position.z + Math.cos(h) * 6; }
-        placePlayer(x, z, drop.heading, false);
+        placePlayer(x, z, heading, false);
         player.inHeli = false;
         skier.enabled = true;
         stowSkis(false);
         snapCamera();
+        this.velocity.set(0, 0, 0);
+        this.pitch = this.roll = 0;
+        this.place();
+        if (!atDrop) {
+            showTrick('OUT OF THE HELICOPTER · NOT AT THE DROP: NO HELI RUN THIS TIME', 4);
+            this.run = null;
+            this.phase = 'dropping';
+            this.waited = 0;
+            this.setHint('');
+            return;
+        }
         showTrick(`${drop.name.toUpperCase()} · ${drop.vertical} M OF POWDER BELOW YOU`, 4);
         // the guide's word before you go
         const danger = avalancheDanger();
@@ -582,4 +778,30 @@ export class ResortHeli {
         stowSkis(false);
         this.cancel('');
     }
+}
+
+// The pin over a heli drop: a big orange map pin floating above it, and
+// a ring on the snow to land in. Drawn without shading, so it stands
+// out from far away.
+function createPin(): pc.Entity {
+    const root = new pc.Entity('Heli pin');
+    const material = new pc.StandardMaterial();
+    material.useLighting = false;
+    material.diffuse = new pc.Color(0, 0, 0);
+    material.emissive = new pc.Color(1, 1, 1);
+    material.emissiveVertexColor = true;
+    material.useFog = false;            // (bright even far away, through the haze)
+    material.update();
+    const b = new MeshBuilder();
+    const ORANGE: [number, number, number] = [255, 120, 20], WHITE: [number, number, number] = [255, 255, 255];
+    // (the head: a ball with a white dot, the tip pointing down at the drop)
+    b.addEllipsoid([0, 7, 0], [4, 4, 4], { sides: 18, stacks: 10, color: ORANGE });
+    b.addEllipsoid([0, 7, 0], [1.7, 1.7, 4.15], { sides: 12, stacks: 6, color: WHITE });
+    b.addLoft([[0.01, 0], [1.2, 2], [3.3, 5.2], [0.01, 7]].map(([r, y]) => ({ x: 0, y, z: 0, w: r, d: r })), { sides: 18, color: () => ORANGE });
+    const head = new pc.Entity('Pin head');
+    head.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), material)], castShadows: false });
+    root.addChild(head);
+    root.enabled = false;
+    app.root.addChild(root);
+    return root;
 }
