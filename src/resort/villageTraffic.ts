@@ -4,7 +4,7 @@ import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { player } from '../player';
 import { settings } from '../settings';
 import { applyMountainLight } from './terrainMaterial.ts';
-import { buildNetwork, NearbyWays, type Way } from './villagePeople.ts';
+import { buildNetwork, type Way } from './villagePeople.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -14,17 +14,19 @@ import type { Street } from './villageData.ts';
 // TAXIS AND HORSE CARRIAGES
 // Zermatt has no cars. What drives its streets are small boxy electric
 // taxis (about 4 m long, 20 km/h at most) and, for the hotels' guests,
-// horse-drawn carriages. They keep to the right, follow the real
-// streets, stop when you stand in their way and nudge you aside rather
-// than drive through you.
+// horse-drawn carriages. They drive all over the village, keep to the
+// right, follow the real streets, stop when you stand in their way and
+// nudge you aside rather than drive through you. Only the ones near you
+// are drawn. A taxi can also be hired (see resortTaxis.ts): it then
+// follows a route of its own instead of wandering.
 // --------------------------------------------------
 
 // How many, for each step of the menu's "Other skiers" slider
-const TAXIS = [0, 4, 6, 8, 10, 13, 16];
-const CARRIAGES = [0, 1, 2, 3, 3, 4, 5];
+const TAXIS = [0, 10, 18, 26, 34, 42, 50];
+const CARRIAGES = [0, 2, 4, 6, 8, 10, 12];
 const ROAD_KINDS = new Set(['pedestrian', 'living_street', 'residential', 'unclassified', 'service', 'tertiary']);
 const NEAR_VILLAGE = 1500;
-const RECYCLE = 380;               // metres from the camera: further than this, they come back near you
+const VISIBLE = 320;               // metres from the camera: further than this, not drawn (they still drive)
 const TAXI_SPEED = 5.2;             // m/s (about 19 km/h)
 const CARRIAGE_SPEED = 2.8;         // a horse's steady trot
 const WHEEL_RADIUS = 0.3;
@@ -210,7 +212,7 @@ function buildCarriage(paint: RGB) {
 
 // ---------- ONE VEHICLE ----------
 
-class Vehicle {
+export class Vehicle {
     readonly root = new pc.Entity('Village vehicle');
     readonly tilt = new pc.Entity('tilt');
     readonly wheels: { entity: pc.Entity; radius: number }[] = [];
@@ -225,6 +227,15 @@ class Vehicle {
     x = 0; z = 0;
     spin = 0;                   // the wheels' turn
     phase = Math.random() * 6;  // the horse's step
+    // hired (a taxi you called)
+    route: Way | null = null;   // following this instead of the streets (distance is along it)
+    arrived: (() => void) | null = null;
+    hired = false;
+    passenger = false;          // you're inside
+    hold = false;               // standing at the kerb
+    wait = 0;                   // seconds before driving on (after dropping you off)
+    hurry = 1;                  // the ride sped up (W)
+    ghost = 0;                  // seconds not waiting for other vehicles (stuck behind one with you inside)
     readonly kind: 'taxi' | 'carriage';
     readonly cruise: number;
     readonly length: number;
@@ -245,12 +256,12 @@ class Vehicle {
 export class VillageTraffic {
     private readonly ground: ResortGround;
     private readonly middle: Point;
-    private readonly ways: Way[];
+    readonly ways: Way[];
     private readonly ends: Map<string, { way: number; atStart: boolean }[]>;
     private readonly keyOf: (p: Point) => string;
     private readonly cumulative: number[] = [];
-    private readonly nearby: NearbyWays;
     private vehicles: Vehicle[] = [];
+    generation = 0;             // goes up when the vehicles are built again (the slider)
     private shownLevel = -1;
     private readonly materials: { paint: pc.StandardMaterial; glass: pc.StandardMaterial; lights: pc.StandardMaterial; tail: pc.StandardMaterial };
 
@@ -263,7 +274,6 @@ export class VillageTraffic {
         this.keyOf = network.keyOf;
         let total = 0;
         for (const w of this.ways) this.cumulative.push(total += w.busy);
-        this.nearby = new NearbyWays(this.ways, RECYCLE);
         this.materials = {
             paint: material(0.55, macro),
             glass: material(0.9, macro),
@@ -284,6 +294,7 @@ export class VillageTraffic {
 
     private rebuild(level: number) {
         this.shownLevel = level;
+        this.generation++;
         for (const v of this.vehicles) v.root.destroy();
         this.vehicles = [];
         if (!this.ways.length) return;
@@ -333,7 +344,7 @@ export class VillageTraffic {
             v.way = this.randomWay();
             v.forward = Math.random() < 0.5;
             v.distance = Math.random() * this.ways[v.way].length;
-            this.position(v, 0);
+            this.locate(v, 0);
             if (!this.vehicles.some(o => Math.hypot(o.x - v.x, o.z - v.z) < 15)) break;
         }
         v.speed = v.cruise * 0.5;
@@ -343,30 +354,69 @@ export class VillageTraffic {
         const level = Math.max(0, Math.min(TAXIS.length - 1, Math.round(settings.npcs)));
         if (level !== this.shownLevel) this.rebuild(level);
         const near = Math.hypot(camera.x - this.middle[0], camera.z - this.middle[1]) < NEAR_VILLAGE;
-        for (const v of this.vehicles) v.root.enabled = near;
-        if (!near || dt <= 0) return;
-        // far away: back on a road near you, where you can't see it appear
-        this.nearby.refresh(camera.x, camera.z);
-        const lx = player.x - camera.x, lz = player.z - camera.z, ll = Math.hypot(lx, lz) || 1;
-        for (const v of this.vehicles) {
-            if (Math.hypot(v.x - camera.x, v.z - camera.z) < RECYCLE) continue;
-            const spot = this.nearby.spot(Math.random, camera, lx / ll, lz / ll, 60, RECYCLE - 50, 200);
-            if (!spot) continue;
-            const was = { way: v.way, distance: v.distance, forward: v.forward, x: v.x, z: v.z };
-            v.way = spot.way;
-            v.distance = spot.distance;
-            v.forward = Math.random() < 0.5;
-            this.position(v, 0);
-            // (not on top of another one)
-            if (this.vehicles.some(o => o !== v && Math.hypot(o.x - v.x, o.z - v.z) < 15)) {
-                Object.assign(v, was);
-                this.position(v, 0);
-                continue;
-            }
-            v.speed = v.cruise * 0.6;
-            break;
+        if (!near) {
+            for (const v of this.vehicles) if (v.root.enabled) v.root.enabled = false;
+            return;
         }
+        if (dt <= 0) return;
+        // all of them drive; the ones near you are drawn
         for (const v of this.vehicles) this.drive(v, dt);
+        for (const v of this.vehicles) {
+            const shown = Math.hypot(v.x - camera.x, v.z - camera.z) < VISIBLE;
+            if (v.root.enabled !== shown) v.root.enabled = shown;
+            if (shown) this.show(v, dt);
+        }
+    }
+
+    // The taxis (to hire)
+    get taxis(): Vehicle[] {
+        return this.vehicles.filter(v => v.kind === 'taxi');
+    }
+
+    // Hired: drive along this route, then call `arrived`
+    follow(v: Vehicle, route: Way, arrived: () => void) {
+        v.route = route;
+        v.distance = 0;
+        v.forward = true;
+        v.arrived = arrived;
+        v.hold = false;
+        v.blocked = 0;
+    }
+
+    // Put it somewhere else on the streets (where nobody sees it happen)
+    moveTo(v: Vehicle, way: number, distance: number) {
+        v.route = null;
+        v.way = way;
+        v.distance = distance;
+        v.forward = Math.random() < 0.5;
+        this.locate(v, 0);
+        v.speed = v.cruise * 0.5;
+    }
+
+    // Straight to this far along its route (skipping the rest of a ride)
+    jumpTo(v: Vehicle, distance: number) {
+        v.distance = distance;
+        this.locate(v, 0);
+    }
+
+    // Free again: back to wandering the streets from here (on, the way
+    // it's facing)
+    release(v: Vehicle, way: number, distance: number, wait = 0) {
+        v.route = null;
+        v.arrived = null;
+        v.hired = false;
+        v.passenger = false;
+        v.hold = false;
+        v.hurry = 1;
+        v.ghost = 0;
+        v.wait = wait;
+        v.way = way;
+        v.distance = Math.max(0, Math.min(this.ways[way].length, distance));
+        const w = this.ways[way];
+        let i = 1;
+        while (i < w.along.length - 1 && w.along[i] < v.distance) i++;
+        const dx = w.points[i][0] - w.points[i - 1][0], dz = w.points[i][1] - w.points[i - 1][1];
+        v.forward = dx * Math.sin(v.heading) + dz * Math.cos(v.heading) >= 0;
     }
 
     private drive(v: Vehicle, dt: number) {
@@ -379,21 +429,48 @@ export class VillageTraffic {
             const f = dx * sin + dz * cos, s = dx * cos - dz * sin;
             if (f > 0 && Math.abs(s) < v.halfWidth + width) clear = Math.min(clear, f - v.front);
         };
-        ahead(player.x, player.z, 0.6);
+        if (!v.passenger) ahead(player.x, player.z, 0.6);
         let byVehicle = false;
+        v.ghost = Math.max(0, v.ghost - dt);
         for (const o of this.vehicles) {
-            if (o === v) continue;
+            if (o === v || v.ghost > 0) continue;
             const before = clear;
             ahead(o.x, o.z, o.halfWidth);
             if (clear < before) byVehicle = clear < 9;
         }
-        const target = clear < 2 ? 0 : clear < 9 ? v.cruise * (clear - 2) / 7 : v.cruise;
-        v.speed += Math.max(-4 * dt, Math.min(1.2 * dt, target - v.speed));
-        // (stuck nose to nose with another: turn round after a while)
+        const cruise = v.cruise * v.hurry;
+        let target = clear < 2 ? 0 : clear < 9 ? cruise * (clear - 2) / 7 : cruise;
+        if (v.route) {
+            // (slowing down to stop at the end of the route)
+            target = Math.min(target, Math.sqrt(2 * 2.5 * Math.max(0, v.route.length - v.distance)) + 0.3);
+        }
+        if (v.hold || v.wait > 0) target = 0;
+        v.wait = Math.max(0, v.wait - dt);
+        v.speed += Math.max(-4 * v.hurry * dt, Math.min(1.2 * v.hurry * dt, target - v.speed));
+        // (stuck nose to nose with another: turn round after a while; a
+        // hired taxi doesn't turn back, it squeezes past)
         v.blocked = v.speed < 0.2 && byVehicle ? v.blocked + dt : 0;
-        if (v.blocked > 5) { v.forward = !v.forward; v.blocked = 0; }
+        if (v.blocked > (v.route ? 3 : 5)) {
+            if (v.route) v.ghost = 5; else v.forward = !v.forward;
+            v.blocked = 0;
+        }
 
         v.distance += (v.forward ? 1 : -1) * v.speed * dt;
+        if (v.route) {
+            // there (or stopped just short of it: e.g. you're standing in
+            // the street where you called it)
+            const short = v.route.length - v.distance;
+            if (short <= 0 || (short < 10 && v.speed < 0.15 && clear < 9 && v.arrived)) {
+                v.distance = Math.min(v.distance, v.route.length);
+                v.speed = 0;
+                const arrived = v.arrived;
+                v.arrived = null;
+                arrived?.();
+            }
+            this.locate(v, dt);
+            this.nudge(v);
+            return;
+        }
         const way = this.ways[v.way];
         if (v.distance < 0 || v.distance > way.length) {
             const end = v.distance < 0 ? way.points[0] : way.points[way.points.length - 1];
@@ -408,9 +485,13 @@ export class VillageTraffic {
                 v.distance = Math.max(0, Math.min(way.length, v.distance));
             }
         }
-        this.position(v, dt);
+        this.locate(v, dt);
+        this.nudge(v);
+    }
 
-        // You can't walk through it: nudged out to the side
+    // You can't walk through it: nudged out to the side
+    private nudge(v: Vehicle) {
+        if (v.passenger) return;
         const dx = player.x - v.x, dz = player.z - v.z;
         const f = dx * Math.sin(v.heading) + dz * Math.cos(v.heading), s = dx * Math.cos(v.heading) - dz * Math.sin(v.heading);
         const back = v.length - v.front;
@@ -419,8 +500,19 @@ export class VillageTraffic {
             player.x += Math.cos(v.heading) * push;
             player.z -= Math.sin(v.heading) * push;
         }
+    }
 
-        // wheels roll, the horse trots
+    // Draw it where it is (only the ones near you): on the slope, wheels
+    // rolling, the horse trotting
+    private show(v: Vehicle, dt: number) {
+        const sin = Math.sin(v.heading), cos = Math.cos(v.heading);
+        const half = v.kind === 'taxi' ? 1.3 : 2;
+        const y = this.ground.drawnHeight(v.x, v.z) + 0.1;
+        const rise = (this.ground.drawnHeight(v.x + sin * half, v.z + cos * half) - this.ground.drawnHeight(v.x - sin * half, v.z - cos * half)) / (2 * half);
+        v.pitch = -Math.atan(rise) * 180 / Math.PI;
+        v.root.setPosition(v.x, y, v.z);
+        v.root.setEulerAngles(0, v.heading * 180 / Math.PI, 0);
+        v.tilt.setLocalEulerAngles(v.pitch, 0, 0);
         v.spin += v.speed * dt;
         for (const w of v.wheels) w.entity.setLocalEulerAngles((v.spin / w.radius) * 180 / Math.PI, 0, 0);
         if (v.legs.length) {
@@ -434,9 +526,9 @@ export class VillageTraffic {
         }
     }
 
-    // Where it is on its road: keeping to the right, following the slope
-    private position(v: Vehicle, dt: number) {
-        const way = this.ways[v.way];
+    // Where it is on its road (or route), keeping to the right
+    private locate(v: Vehicle, dt: number) {
+        const way = v.route ?? this.ways[v.way];
         let i = 1;
         while (i < way.along.length - 1 && way.along[i] < v.distance) i++;
         const [ax, az] = way.points[i - 1], [bx, bz] = way.points[i];
@@ -458,13 +550,5 @@ export class VillageTraffic {
         } else {
             v.x = x; v.z = z;
         }
-        const sin = Math.sin(v.heading), cos = Math.cos(v.heading);
-        const half = v.kind === 'taxi' ? 1.3 : 2;
-        const y = this.ground.drawnHeight(v.x, v.z) + 0.1;
-        const rise = (this.ground.drawnHeight(v.x + sin * half, v.z + cos * half) - this.ground.drawnHeight(v.x - sin * half, v.z - cos * half)) / (2 * half);
-        v.pitch = -Math.atan(rise) * 180 / Math.PI;
-        v.root.setPosition(v.x, y, v.z);
-        v.root.setEulerAngles(0, v.heading * 180 / Math.PI, 0);
-        v.tilt.setLocalEulerAngles(v.pitch, 0, 0);
     }
 }

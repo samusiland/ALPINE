@@ -93,7 +93,7 @@ export class ResortMap {
                     <div><span class="legend-property"></span>PROPERTY</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
-                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
+                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
             </div>
             <div class="resort-map-tag"></div>
         `;
@@ -244,9 +244,8 @@ export class ResortMap {
             this.setOpen(false);
             return;
         }
-        // (fast travel: only to your own properties)
+        // (any property: to buy one you need to get to its door)
         if (hit.kind === 'property') {
-            if (!ownsProperty(hit.property.id)) return;
             this.properties?.goTo(hit.property);
             this.setOpen(false);
             return;
@@ -887,7 +886,7 @@ export class ResortMap {
         } else if (hit.kind === 'property') {
             const p = hit.property;
             const mine = ownsProperty(p.id);
-            text = `<b>${p.name}</b> <span>${p.kind}</span><br>${p.where} · ${mine ? `YOURS${career.home === p.id ? ' · HOME' : ''}` : formatChf(p.price)}<br>${mine ? 'CLICK TO GO THERE' : 'FOR SALE: GO THERE TO VIEW IT'}`;
+            text = `<b>${p.name}</b> <span>${p.kind}</span><br>${p.where} · ${mine ? `YOURS${career.home === p.id ? ' · HOME' : ''}` : formatChf(p.price)}<br>${mine ? 'CLICK TO GO THERE' : 'FOR SALE · CLICK TO GO AND SEE IT'}`;
         } else if (hit.kind === 'race') {
             const info = this.races!.mapRaces().find(r => r.race === hit.race)!;
             const record = info.record ? `<br>YOUR BEST ${formatTime(info.record.best)} · ${placeName(info.record.place).toUpperCase()}` : '';

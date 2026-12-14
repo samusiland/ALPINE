@@ -26,6 +26,7 @@ import { ResortLifts } from './resortLifts.ts';
 import { ResortRaces } from './resortRaces.ts';
 import { ResortShops } from './resortShops.ts';
 import { ResortProperties } from './resortProperties.ts';
+import { ResortTaxis } from './resortTaxis.ts';
 
 // --------------------------------------------------
 // A REAL SKI RESORT
@@ -51,6 +52,7 @@ export function createResortWorld(slug: string): World {
     let races: ResortRaces;
     let shops: ResortShops;
     let properties: ResortProperties;
+    let taxis: ResortTaxis;
 
     return {
         async build(onProgress) {
@@ -133,6 +135,7 @@ export function createResortWorld(slug: string): World {
             if (square) addChristmasSquare(ground, macro, square);
             people = new VillagePeople(ground, macro, streetList, middle);
             traffic = new VillageTraffic(ground, macro, streetList, middle);
+            taxis = new ResortTaxis(ground, traffic, village.places, middle);
             onProgress('Planting the piste poles');
             await nextFrame();
             markers = new PisteMarkers(ground, macro);
@@ -168,6 +171,8 @@ export function createResortWorld(slug: string): World {
             shops.update(races.active);
             properties.update(dt, races.active);
             people.update(dt, cameraEntity.getPosition());
+            // (your taxi first: it tells the traffic where your taxi goes)
+            taxis.update(dt, races.active);
             traffic.update(dt, cameraEntity.getPosition());
             miniMap.update(dt);
         },
@@ -181,7 +186,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, races, shops, properties, map, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, races, shops, properties, map, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

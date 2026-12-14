@@ -56,7 +56,7 @@ export function homeProperty(): Property | null {
 
 export function goToProperty(id: string) {
     const property = list.find(p => p.id === id);
-    if (property && ownsProperty(id)) travel(property);
+    if (property) travel(property);
 }
 
 // ---------- BUYING ----------
@@ -149,9 +149,8 @@ export function propertiesSummaryHtml(): string {
     const rows = list.map(p => {
         const mine = ownsProperty(p.id);
         const locked = !mine && level < p.level;
-        const right = mine
-            ? `<button class="race-go" data-action="go-property" data-property="${p.id}">GO</button>`
-            : `<div class="race-result">${locked ? `LEVEL ${p.level}` : formatChf(p.price)}</div>`;
+        const right = `<div class="race-result">${mine ? 'YOURS' : locked ? `LEVEL ${p.level}` : formatChf(p.price)}</div>
+                <button class="race-go" data-action="go-property" data-property="${p.id}">GO</button>`;
         return `
             <div class="race-row${locked ? ' locked' : ''}">
                 <div class="property-dot${mine ? ' mine' : ''}${career.home === p.id && mine ? ' home' : ''}"></div>
@@ -168,7 +167,7 @@ export function propertiesSummaryHtml(): string {
     return `
         <div class="menu-section">
             <div class="menu-heading">PROPERTIES</div>
-            <div class="career-help">${mine.length ? `You own ${mine.length} of ${list.length}: ${formatChf(rent)} rent every ${RENT_EVERY / 60} minutes.` : 'Buy a place of your own: look for the red FOR SALE signs (and the house symbols on the piste map).'}</div>
+            <div class="career-help">${mine.length ? `You own ${mine.length} of ${list.length}: ${formatChf(rent)} rent every ${RENT_EVERY / 60} minutes.` : 'Buy a place of your own: press GO to go to one (or click its house symbol on the piste map), then stand by the red FOR SALE sign and press ENTER.'}</div>
             ${rows}
         </div>`;
 }

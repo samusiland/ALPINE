@@ -82,7 +82,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         focusY = bodyY;
         cameraY = bodyY + BASE_HEIGHT;
         speedAmount = Math.min(1, player.speed / FULL_SPEED);
-        rideAmount = player.riding ? 1 : 0;
+        rideAmount = player.riding && !player.inTaxi ? 1 : 0;
         snapNextFrame = false;
     }
 
@@ -135,7 +135,8 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     );
     rideTarget.set(feet.x + travelX * 5, feet.y + 0.9, feet.z + travelZ * 5);
 
-    rideAmount = approach(rideAmount, player.riding ? 1 : 0, 2.5, dt === 0 ? 1 : dt);
+    // (in a taxi: the chase view, behind it)
+    rideAmount = approach(rideAmount, player.riding && !player.inTaxi ? 1 : 0, 2.5, dt === 0 ? 1 : dt);
     const rideBlend = easeInOut(rideAmount);
     chasePosition.lerp(chasePosition, ridePosition, rideBlend);
     chaseTarget.lerp(chaseTarget, rideTarget, rideBlend);

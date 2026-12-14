@@ -17,16 +17,22 @@ import type { Street } from './villageData.ts';
 // sometimes they stop to look in a shop window, and they step aside
 // for you.
 //
-// There can be a lot of them, so they are drawn as ONE shape: every
-// frame each person's legs and arms are swung and the points of the
-// whole crowd are worked out together (one draw for everybody).
+// They live all over the village (hundreds of them), but only the
+// nearest are drawn, as ONE shape: every frame each of those people's
+// legs and arms are swung and the points of the whole crowd are worked
+// out together (one draw for everybody). The others still walk about,
+// unseen, so whichever street you turn into, there are people on it.
 // --------------------------------------------------
 
-// How many, for each step of the menu's "Other skiers" slider
-const CROWDS = [0, 25, 50, 80, 120, 160, 200];
+// How many, for each step of the menu's "Other skiers" slider: everybody
+// in the village, and how many of the nearest of them are drawn
+const CROWDS = [0, 150, 320, 500, 700, 900, 1100];
+const DRAWN = [0, 40, 70, 100, 140, 180, 220];
 const WALK_KINDS = new Set(['pedestrian', 'living_street', 'residential', 'unclassified', 'service', 'footway', 'steps']);
 const NEAR_VILLAGE = 1400;          // metres: further than this from the village, nobody is drawn
-const RECYCLE = 240;               // metres from the camera: further than this, they come back near you
+const DRAW_RANGE = 260;             // metres from the camera: further than this, nobody is drawn
+const SORT_EVERY = 0.5;             // seconds between working out who is nearest
+const NETWORK_REACH = 1500;         // metres from the village's middle: streets further out are left out
 const JOIN = 3;                     // metres: street ends this close are joined
 const STRIDE = 1.45;                // metres per full walking cycle (two steps)
 
@@ -121,6 +127,8 @@ export function buildNetwork(streets: Street[], middle: Point, kinds = WALK_KIND
     const ways: Way[] = [];
     for (const s of streets) {
         if (!kinds.has(s.kind) || s.width < minWidth || s.points.length < 2) continue;
+        // (only this village: not the far side of the mountain)
+        if (!s.points.some(([x, z]) => Math.hypot(x - middle[0], z - middle[1]) < NETWORK_REACH)) continue;
         const along = [0];
         for (let i = 1; i < s.points.length; i++) {
             along.push(along[i - 1] + Math.hypot(s.points[i][0] - s.points[i - 1][0], s.points[i][1] - s.points[i - 1][1]));
@@ -150,73 +158,10 @@ export function buildNetwork(streets: Street[], middle: Point, kinds = WALK_KIND
 }
 
 
-// ---------- KEEPING THEM NEAR YOU ----------
-// The village is big: spread over all of it, you would hardly meet
-// anyone. So whoever wanders far from you comes back on a street near
-// you, at a spot you can't see (behind you, or far enough away).
-
-export class NearbyWays {
-    private list: number[] = [];
-    private cumulative: number[] = [];
-    private cx = Infinity;
-    private cz = Infinity;
-    private readonly ways: Way[];
-    private readonly reach: number;
-
-    constructor(ways: Way[], reach: number) {
-        this.ways = ways;
-        this.reach = reach;
-    }
-
-    // Which streets come within reach of (x, z) (worked out again every 25 m)
-    refresh(x: number, z: number) {
-        if (Math.hypot(x - this.cx, z - this.cz) < 25) return;
-        this.cx = x; this.cz = z;
-        this.list = [];
-        this.cumulative = [];
-        let total = 0;
-        this.ways.forEach((w, i) => {
-            if (w.points.some(([px, pz]) => Math.hypot(px - x, pz - z) < this.reach)) {
-                this.list.push(i);
-                this.cumulative.push(total += w.busy + w.length * 0.3);
-            }
-        });
-    }
-
-    // A spot on a nearby street between min and max metres from the
-    // camera that you can't see: { way, distance } or null
-    spot(random: () => number, camera: { x: number; z: number }, lookX: number, lookZ: number,
-        min: number, max: number, hidden: number): { way: number; distance: number } | null {
-        if (!this.list.length) return null;
-        const total = this.cumulative[this.cumulative.length - 1];
-        for (let tries = 0; tries < 8; tries++) {
-            const t = random() * total;
-            let lo = 0, hi = this.cumulative.length - 1;
-            while (lo < hi) {
-                const mid = (lo + hi) >> 1;
-                if (this.cumulative[mid] < t) lo = mid + 1; else hi = mid;
-            }
-            const way = this.ways[this.list[lo]];
-            const distance = random() * way.length;
-            let i = 1;
-            while (i < way.along.length - 1 && way.along[i] < distance) i++;
-            const k = (distance - way.along[i - 1]) / (way.along[i] - way.along[i - 1] || 1);
-            const x = way.points[i - 1][0] + (way.points[i][0] - way.points[i - 1][0]) * k;
-            const z = way.points[i - 1][1] + (way.points[i][1] - way.points[i - 1][1]) * k;
-            const dx = x - camera.x, dz = z - camera.z, d = Math.hypot(dx, dz);
-            if (d < min || d > max) continue;
-            // (behind the camera, or far enough that you won't see it appear)
-            if (d < hidden && dx * lookX + dz * lookZ > 0) continue;
-            return { way: this.list[lo], distance };
-        }
-        return null;
-    }
-}
-
 // ---------- ONE WALKER ----------
 
 class Walker {
-    look: Look;
+    slot = -1;              // which of the drawn figures is this person (-1: not drawn)
     way = 0;
     forward = true;
     distance = 0;
@@ -227,10 +172,6 @@ class Walker {
     phase = Math.random() * Math.PI * 2;
     x = 0; z = 0; heading = 0;
     dodge = 0;              // stepping aside for the player
-
-    constructor(look: Look) {
-        this.look = look;
-    }
 }
 
 export class VillagePeople {
@@ -240,8 +181,11 @@ export class VillagePeople {
     private readonly ends: Map<string, { way: number; atStart: boolean }[]>;
     private readonly keyOf: (p: Point) => string;
     private readonly cumulative: number[] = [];
-    private readonly nearby: NearbyWays;
     private walkers: Walker[] = [];
+    private looks: Look[] = [];             // the drawn figures
+    private owners: (Walker | null)[] = []; // who each of them is right now
+    private starts: number[] = [];          // each figure's first point in the shape
+    private sortClock = 0;
     private shownLevel = -1;
     private entity: pc.Entity | null = null;
     private mesh: pc.Mesh | null = null;
@@ -259,7 +203,6 @@ export class VillagePeople {
         this.keyOf = network.keyOf;
         let total = 0;
         for (const w of this.ways) this.cumulative.push(total += w.busy);
-        this.nearby = new NearbyWays(this.ways, RECYCLE);
 
         this.material = new pc.StandardMaterial();
         this.material.diffuseVertexColor = true;
@@ -282,27 +225,37 @@ export class VillagePeople {
         return lo;
     }
 
-    // Build the crowd for the slider's level (a new shape for everybody)
+    // Build the crowd for the slider's level: everybody somewhere in the
+    // village, and a new shape for the figures that are drawn
     private rebuild(level: number) {
         this.shownLevel = level;
         this.entity?.destroy();
         this.entity = null;
         this.mesh = null;
         this.walkers = [];
+        this.looks = [];
+        this.owners = [];
+        this.starts = [];
+        this.sortClock = 0;
         const count = this.ways.length ? CROWDS[level] : 0;
         if (!count) return;
-        const colors: number[] = [];
-        const indices: number[] = [];
-        let vertex = 0;
         for (let i = 0; i < count; i++) {
-            const look = buildLook(this.random, this.random() < 0.15);
-            const w = new Walker(look);
+            const w = new Walker();
             w.way = this.randomWay();
             w.forward = this.random() < 0.5;
             w.distance = this.random() * this.ways[w.way].length;
             w.side = (this.random() - 0.5) * Math.max(0, this.ways[w.way].width - 1);
-            w.speed = look.scale < 0.8 ? 1.1 + this.random() * 0.3 : 1.15 + this.random() * 0.4;
+            w.speed = 1.1 + this.random() * 0.45;
             this.walkers.push(w);
+        }
+        const colors: number[] = [];
+        const indices: number[] = [];
+        let vertex = 0;
+        for (let i = 0; i < DRAWN[level]; i++) {
+            const look = buildLook(this.random, this.random() < 0.15);
+            this.looks.push(look);
+            this.owners.push(null);
+            this.starts.push(vertex);
             for (const part of look.parts) {
                 colors.push(...part.colors);
                 for (const index of part.indices) indices.push(index + vertex);
@@ -324,7 +277,40 @@ export class VillagePeople {
         this.entity.addComponent('render', { meshInstances: [instance], castShadows: true, receiveShadows: true });
         app.root.addChild(this.entity);
         this.mesh = mesh;
-        console.log(`ALPINE: ${count} people in the village (${vertex} points)`);
+        console.log(`ALPINE: ${count} people in the village, the nearest ${DRAWN[level]} drawn (${vertex} points)`);
+    }
+
+    // The nearest people get the drawn figures (whoever walks out of
+    // range gives theirs up: far away, where you can't see it happen)
+    private assign(camera: pc.Vec3) {
+        const near: { w: Walker; d: number }[] = [];
+        for (const w of this.walkers) {
+            const d = Math.hypot(w.x - camera.x, w.z - camera.z);
+            if (d < DRAW_RANGE) near.push({ w, d });
+        }
+        near.sort((a, b) => a.d - b.d);
+        const wanted = new Set(near.slice(0, this.looks.length).map(n => n.w));
+        const free: number[] = [];
+        this.owners.forEach((owner, slot) => {
+            if (owner && wanted.has(owner)) return;
+            if (owner) owner.slot = -1;
+            this.owners[slot] = null;
+            this.hide(slot);
+            free.push(slot);
+        });
+        for (const { w } of near) {
+            if (!free.length) break;
+            if (w.slot >= 0 || !wanted.has(w)) continue;
+            w.slot = free.pop()!;
+            this.owners[w.slot] = w;
+        }
+    }
+
+    // A figure nobody is using: all its points in one spot (nothing to see)
+    private hide(slot: number) {
+        const from = this.starts[slot] * 3, to = (slot + 1 < this.starts.length ? this.starts[slot + 1] : this.positions.length / 3) * 3;
+        this.positions.fill(0, from, to);
+        this.normals.fill(0, from, to);
     }
 
     update(dt: number, camera: pc.Vec3) {
@@ -335,26 +321,16 @@ export class VillagePeople {
         this.entity.enabled = near;
         if (!near || dt <= 0) return;
 
-        // whoever is far away comes back near you (a few each frame)
-        this.nearby.refresh(camera.x, camera.z);
-        const lx = player.x - camera.x, lz = player.z - camera.z, ll = Math.hypot(lx, lz) || 1;
-        let moved = 0;
-        for (const w of this.walkers) {
-            if (moved >= 6 || Math.hypot(w.x - camera.x, w.z - camera.z) < RECYCLE) continue;
-            const spot = this.nearby.spot(this.random, camera, lx / ll, lz / ll, 25, RECYCLE - 30, 110);
-            if (!spot) continue;
-            w.way = spot.way;
-            w.distance = spot.distance;
-            w.forward = this.random() < 0.5;
-            w.side = (this.random() - 0.5) * Math.max(0, this.ways[w.way].width - 1);
-            w.pause = 0;
-            moved++;
+        // everybody walks; the nearest are drawn
+        this.sortClock -= dt;
+        if (this.sortClock <= 0) {
+            this.sortClock = SORT_EVERY;
+            this.assign(camera);
         }
-        let vertex = 0;
-        for (const w of this.walkers) {
-            this.move(w, dt);
-            vertex = this.draw(w, vertex);
-        }
+        for (const w of this.walkers) this.move(w, dt);
+        this.owners.forEach((w, slot) => {
+            if (w) this.draw(w, this.looks[slot], this.starts[slot]);
+        });
         this.mesh.setPositions(this.positions);
         this.mesh.setNormals(this.normals);
         this.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
@@ -415,23 +391,23 @@ export class VillagePeople {
         w.heading += change * Math.min(1, dt * 6);
     }
 
-    // Swing the legs and arms and place everything (returns the next point number)
-    private draw(w: Walker, first: number): number {
+    // Swing the legs and arms and place everything
+    private draw(w: Walker, look: Look, first: number) {
         const P = this.positions, N = this.normals;
         const walking = Math.min(1, w.pace / 0.8);
         const swing = Math.sin(w.phase) * walking;
         const bob = Math.abs(Math.cos(w.phase)) * 0.025 * walking;
-        const y0 = this.ground.drawnHeight(w.x, w.z) + 0.05 + bob * w.look.scale;
-        const s = w.look.scale;
+        const y0 = this.ground.drawnHeight(w.x, w.z) + 0.05 + bob * look.scale;
+        const s = look.scale;
         const ch = Math.cos(w.heading), sh = Math.sin(w.heading);
         let vertex = first;
-        for (const part of w.look.parts) {
+        for (const part of look.parts) {
             // the swing of this part (forward = negative)
             let angle = 0;
             if (part.kind === 1) angle = -0.45 * swing;
             else if (part.kind === 2) angle = 0.45 * swing;
             else if (part.kind === 3) angle = 0.35 * swing;
-            else if (part.kind === 4) angle = w.look.skis ? -1.25 : -0.35 * swing;
+            else if (part.kind === 4) angle = look.skis ? -1.25 : -0.35 * swing;
             const ca = Math.cos(angle), sa = Math.sin(angle);
             const [px, py, pz] = PIVOTS[part.kind];
             const pos = part.positions, nor = part.normals;
@@ -453,6 +429,5 @@ export class VillagePeople {
                 vertex++;
             }
         }
-        return vertex;
     }
 }

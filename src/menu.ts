@@ -2,6 +2,7 @@ import * as pc from 'playcanvas';
 import { career, careerPageHtml, formatChf, goToRace, levelOf, resetCareer } from './career';
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
+import { bookTaxi, taxiPageHtml } from './taxi';
 import { sun } from './engine';
 import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
@@ -170,6 +171,13 @@ export function openProperty(id: string) {
 }
 
 // Walk into a sports shop: the menu opens on the shop's page
+// The taxi page (T in the village)
+export function openTaxi() {
+    if (!menuElement) return;
+    setMenuOpen(menuElement, true);
+    showPage(menuElement, 'taxi');
+}
+
 export function openShop(name: string) {
     if (!menuElement) return;
     shopName = name;
@@ -342,6 +350,14 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-footer">ESC &nbsp; BACK OUTSIDE</div>
           </div>
 
+          <div class="menu-page" data-page="taxi">
+            <button class="back-button" data-action="leave-shop">&lsaquo; NOT NOW</button>
+            <div class="menu-title">TAXI<span>.</span></div>
+            <div class="menu-subtitle">ZERMATT ELECTRIC TAXI</div>
+            <div class="taxi-page"></div>
+            <div class="menu-footer">ESC &nbsp; CLOSE</div>
+          </div>
+
           <div class="menu-page" data-page="colours">
             <button class="back-button" data-action="back">&lsaquo; BACK</button>
             <div class="menu-title">OUTFIT<span>.</span></div>
@@ -415,7 +431,7 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-type Page = 'main' | 'colours' | 'career' | 'shop' | 'property';
+type Page = 'main' | 'colours' | 'career' | 'shop' | 'property' | 'taxi';
 let menuPage: Page = 'main';
 let shopName = '';
 let propertyId = '';
@@ -426,6 +442,7 @@ function showPage(menu: HTMLDivElement, page: Page, message = '') {
     if (page === 'career') menu.querySelector('.career-page')!.innerHTML = careerPageHtml(gearSummaryHtml() + propertiesSummaryHtml());
     if (page === 'shop') menu.querySelector('.shop-page')!.innerHTML = shopPageHtml(shopName, message);
     if (page === 'property') menu.querySelector('.property-page')!.innerHTML = propertyPageHtml(propertyId, message);
+    if (page === 'taxi') menu.querySelector('.taxi-page')!.innerHTML = taxiPageHtml(message);
     menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
         element.classList.toggle('active', element.dataset.page === page);
     });
@@ -485,6 +502,11 @@ export function initMenu(onRestart: () => void) {
             }
             showPage(menu, 'shop', message);
         }
+        if (action === 'taxi-go') {
+            const message = bookTaxi(target.closest<HTMLElement>('[data-taxi]')?.dataset.taxi ?? '');
+            if (message) showPage(menu, 'taxi', message);
+            else setMenuOpen(menu, false);
+        }
         if (action === 'race-go') {
             const id = target.closest<HTMLElement>('[data-race]')?.dataset.race;
             setMenuOpen(menu, false);
@@ -538,7 +560,7 @@ export function initMenu(onRestart: () => void) {
             event.preventDefault();
             // On the colours page ESC goes back; otherwise it opens/closes
             // (and in a shop it takes you out of the shop)
-            if (menuOpen && (menuPage === 'shop' || menuPage === 'property')) setMenuOpen(menu, false);
+            if (menuOpen && (menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi')) setMenuOpen(menu, false);
             else if (menuOpen && menuPage !== 'main') showPage(menu, 'main');
             else setMenuOpen(menu, !menuOpen);
         }

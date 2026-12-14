@@ -121,6 +121,7 @@ export const player = {
     onRock: 0,                // how rocky it is under the skis (0 snow .. 1 bare rock; 0 in the air)
     tumbling: false,          // crashed on rocks: falling down them until there is snow
     riding: false,            // sitting on the chairlift
+    inTaxi: false,            // riding in a taxi (riding is true too)
     onCarpet: false,          // standing on the lift's moving carpet
     chairWait: 0,             // seconds until the chair arrives (waiting at the loading line)
     towed: -1,                // which T-bar is pulling the skier up (-1 = none)
@@ -250,6 +251,7 @@ export function resetPlayer() {
     player.tumbling = false;
     tumbleTime = 0;
     player.riding = false;
+    player.inTaxi = false;
     player.onCarpet = false;
     player.chairWait = 0;
     player.towed = -1;

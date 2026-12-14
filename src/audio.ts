@@ -575,7 +575,8 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
         burst({ volume: 0.12, seconds: 0.08, frequency: 1800, type: 'bandpass' });
         liftDistance = 0;
     }
-    if (player.riding && player.chairWait <= 0) {
+    // (not in a taxi: no chair to creak)
+    if (player.riding && player.chairWait <= 0 && !player.inTaxi) {
         liftDistance += player.speed * dt;
         if (liftDistance > 105) {
             liftDistance = 0;
