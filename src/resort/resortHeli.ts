@@ -8,6 +8,8 @@ import { snapCamera } from '../camera';
 import { career, earn, formatChf, spend } from '../career';
 import { registerHeli, heliPrice, type HeliRow } from '../heli';
 import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
+import { setHeliSound } from '../audio';
+import { cameraEntity } from '../engine';
 import { findTreeCollision } from '../world/obstacles';
 import { app } from '../engine';
 import { MeshBuilder } from '../meshBuilder';
@@ -104,6 +106,9 @@ export class ResortHeli {
     private yawRate = 0;
     private autoWas = false;
     private readonly pin: pc.Entity;
+    private load = 0;               // how hard the rotor works (for the sound)
+    private loadSpeed = 0;
+    private loadHeight = 0;
 
     constructor(ground: ResortGround, macro: MacroMaps, keepsClear: (x: number, z: number) => boolean) {
         this.ground = ground;
@@ -413,6 +418,7 @@ export class ResortHeli {
                 break;
         }
         this.updatePin();
+        this.updateSound(dt);
         this.updateRun();
         if (this.guide > 0) {
             this.guide -= dt;
@@ -540,6 +546,21 @@ export class ResortHeli {
             if (Math.abs(g.surfaceHeight(x + Math.cos(a) * 4, z + Math.sin(a) * 4) - y) > 1.6) return true;
         }
         return false;
+    }
+
+    // Its sound: from where the camera hears it (see audio.ts)
+    private updateSound(dt: number) {
+        if (dt <= 0) return;
+        const cam = cameraEntity.getPosition(), right = cameraEntity.right, p = this.position;
+        const d = Math.hypot(p.x - cam.x, p.y - cam.y, p.z - cam.z);
+        const pan = ((p.x - cam.x) * right.x + (p.y - cam.y) * right.y + (p.z - cam.z) * right.z) / (d || 1);
+        // working hard: speeding up or climbing
+        const speed = Math.hypot(this.velocity.x, this.velocity.z) || (this.flight?.speed ?? 0);
+        const gaining = Math.max(0, (speed - this.loadSpeed) / dt) / 4 + Math.max(0, (p.y - this.loadHeight) / dt) / 6;
+        this.loadSpeed = speed;
+        this.loadHeight = p.y;
+        this.load += (Math.min(1, gaining) - this.load) * Math.min(1, dt * 2);
+        setHeliSound(this.spin, d, player.inHeli, pan, this.load);
     }
 
     // The pin over the drop (and its ring on the snow), while you're on your way

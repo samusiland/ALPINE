@@ -174,6 +174,7 @@ function startAudio() {
     motor = makeLoop(brownNoise, 'lowpass', 160);
     avalancheRoar = makeLoop(brownNoise, 'lowpass', 90, 1.4);
     avalancheHiss = makeLoop(brownNoise, 'bandpass', 700, 0.6);
+    buildHelicopter();
 
     // Rails also ring a little: a few metal "tones" under the grind
     for (const tone of [523, 1347, 2210, 3170]) {
@@ -316,6 +317,123 @@ export function setAvalancheSound(loudness: number, panning: number) {
     glideTo(avalancheHiss.pan.pan, clamp(panning, -1, 1) * 0.6, 0.2);
 }
 
+// ---- The helicopter ----
+// Three sounds, as a real one makes:
+//   - the main rotor's "thwop thwop": each blade passing slaps the air
+//     (3 blades at ~6.4 turns a second = ~19 slaps a second). Deep noise
+//     pulsed by a sharp periodic wave at the blade rate, plus a low hum
+//   - the tail rotor's fast buzz
+//   - the turbine's high whine and hiss
+// All rise with the rotor's speed (slow "wub... wub" starting up). Far
+// away it gets quieter and duller (air swallows the high sounds); inside
+// the cabin it's muffled, as through a headset.
+interface HeliSound {
+    mix: GainNode; muffle: BiquadFilterNode; pan: StereoPannerNode;
+    pulse: OscillatorNode; thump: GainNode; hum: OscillatorNode;
+    tail: OscillatorNode; tailGain: GainNode;
+    whine: OscillatorNode; whineGain: GainNode; hiss: GainNode;
+}
+let heliSound: HeliSound | null = null;
+const BLADE_RATE = 19.3;            // slaps a second at full speed
+
+function buildHelicopter() {
+    const ctx = context!;
+    const mix = ctx.createGain();
+    mix.gain.value = 0;
+    const muffle = ctx.createBiquadFilter();
+    muffle.type = 'lowpass';
+    muffle.frequency.value = 6000;
+    const pan = ctx.createStereoPanner();
+    mix.connect(muffle).connect(pan).connect(master);
+
+    // the blade slaps: deep noise whose loudness follows narrow pulses
+    const noise = ctx.createBufferSource();
+    noise.buffer = brownNoise;
+    noise.loop = true;
+    const low = ctx.createBiquadFilter();
+    low.type = 'lowpass';
+    low.frequency.value = 260;
+    low.Q.value = 0.9;
+    const thump = ctx.createGain();
+    thump.gain.value = 0;
+    noise.connect(low).connect(thump).connect(mix);
+    noise.start(0, Math.random() * 2);
+    const pulse = ctx.createOscillator();
+    const harmonics = 10;
+    const real = new Float32Array(harmonics + 1), imag = new Float32Array(harmonics + 1);
+    for (let k = 1; k <= harmonics; k++) real[k] = 1 - k / (harmonics + 1);      // (a sharp, rounded pulse)
+    pulse.setPeriodicWave(ctx.createPeriodicWave(real, imag));
+    pulse.frequency.value = 1;
+    const depth = ctx.createGain();
+    depth.gain.value = 0.18;
+    pulse.connect(depth).connect(thump.gain);
+    pulse.start();
+    // ...and a low hum pulsed with them
+    const hum = ctx.createOscillator();
+    hum.frequency.value = 52;
+    const humGain = ctx.createGain();
+    humGain.gain.value = 0;
+    hum.connect(humGain).connect(mix);
+    const humDepth = ctx.createGain();
+    humDepth.gain.value = 0.05;
+    pulse.connect(humDepth).connect(humGain.gain);
+    hum.start();
+
+    // the tail rotor: a buzz
+    const tail = ctx.createOscillator();
+    tail.type = 'sawtooth';
+    tail.frequency.value = 10;
+    const tailLow = ctx.createBiquadFilter();
+    tailLow.type = 'lowpass';
+    tailLow.frequency.value = 500;
+    const tailGain = ctx.createGain();
+    tailGain.gain.value = 0;
+    tail.connect(tailLow).connect(tailGain).connect(mix);
+    tail.start();
+
+    // the turbine: a whine and a hiss
+    const whine = ctx.createOscillator();
+    whine.frequency.value = 600;
+    const whineGain = ctx.createGain();
+    whineGain.gain.value = 0;
+    whine.connect(whineGain).connect(mix);
+    whine.start();
+    const hissSource = ctx.createBufferSource();
+    hissSource.buffer = whiteNoise;
+    hissSource.loop = true;
+    const hissBand = ctx.createBiquadFilter();
+    hissBand.type = 'bandpass';
+    hissBand.frequency.value = 4800;
+    hissBand.Q.value = 1.2;
+    const hiss = ctx.createGain();
+    hiss.gain.value = 0;
+    hissSource.connect(hissBand).connect(hiss).connect(mix);
+    hissSource.start(0, Math.random() * 2);
+
+    heliSound = { mix, muffle, pan, pulse, thump, hum, tail, tailGain, whine, whineGain, hiss };
+}
+
+// Every frame: spin 0 (stopped) .. 1 (full speed); how far away it is
+// (metres); inside (you're in it); pan -1 left .. 1 right; load 0..1
+// (climbing, speeding up: the blades bite harder and slap louder)
+export function setHeliSound(spin: number, distance: number, inside: boolean, panning: number, load: number) {
+    const h = heliSound;
+    if (!context || !h) return;
+    const s = clamp(spin, 0, 1);
+    const near = inside ? 0.7 : Math.min(1, 40 / (distance + 15));
+    glideTo(h.mix.gain, s > 0.01 ? near * (0.35 + 0.65 * s) : 0, 0.15);
+    glideTo(h.muffle.frequency, inside ? 900 : clamp(9000 / (1 + distance / 120), 500, 9000), 0.2);
+    glideTo(h.pan.pan, inside ? 0 : clamp(panning, -1, 1) * 0.7, 0.15);
+    glideTo(h.pulse.frequency, Math.max(0.5, BLADE_RATE * s), 0.25);
+    glideTo(h.thump.gain, (0.12 + 0.1 * load) * s, 0.15);
+    glideTo(h.hum.frequency, 30 + 24 * s, 0.25);
+    glideTo(h.tail.frequency, 12 + 58 * s, 0.25);
+    glideTo(h.tailGain.gain, 0.05 * s * s, 0.2);
+    glideTo(h.whine.frequency, 700 + 2300 * s, 0.4);
+    glideTo(h.whineGain.gain, 0.012 + 0.018 * s, 0.3);
+    glideTo(h.hiss.gain, 0.05 * s, 0.3);
+}
+
 // ---- Skiing events ----
 
 // Rolling onto the edges at the start of a turn: a rising "shhhk"
@@ -363,7 +481,8 @@ export function audioLevels() {
     const loops = { windLeft, windRight, windRoar, whistle, flap, ambientLeft, glide, carveRip, carveBody, scrape, spray, grind, motor, rockScrape, rockRumble };
     return {
         state: context.state,
-        ...Object.fromEntries(Object.entries(loops).map(([name, loop]) => [name, +loop.gain.gain.value.toFixed(3)]))
+        ...Object.fromEntries(Object.entries(loops).map(([name, loop]) => [name, +loop.gain.gain.value.toFixed(3)])),
+        heli: heliSound ? { mix: +heliSound.mix.gain.value.toFixed(3), blades: +heliSound.pulse.frequency.value.toFixed(1), muffle: Math.round(heliSound.muffle.frequency.value) } : null
     };
 }
 
