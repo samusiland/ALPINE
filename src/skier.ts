@@ -710,12 +710,13 @@ function jogAmount() {
 let powderSink = 0;          // metres the skier sits down in deep powder
 let powderFloat = 0;         // 0..1 how much the skis are planing on top of it
 
-// How deep you sink into untracked powder (metres): up to the boots
-// standing still, floating up as you speed up; pressing into a turn
-// sinks you a bit more and you rise between turns (the powder rhythm)
-const SINK_STANDING = 0.32;
-const SINK_FLOATING = 0.1;
-const SINK_TURNING = 0.09;
+// How deep the skis sink into untracked powder (metres): just under the
+// surface standing still (the boots stay out), floating up on top as you
+// speed up; pressing into a turn sinks them a little and you rise
+// between turns (the powder rhythm)
+const SINK_STANDING = 0.1;
+const SINK_FLOATING = 0.02;
+const SINK_TURNING = 0.04;
 
 // 0 = standing, 1 = lying in the snow (falls quickly, gets up at the end)
 function crashPose(): number {

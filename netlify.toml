@@ -1,0 +1,8 @@
+# How Netlify builds and publishes the game (read automatically when the
+# site is linked to the GitHub repository: every push to main updates it)
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"

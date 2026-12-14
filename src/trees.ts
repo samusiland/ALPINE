@@ -60,7 +60,7 @@ const SHAPES: TreeShape[] = [
     { droopiness: 0.5, radius: 0.88, tiers: 26, taper: 1.05, curtains: 0, snow: 0.55, core: false, trunk: 0.26 },
     // Swiss stone pine: dense, round-topped, dark blue-green, branches
     // curving upwards, low and bushy (grows right up to the tree line)
-    { droopiness: -0.35, radius: 0.95, tiers: 14, taper: 0.5, curtains: 0, snow: 1.1, leader: false, trunk: 0.28, tint: [0.78, 0.9, 1.0] }
+    { droopiness: -0.35, radius: 0.95, tiers: 22, taper: 0.5, curtains: 0, snow: 1.1, leader: false, trunk: 0.28, tint: [0.78, 0.9, 1.0] }
 ];
 
 // ---------- PAINTED TEXTURES ----------
@@ -536,7 +536,8 @@ function buildNearTree(variant: number): pc.Mesh {
 
     // --- Trunk: a tapering tube with bark ---
     const sides = 7;
-    const trunkTop = BASE_HEIGHT * (shape.leader === false ? 0.8 : 0.94);
+    // (it ends inside the topmost little branches: no bare pole sticking out)
+    const trunkTop = shape.leader === false ? BASE_HEIGHT * 0.8 : BASE_HEIGHT - 0.2;
     for (let ring = 0; ring <= 1; ring++) {
         const y = ring ? trunkTop : -0.3;
         const r = ring ? 0.03 : shape.trunk ?? 0.2;
@@ -579,7 +580,9 @@ function buildNearTree(variant: number): pc.Mesh {
 
     for (let tier = 0; tier < tiers; tier++) {
         const t = (tier + (random() - 0.5) * 0.5) / tiers;
-        const height = crownBottom + (BASE_HEIGHT - 1.2 - crownBottom) * Math.pow(Math.max(0, t), 0.95);
+        // (pointed trees carry their branches nearly to the top)
+        const ceiling = BASE_HEIGHT - (shape.leader === false ? 1.2 : 0.75);
+        const height = crownBottom + (ceiling - crownBottom) * Math.pow(Math.max(0, t), 0.95);
         const reach = radius * Math.pow(Math.max(0, 1 - t), shape.taper) + 0.22;
         const branchCount = 6 + Math.floor(random() * 3) - (t > 0.75 ? 2 : 0);
         const lowerShade = 0.7 + 0.3 * t;         // lower branches get less light
@@ -609,21 +612,41 @@ function buildNearTree(variant: number): pc.Mesh {
     // (a stone pine has a round top instead: two or three short upright
     // branches in the crown)
     if (shape.leader === false) {
-        for (let k = 0; k < 3; k++) {
-            const a = random() * Math.PI * 2;
-            addBranch(b, a, BASE_HEIGHT * 0.82, radius * 0.35, -0.9, 1, up, shape.snow, false, false);
+        // a dome of short branches curving up round the top
+        const dome = [
+            { y: BASE_HEIGHT - 1.1, length: radius * 0.5, count: 7 },
+            { y: BASE_HEIGHT - 0.8, length: radius * 0.38, count: 6 },
+            { y: BASE_HEIGHT - 0.55, length: radius * 0.26, count: 5 },
+            { y: BASE_HEIGHT - 0.35, length: radius * 0.14, count: 4 }
+        ];
+        for (const tier of dome) {
+            azimuth += 2.4;
+            for (let i = 0; i < tier.count; i++) {
+                const a = azimuth + (i / tier.count) * Math.PI * 2 + (random() - 0.5) * 0.5;
+                addBranch(b, a, tier.y, tier.length * (0.8 + random() * 0.4), -0.6, 1, up, shape.snow, false, false);
+            }
         }
     }
-    for (let k = 0; k < (shape.leader === false ? 0 : 2); k++) {
-        const a = k * Math.PI / 2;
-        const side = new pc.Vec3(Math.cos(a), 0, Math.sin(a));
-        const n = new pc.Vec3(-side.z, 0, side.x);
-        const w = 0.35, y0 = BASE_HEIGHT - 1.4, y1 = BASE_HEIGHT;
-        const first = b.vertex(new pc.Vec3(-side.x * w, y0, -side.z * w), n, atlasU(0), atlasV(FROND_BASE_Y), 1);
-        b.vertex(new pc.Vec3(side.x * w, y0, side.z * w), n, atlasU(HALF), atlasV(FROND_BASE_Y), 1);
-        b.vertex(new pc.Vec3(side.x * w, y1, side.z * w), n, atlasU(HALF), atlasV(FROND_BASE_Y - FROND_LENGTH), 1);
-        b.vertex(new pc.Vec3(-side.x * w, y1, -side.z * w), n, atlasU(0), atlasV(FROND_BASE_Y - FROND_LENGTH), 1);
-        b.quad(first, first + 1, first + 2, first + 3);
+    // A spruce, fir or larch ends in a short leader: the top shoot with
+    // a few small branches round it, getting shorter up to the very top
+    // (not a flat card, which looked like a brush stuck on top)
+    if (shape.leader !== false) {
+        const topTiers = [
+            { y: BASE_HEIGHT - 0.65, length: 0.5, count: 6 },
+            { y: BASE_HEIGHT - 0.5, length: 0.4, count: 5 },
+            { y: BASE_HEIGHT - 0.37, length: 0.3, count: 5 },
+            { y: BASE_HEIGHT - 0.25, length: 0.2, count: 4 },
+            { y: BASE_HEIGHT - 0.14, length: 0.12, count: 3 }
+        ];
+        for (const tier of topTiers) {
+            azimuth += 2.4;
+            for (let i = 0; i < tier.count; i++) {
+                const angle = azimuth + (i / tier.count) * Math.PI * 2 + (random() - 0.5) * 0.5;
+                // (pointing a little upwards, as young top shoots do)
+                addBranch(b, angle, tier.y, tier.length * (0.85 + random() * 0.3), -0.5, 1, up,
+                    shape.snow * 0.6, false, false);
+            }
+        }
     }
 
     return b.toMesh();
