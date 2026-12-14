@@ -64,6 +64,10 @@ export interface PisteHit {
     dirZ: number;
 }
 
+const STREET_STEP = 2;          // metres between the points of a street's middle heights
+const STREET_LEVEL_EDGE = 1.4;   // level this far past the street's edge (kerbs, snow banks)
+const STREET_BANK = 4;           // then a bank this wide back to the hillside
+const STREET_CELL = 32;          // metres per square of the street index
 const CELL = 64;                // spatial index cell (metres)
 const AREA = 65535;             // index entry for a whole piste outline
 
@@ -97,6 +101,9 @@ export class ResortGround {
     private readonly benchShapes = new Map<number, { stamp: number; margin: number; nearest: number; sum: number; middle: number }>();
     private readonly benchPieces = new Float64Array(4 * 512);     // (bench()'s list of nearby pieces)
     private benchStamp = 0;
+    // (the village streets, levelled across: see levelStreets)
+    private readonly streetLines: { points: Point[]; along: number[]; heights: Float32Array; half: number }[] = [];
+    private readonly streetCells = new Map<number, number[]>();
     private readonly index = new Map<number, number[]>();     // cell -> index entries
     private readonly terrain: LoadedGrid;
     private readonly groomedMask: Float32Array;               // per terrain grid point, 0..1
@@ -105,6 +112,7 @@ export class ResortGround {
     constructor(resort: LoadedResort) {
         this.resort = resort;
         this.terrain = resort.terrain;
+        this.sharpenPeak('Matterhorn');
 
         const seen = new Set<string>();
         for (const piste of resort.pistes) {
@@ -132,6 +140,47 @@ export class ResortGround {
         this.groomedMask = new Float32Array(this.terrain.columns * this.terrain.rows);
         this.groom();
         this.measureCentres();
+    }
+
+    // The satellite heights (a point every 10 m) round off a sharp peak's
+    // knife-edge ridges and its deep faces. Around one famous summit this
+    // brings them back: each point is pushed away from the average of
+    // its surroundings ("sharpening", as in a photo editor), so ridges
+    // stand up sharper and the faces between them fall away steeper.
+    private sharpenPeak(name: string) {
+        const peak = this.resort.peaks?.find(p => p.name === name);
+        if (!peak) return;
+        const g = this.terrain, W = g.columns, H = g.rows, h = g.heights;
+        const RADIUS = 1700, BLUR = 6, AMOUNT = 1.35;
+        const c0 = Math.round((peak.point[0] - g.minX) / g.spacing), r0 = Math.round((peak.point[1] - g.minZ) / g.spacing);
+        const reach = Math.ceil(RADIUS / g.spacing) + BLUR * 2;
+        const cA = Math.max(0, c0 - reach), cB = Math.min(W - 1, c0 + reach);
+        const rA = Math.max(0, r0 - reach), rB = Math.min(H - 1, r0 + reach);
+        const w = cB - cA + 1, rows = rB - rA + 1;
+        if (w < 3 || rows < 3) return;
+        // a soft average (box blur twice)
+        let blur = new Float32Array(w * rows);
+        for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) blur[r * w + c] = h[(r + rA) * W + c + cA];
+        for (let pass = 0; pass < 2; pass++) {
+            const tmp = new Float32Array(blur.length);
+            for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
+                let sum = 0, n = 0;
+                for (let k = -BLUR; k <= BLUR; k++) { const cc = c + k; if (cc >= 0 && cc < w) { sum += blur[r * w + cc]; n++; } }
+                tmp[r * w + c] = sum / n;
+            }
+            for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
+                let sum = 0, n = 0;
+                for (let k = -BLUR; k <= BLUR; k++) { const rr = r + k; if (rr >= 0 && rr < rows) { sum += tmp[rr * w + c]; n++; } }
+                blur[r * w + c] = sum / n;
+            }
+        }
+        for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
+            const d = Math.hypot(c + cA - c0, r + rA - r0) * g.spacing;
+            const strength = AMOUNT * (1 - smoothStep((d - RADIUS * 0.55) / (RADIUS * 0.45)));
+            if (strength <= 0) continue;
+            const i = (r + rA) * W + c + cA;
+            h[i] += (h[i] - blur[r * w + c]) * strength;
+        }
     }
 
     // ---------- SPATIAL INDEX ----------
@@ -467,6 +516,90 @@ export class ResortGround {
         }
     }
 
+    // Village streets are level across, like real roads cut into the
+    // hillside: the ground under a street is brought to the height of its
+    // middle (smoothed along it, so there are no bumps), and beside it
+    // the hillside meets the road in a short bank (cut above, fill below).
+    // Without this the streets lay on the slope like a painted stripe,
+    // leaning sideways. Call before the terrain is built.
+    levelStreets(streets: { points: Point[]; width: number }[]) {
+        for (const street of streets) {
+            const points = street.points;
+            if (points.length < 2) continue;
+            const along = [0];
+            for (let i = 1; i < points.length; i++) {
+                along.push(along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+            }
+            const total = along[along.length - 1];
+            if (total < 1) continue;
+            // the ground along the middle, every STREET_STEP metres...
+            const count = Math.floor(total / STREET_STEP) + 2;
+            let heights = new Float32Array(count);
+            let segment = 1;
+            for (let k = 0; k < count; k++) {
+                const d = Math.min(total, k * STREET_STEP);
+                while (segment < points.length - 1 && along[segment] < d) segment++;
+                const [ax, az] = points[segment - 1], [bx, bz] = points[segment];
+                const f = Math.max(0, Math.min(1, (d - along[segment - 1]) / (along[segment] - along[segment - 1] || 1)));
+                heights[k] = this.landHeight(ax + (bx - ax) * f, az + (bz - az) * f);
+            }
+            // ...smoothed along the street (ends kept where they are, so
+            // streets that meet are at the same height)
+            for (let pass = 0; pass < 3; pass++) {
+                const next = new Float32Array(heights);
+                for (let k = 1; k < count - 1; k++) {
+                    const reach = Math.min(3, k, count - 1 - k);
+                    let sum = 0;
+                    for (let j = -reach; j <= reach; j++) sum += heights[k + j];
+                    next[k] = sum / (2 * reach + 1);
+                }
+                heights = next;
+            }
+            const id = this.streetLines.length;
+            const half = street.width / 2;
+            this.streetLines.push({ points, along, heights, half });
+            const reach = half + STREET_LEVEL_EDGE + STREET_BANK;
+            for (let i = 1; i < points.length; i++) {
+                const [ax, az] = points[i - 1], [bx, bz] = points[i];
+                for (let cz = Math.floor((Math.min(az, bz) - reach) / STREET_CELL); cz <= Math.floor((Math.max(az, bz) + reach) / STREET_CELL); cz++) {
+                    for (let cx = Math.floor((Math.min(ax, bx) - reach) / STREET_CELL); cx <= Math.floor((Math.max(ax, bx) + reach) / STREET_CELL); cx++) {
+                        const key = this.cellKey(cx, cz);
+                        const list = this.streetCells.get(key);
+                        if (list) list.push(id * 65536 + i); else this.streetCells.set(key, [id * 65536 + i]);
+                    }
+                }
+            }
+        }
+    }
+
+    private levelStreet(x: number, z: number, h: number): number {
+        if (this.streetCells.size === 0) return h;
+        const list = this.streetCells.get(this.cellKey(Math.floor(x / STREET_CELL), Math.floor(z / STREET_CELL)));
+        if (!list) return h;
+        let sum = 0, weights = 0, strongest = 0;
+        for (const code of list) {
+            const line = this.streetLines[Math.floor(code / 65536)];
+            const i = code % 65536;
+            const [ax, az] = line.points[i - 1], [bx, bz] = line.points[i];
+            const dx = bx - ax, dz = bz - az, length2 = dx * dx + dz * dz;
+            if (length2 < 1e-6) continue;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
+            const distance = Math.hypot(x - ax - dx * t, z - az - dz * t);
+            const outside = distance - line.half - STREET_LEVEL_EDGE;
+            if (outside >= STREET_BANK) continue;
+            const weight = outside <= 0 ? 1 : 1 - smoothStep(outside / STREET_BANK);
+            const d = (line.along[i - 1] + t * Math.sqrt(length2)) / STREET_STEP;
+            const k = Math.min(line.heights.length - 2, Math.floor(d)), f = Math.min(1, d - k);
+            const middle = line.heights[k] + (line.heights[k + 1] - line.heights[k]) * f;
+            // (where streets overlap, the nearer one counts more)
+            const share = weight * weight + 1e-4;
+            sum += share * middle;
+            weights += share;
+            strongest = Math.max(strongest, weight);
+        }
+        return weights > 0 ? h + (sum / weights - h) * strongest : h;
+    }
+
     groomedAmount(x: number, z: number): number {
         const g = this.terrain;
         const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
@@ -512,7 +645,7 @@ export class ResortGround {
     // The land: satellite heights plus erosion (what the terrain shows)
     landHeight(x: number, z: number): number {
         const base = this.baseHeight(x, z);
-        return this.bench(x, z, base) + this.erosion(x, z);
+        return this.levelStreet(x, z, this.bench(x, z, base) + this.erosion(x, z));
     }
 
     // How steep the satellite heights are (rise per metre east, south),

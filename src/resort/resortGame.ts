@@ -55,6 +55,7 @@ export function createResortWorld(slug: string): World {
     let properties: ResortProperties;
     let taxis: ResortTaxis;
     let jobs: ResortJobs;
+    let villageName = 'The';
 
     return {
         async build(onProgress) {
@@ -62,11 +63,14 @@ export function createResortWorld(slug: string): World {
             onProgress('Grooming the pistes');
             await nextFrame();
             ground = new ResortGround(resort);
+            villageName = resort.name.split(/\s[–-]\s/)[0];
             ground.register();
             // The village: its streets and the trodden snow between its
             // houses (before the terrain is built, so there are no drifts)
             village = await loadVillage(slug);
             markVillageSnow(ground, village);
+            // (the streets cut level into the hillside, before the terrain is built)
+            ground.levelStreets(village.streets.filter(s => nearHouses(ground, s.points)));
 
             onProgress('Building the mountains');
             await nextFrame();
@@ -78,7 +82,7 @@ export function createResortWorld(slug: string): World {
             // you ski down (mostly facing north) are lit from the side,
             // which shows their shape (set before the sky is painted)
             sun.setEulerAngles(62, -45, 0);
-            setWorldScale(0.45);
+            setWorldScale(0.33);   // (clear, dry high-altitude air)
             onProgress('Planting the forests');
             await nextFrame();
             forest = new ResortForest(ground);
@@ -184,7 +188,8 @@ export function createResortWorld(slug: string): World {
         },
 
         // The street you're on (shown instead of OFF-PISTE in the village)
-        placeAt: (x, z) => streets.index.nameAt(x, z),
+        // (and between the houses, the village's name)
+        placeAt: (x, z) => streets.index.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
 
         mapOpen: () => map.isOpen(),
         updateMap: dt => map.update(dt),

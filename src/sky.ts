@@ -48,6 +48,8 @@ export const CLEAR_SKY: SkyLook = {
     overcast: 0
 };
 
+// How much of the light in the shade comes from the sunlit mountains round about
+const BOUNCE_LIGHT = 0.45;
 const SUN_GLOW: RGB = [1.0, 0.90, 0.72];
 const cloudNoise = new SimplexNoise(7311);
 const cloudDetail = new SimplexNoise(9157);
@@ -156,7 +158,17 @@ function buildCubemap(sunDir: pc.Vec3, withSunDisc: boolean, look: SkyLook, size
                 const v = ((y + 0.5) / size) * 2 - 1;
                 const [fx, fy, fz] = faceDirection(face, u, v);
                 const length = Math.hypot(fx, fy, fz);
-                const [r, g, b] = skyRadiance(fx / length, fy / length, fz / length, sunDir, withSunDisc, look);
+                let [r, g, b] = skyRadiance(fx / length, fy / length, fz / length, sunDir, withSunDisc, look);
+                if (!withSunDisc && fy > 0) {
+                    // (lighting only) In the mountains, shade isn't lit by
+                    // the deep blue overhead alone: sunlit peaks and
+                    // snowfields all round bounce a lot of pale light in,
+                    // so shaded snow is a soft blue-grey, not navy
+                    const bounce = BOUNCE_LIGHT * (1 - (fy / length) * 0.5);
+                    r += (look.horizon[0] * 1.15 - r) * bounce;
+                    g += (look.horizon[1] * 1.1 - g) * bounce;
+                    b += (look.horizon[2] - b) * bounce;
+                }
                 const i = (y * size + x) * 4;
                 pixels[i] = toHalf(r);
                 pixels[i + 1] = toHalf(g);

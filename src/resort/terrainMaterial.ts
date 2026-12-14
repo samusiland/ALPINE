@@ -91,6 +91,18 @@ void getAlbedo() {
     float dusting = ledge * smoothstep(0.62, 0.3, rockFar.a * 0.6 + rockVast.a * 0.4 + (1.0 - ledge) * 0.25);
     rockColor = mix(rockColor, snow * 0.92, dusting * 0.85);
 
+    // High, steep faces (the Matterhorn's above all): the rock is in
+    // layers, and snow clings in thin bands along every ledge, with
+    // streaks running down the gullies. (Far away, where a band would
+    // be thinner than a pixel, it becomes an even grey-white mix)
+    float steepRock = smoothstep(0.8, 0.4, n.y) * smoothstep(0.08, 0.3, n.y) * smoothstep(2500.0, 3100.0, vPositionW.y);
+    float strata = vPositionW.y / 26.0 + rockVast.a * 2.5 + rockFar.a * 0.8;
+    float bandWidth = fwidth(strata);
+    float band = smoothstep(0.84 - bandWidth, 0.84 + bandWidth, fract(strata));
+    band = mix(band, 0.16, smoothstep(0.15, 0.5, bandWidth));
+    float gully = smoothstep(0.55, 0.75, rockVast.a) * 0.6;
+    rockColor = mix(rockColor, snow * 0.88, clamp(band + gully * (1.0 - band), 0.0, 1.0) * steepRock * 0.85);
+
     dAlbedo = material_diffuse.rgb * mix(snow, rockColor, tRock);
 
     // Snow on a forest floor lies in the trees' shade (close by, the

@@ -90,11 +90,14 @@ class VillageMesh {
         else this.indices.push(first, first + 1, first + 2);
     }
 
-    toMesh(): pc.Mesh {
+    // (`tangents`: for a material with relief, which needs to know which
+    // way along the wall its picture runs)
+    toMesh(tangents = false): pc.Mesh {
         const mesh = new pc.Mesh(app.graphicsDevice);
         mesh.setPositions(this.positions);
         mesh.setNormals(this.normals);
         mesh.setUvs(0, this.uvs);
+        if (tangents) mesh.setVertexStream(pc.SEMANTIC_TANGENT, pc.calculateTangents(this.positions, this.normals, this.uvs, this.indices), 4);
         mesh.setColors32(this.colors);
         mesh.setIndices(this.indices);
         mesh.update();
@@ -214,11 +217,17 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
     for (const style of Object.keys(textures.diffuse) as FacadeStyle[]) {
         make(style, m => {
             m.diffuseMap = textures.diffuse[style];
+            // relief (stones, logs, set-back windows) and shine (glass
+            // reflects the sky, walls stay matte)
+            m.normalMap = textures.normal[style];
+            m.bumpiness = 1;
+            m.glossMap = textures.gloss[style];
+            m.glossMapChannel = 'r';
+            m.gloss = 1;
             if (style === 'shop') {
                 m.emissiveMap = textures.glow;
                 m.emissive = new pc.Color(1, 1, 1);
                 m.emissiveIntensity = 0.55;
-                m.gloss = 0.45;
             }
         });
     }
@@ -263,7 +272,7 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
             if (!mesh.indices.length) continue;
             const entity = new pc.Entity('Village square');
             entity.addComponent('render', {
-                meshInstances: [new pc.MeshInstance(mesh.toMesh(), materials.get(key)!)],
+                meshInstances: [new pc.MeshInstance(mesh.toMesh(!!materials.get(key)!.normalMap), materials.get(key)!)],
                 castShadows: key !== 'sign' && key !== 'ice',
                 receiveShadows: true
             });

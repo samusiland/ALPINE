@@ -26,6 +26,8 @@ export type FacadeStyle = 'logs' | 'boards' | 'plaster' | 'stone' | 'shop' | 'ba
 
 export interface FacadeTextures {
     diffuse: Record<FacadeStyle, pc.Texture>;
+    normal: Record<FacadeStyle, pc.Texture>;      // the wall's relief (stones, logs, deep windows)
+    gloss: Record<FacadeStyle, pc.Texture>;       // shiny glass, matte walls
     glow: pc.Texture;                 // the shop windows' light (black elsewhere)
 }
 
@@ -59,6 +61,16 @@ function toTexture(source: HTMLCanvasElement, name: string): pc.Texture {
 }
 
 const rgb = (r: number, g: number, b: number, a = 1) => `rgba(${r | 0}, ${g | 0}, ${b | 0}, ${a})`;
+
+// While a wall picture is painted, two more are painted alongside it:
+//   relief – how far each spot stands out (light = out, dark = in), for
+//            the parts where the colour alone would get it wrong (pale
+//            mortar is sunk between darker stones; glass is set back)
+//   shine  – how glossy it is: glass reflects the sky, walls are matte
+// Elsewhere the relief comes from the brightness of the picture itself.
+let relief: CanvasRenderingContext2D | null = null;
+let shine: CanvasRenderingContext2D | null = null;
+const GLASS_SHINE = 'rgb(235, 235, 235)';
 const M = TILE / 3;                    // pixels per metre (across)
 const MV = TILE / 2.9;                 // pixels per metre (up)
 
@@ -150,32 +162,87 @@ function paintPlaster(ctx: CanvasRenderingContext2D, width: number, random: () =
     ctx.fillRect(0, TILE - 7, width, 7);
 }
 
-// Rubble stone: irregular grey-brown stones in pale mortar
+// Rubble stone: Zermatt's grey gneiss and greenish schist, laid in
+// rough courses with pale lime mortar between
 function paintStone(ctx: CanvasRenderingContext2D, width: number, random: () => number) {
-    ctx.fillStyle = rgb(170, 164, 150);
+    ctx.fillStyle = rgb(168, 162, 150);
     ctx.fillRect(0, 0, width, TILE);
-    let y = 0;
+    // (the mortar is sunk between the stones)
+    if (relief) { relief.fillStyle = rgb(40, 40, 40); relief.fillRect(0, 0, width, TILE); }
+    for (let k = 0; k < width * 2; k++) {
+        ctx.fillStyle = `rgba(90, 85, 75, ${0.1 + random() * 0.15})`;
+        ctx.fillRect(random() * width, random() * TILE, 1 + random() * 2, 1 + random() * 2);
+    }
+    let y = -random() * 6;
     while (y < TILE) {
-        const rowH = 14 + random() * 16;
+        const rowH = 9 + random() * 12;
         let x = -random() * 20;
         while (x < width) {
-            const w = 18 + random() * 34;
-            const g = 85 + random() * 60;
-            const tint = random();
-            ctx.fillStyle = rgb(g + tint * 15, g + tint * 8, g - tint * 6);
-            ctx.beginPath();
-            const r = 3 + random() * 4;
-            ctx.roundRect(x + 2, y + 2, w - 3, rowH - 3, r);
-            ctx.fill();
-            // lit top edge, shadowed bottom edge
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-            ctx.fillRect(x + 4, y + 2, w - 8, 2);
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-            ctx.fillRect(x + 4, y + rowH - 3, w - 8, 2);
+            const w = 12 + random() * 26;
+            // each stone a little different: grey, brownish or greenish
+            const g = 82 + random() * 70;
+            const kind = random();
+            const [r, gg, b] = kind < 0.6 ? [g, g * 0.99, g * 0.96] : kind < 0.85 ? [g * 1.06, g * 0.99, g * 0.9] : [g * 0.96, g * 0.99, g * 0.94];
+            // an irregular outline: a polygon with wobbly corners
+            const inset = 1.5;
+            const h = rowH * (0.75 + random() * 0.3);
+            const top = y + (rowH - h) / 2;
+            const pts: [number, number][] = [
+                [x + inset + random() * 3, top + random() * 2],
+                [x + w * (0.3 + random() * 0.4), top - random() * 1.5],
+                [x + w - inset - random() * 3, top + random() * 2.5],
+                [x + w - inset + random() * 1.5, top + h * (0.4 + random() * 0.3)],
+                [x + w - inset - random() * 3, top + h - random() * 2],
+                [x + w * (0.3 + random() * 0.4), top + h + random() * 1.5],
+                [x + inset + random() * 3, top + h - random() * 2.5],
+                [x + inset - random() * 1.5, top + h * (0.4 + random() * 0.3)]
+            ];
+            const path = new Path2D();
+            pts.forEach(([px, py], i) => i ? path.lineTo(px, py) : path.moveTo(px, py));
+            path.closePath();
+            const grad = ctx.createLinearGradient(0, top, 0, top + h);
+            grad.addColorStop(0, rgb(r * 1.12, gg * 1.12, b * 1.12));
+            grad.addColorStop(0.6, rgb(r, gg, b));
+            grad.addColorStop(1, rgb(r * 0.78, gg * 0.78, b * 0.78));
+            ctx.fillStyle = grad;
+            ctx.fill(path);
+            // grain and speckles in the stone
+            ctx.save();
+            ctx.clip(path);
+            for (let k = 0; k < w * h / 18; k++) {
+                ctx.fillStyle = random() < 0.5 ? `rgba(0, 0, 0, ${0.06 + random() * 0.1})` : `rgba(255, 255, 255, ${0.04 + random() * 0.08})`;
+                ctx.fillRect(x + random() * w, top + random() * h, 1 + random() * 2, 1);
+            }
+            ctx.restore();
+            if (relief) {
+                // (rounded: highest in the middle of the stone)
+                const bump = relief.createRadialGradient(x + w / 2, top + h / 2, 1, x + w / 2, top + h / 2, Math.max(w, h) * 0.6);
+                bump.addColorStop(0, rgb(235, 235, 235));
+                bump.addColorStop(1, rgb(150, 150, 150));
+                relief.fillStyle = bump;
+                relief.fill(path);
+            }
             x += w;
         }
         y += rowH;
     }
+}
+
+// Weather on a wall: faint blotches, darker low down where the snow and
+// rain splash, and pale streaks under the eaves
+function weather(ctx: CanvasRenderingContext2D, width: number, random: () => number, amount: number) {
+    for (let k = 0; k < width / 12; k++) {
+        const dark = random() < 0.6;
+        ctx.fillStyle = dark ? `rgba(40, 32, 25, ${0.04 * amount})` : `rgba(255, 250, 240, ${0.04 * amount})`;
+        ctx.beginPath();
+        ctx.ellipse(random() * width, random() * TILE, 10 + random() * 40, 6 + random() * 25, 0, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    const splash = ctx.createLinearGradient(0, TILE * 0.75, 0, TILE);
+    splash.addColorStop(0, 'rgba(30, 25, 20, 0)');
+    splash.addColorStop(1, `rgba(30, 25, 20, ${0.12 * amount})`);
+    ctx.fillStyle = splash;
+    ctx.fillRect(0, TILE * 0.75, width, TILE * 0.25);
 }
 
 // ---------- WINDOWS AND DOORS ----------
@@ -183,10 +250,13 @@ function paintStone(ctx: CanvasRenderingContext2D, width: number, random: () => 
 // Glass: the sky reflected at the top, darker room behind, sometimes a
 // curtain or a lamp inside
 function paintGlass(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, random: () => number) {
+    if (relief) { relief.fillStyle = rgb(10, 10, 10); relief.fillRect(x, y, w, h); }
+    if (shine) { shine.fillStyle = GLASS_SHINE; shine.fillRect(x, y, w, h); }
+    // (darker than before: the real sky is reflected in it now)
     const glass = ctx.createLinearGradient(x, y, x + w * 0.3, y + h);
-    glass.addColorStop(0, rgb(120, 140, 165));
-    glass.addColorStop(0.45, rgb(52, 62, 78));
-    glass.addColorStop(1, rgb(22, 24, 30));
+    glass.addColorStop(0, rgb(70, 82, 98));
+    glass.addColorStop(0.45, rgb(34, 40, 50));
+    glass.addColorStop(1, rgb(16, 18, 22));
     ctx.fillStyle = glass;
     ctx.fillRect(x, y, w, h);
     if (random() < 0.5) {
@@ -218,12 +288,34 @@ function paintWindow(ctx: CanvasRenderingContext2D, cx: number, sill: number, w:
     ctx.fillRect(x - f * 1.4, y - f * 1.4, pw + f * 2.8, ph + f * 2.8);
     ctx.fillStyle = frame;
     ctx.fillRect(x - f, y - f, pw + f * 2, ph + f * 2);
+    if (relief) {
+        relief.fillStyle = rgb(60, 60, 60);
+        relief.fillRect(x - f * 1.4, y - f * 1.4, pw + f * 2.8, ph + f * 2.8);
+        relief.fillStyle = rgb(110, 110, 110);
+        relief.fillRect(x - f, y - f, pw + f * 2, ph + f * 2);
+    }
     paintGlass(ctx, x + f * 0.4, y + f * 0.4, pw - f * 0.8, ph - f * 0.8, random);
     // glazing bars: the two casements and their panes
     ctx.fillStyle = frame;
     ctx.fillRect(cx - f * 0.6, y, f * 1.2, ph);
     const panes = options.panes ?? 3;
     for (let k = 1; k < panes; k++) ctx.fillRect(x, y + (ph * k) / panes - f * 0.3, pw, f * 0.6);
+    if (relief) {
+        relief.fillStyle = rgb(90, 90, 90);
+        relief.fillRect(cx - f * 0.6, y, f * 1.2, ph);
+        for (let k = 1; k < panes; k++) relief.fillRect(x, y + (ph * k) / panes - f * 0.3, pw, f * 0.6);
+    }
+    if (shine) {
+        shine.fillStyle = rgb(60, 60, 60);
+        shine.fillRect(cx - f * 0.6, y, f * 1.2, ph);
+        for (let k = 1; k < panes; k++) shine.fillRect(x, y + (ph * k) / panes - f * 0.3, pw, f * 0.6);
+    }
+    // a faint rain streak under the sill
+    const streak = ctx.createLinearGradient(0, y + ph + f * 2, 0, y + ph + f * 2 + 0.7 * MV);
+    streak.addColorStop(0, 'rgba(40, 34, 28, 0.12)');
+    streak.addColorStop(1, 'rgba(40, 34, 28, 0)');
+    ctx.fillStyle = streak;
+    ctx.fillRect(x + pw * 0.1, y + ph + f * 2, pw * 0.8, 0.7 * MV);
     // sill: a lit top edge
     ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
     ctx.fillRect(x - f * 1.6, y + ph + f, pw + f * 3.2, f * 0.6);
@@ -268,6 +360,7 @@ function paintDoor(ctx: CanvasRenderingContext2D, cx: number, w: number, color: 
     ctx.fillRect(x - 6, y - 6, pw + 12, ph + 6);
     ctx.fillStyle = rgb(color[0], color[1], color[2]);
     ctx.fillRect(x, y, pw, ph);
+    if (relief) { relief.fillStyle = rgb(70, 70, 70); relief.fillRect(x, y, pw, ph); }
     // panels
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
     ctx.lineWidth = 2;
@@ -283,6 +376,7 @@ function paintDoor(ctx: CanvasRenderingContext2D, cx: number, w: number, color: 
 function logsFacade(random: () => number) {
     const { c, ctx } = canvas(TILE * FACADE_BAYS, TILE);
     paintLogs(ctx, c.width, [92, 62, 42], random);
+    weather(ctx, c.width, random, 1);
     // a small window in most bays (old chalets have few, small windows)
     const frame = rgb(238, 234, 226);
     paintWindow(ctx, TILE * 0.5, 0.85, 0.66, 1.0, frame, random, { box: true });
@@ -295,6 +389,7 @@ function logsFacade(random: () => number) {
 function boardsFacade(random: () => number) {
     const { c, ctx } = canvas(TILE * FACADE_BAYS, TILE);
     paintBoards(ctx, c.width, [158, 108, 70], random);
+    weather(ctx, c.width, random, 0.8);
     const frame = rgb(70, 48, 32);
     paintWindow(ctx, TILE * 0.5, 0.8, 1.1, 1.35, frame, random, { panes: 2 });
     // a glazed balcony door
@@ -307,6 +402,7 @@ function boardsFacade(random: () => number) {
 function plasterFacade(random: () => number) {
     const { c, ctx } = canvas(TILE * FACADE_BAYS, TILE);
     paintPlaster(ctx, c.width, random);
+    weather(ctx, c.width, random, 0.7);
     const frame = rgb(96, 64, 40);
     const shutters = rgb(104, 70, 44);
     paintWindow(ctx, TILE * 0.5, 0.8, 0.8, 1.35, frame, random, { shutters });
@@ -319,6 +415,7 @@ function plasterFacade(random: () => number) {
 function stoneFacade(random: () => number) {
     const { c, ctx } = canvas(TILE * FACADE_BAYS, TILE);
     paintStone(ctx, c.width, random);
+    weather(ctx, c.width, random, 1.2);
     const frame = rgb(225, 222, 214);
     paintWindow(ctx, TILE * 0.5, 1.0, 0.55, 0.8, frame, random, { panes: 2 });
     paintDoor(ctx, TILE * 2.5, 1.0, [86, 56, 34], random);
@@ -400,6 +497,13 @@ function shopFacade(random: () => number) {
         // the glow: just the glass
         glow.ctx.fillStyle = rgb(255, 196, 130);
         glow.ctx.fillRect(x0, top, w, h);
+        if (relief) {
+            relief.fillStyle = rgb(110, 110, 110);
+            relief.fillRect(x0 - 5, top - 5, w + 10, h + 10 + 0.3 * MV);
+            relief.fillStyle = rgb(20, 20, 20);
+            relief.fillRect(x0, top, w, h);
+        }
+        if (shine) { shine.fillStyle = GLASS_SHINE; shine.fillRect(x0, top, w, h); }
     }
     return { c, glow: glow.c };
 }
@@ -449,21 +553,85 @@ function churchFacade(random: () => number) {
     return c;
 }
 
+// How deep the relief looks, per style
+const RELIEF: Record<FacadeStyle, number> = { logs: 3, boards: 1.6, plaster: 1.2, stone: 4, shop: 2.5, barn: 3.5, church: 1.5 };
+// How glossy the wall itself is (0..255)
+const WALL_SHINE: Record<FacadeStyle, number> = { logs: 30, boards: 45, plaster: 40, stone: 35, shop: 45, barn: 20, church: 40 };
+
 export function createFacadeTextures(): FacadeTextures {
     const random = seeded(77);
-    const shop = shopFacade(random);
-    return {
-        diffuse: {
-            logs: toTexture(logsFacade(random), 'Wall logs'),
-            boards: toTexture(boardsFacade(random), 'Wall boards'),
-            plaster: toTexture(plasterFacade(random), 'Wall plaster'),
-            stone: toTexture(stoneFacade(random), 'Wall stone'),
-            shop: toTexture(shop.c, 'Wall shop'),
-            barn: toTexture(barnFacade(random), 'Wall barn'),
-            church: toTexture(churchFacade(random), 'Wall church')
-        },
-        glow: toTexture(shop.glow, 'Shop light')
-    };
+    const diffuse = {} as Record<FacadeStyle, pc.Texture>;
+    const normal = {} as Record<FacadeStyle, pc.Texture>;
+    const gloss = {} as Record<FacadeStyle, pc.Texture>;
+    let glow: pc.Texture | null = null;
+    const painters: [FacadeStyle, () => HTMLCanvasElement][] = [
+        ['shop', () => { const shop = shopFacade(random); glow = toTexture(shop.glow, 'Shop light'); return shop.c; }],
+        ['logs', () => logsFacade(random)],
+        ['boards', () => boardsFacade(random)],
+        ['plaster', () => plasterFacade(random)],
+        ['stone', () => stoneFacade(random)],
+        ['barn', () => barnFacade(random)],
+        ['church', () => churchFacade(random)]
+    ];
+    for (const [style, paint] of painters) {
+        const r = canvas(TILE * FACADE_BAYS, TILE), g = canvas(TILE * FACADE_BAYS, TILE);
+        g.ctx.fillStyle = rgb(WALL_SHINE[style], WALL_SHINE[style], WALL_SHINE[style]);
+        g.ctx.fillRect(0, 0, g.c.width, TILE);
+        relief = r.ctx;
+        shine = g.ctx;
+        const picture = paint();
+        relief = shine = null;
+        diffuse[style] = toTexture(picture, `Wall ${style}`);
+        normal[style] = toNormalTexture(picture, r.c, RELIEF[style], `Wall ${style} relief`);
+        gloss[style] = toTexture(g.c, `Wall ${style} gloss`);
+    }
+    return { diffuse, normal, gloss, glow: glow! };
+}
+
+// The relief as a normal map: where the relief picture was painted it
+// is used, elsewhere the brightness of the wall picture (lit tops of
+// logs stand out, dark gaps sink in), softened a little
+function toNormalTexture(picture: HTMLCanvasElement, reliefCanvas: HTMLCanvasElement, strength: number, name: string): pc.Texture {
+    const width = picture.width, height = picture.height;
+    const colour = picture.getContext('2d')!.getImageData(0, 0, width, height).data;
+    const painted = reliefCanvas.getContext('2d')!.getImageData(0, 0, width, height).data;
+    const raw = new Float32Array(width * height);
+    for (let i = 0; i < width * height; i++) {
+        const a = painted[i * 4 + 3] / 255;
+        const lum = (colour[i * 4] * 0.3 + colour[i * 4 + 1] * 0.55 + colour[i * 4 + 2] * 0.15) / 255;
+        raw[i] = painted[i * 4] / 255 * a + lum * (1 - a);
+    }
+    // (a small blur: soft edges look like rounded stone and wood)
+    const h = new Float32Array(raw.length);
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            let sum = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+                const yy = Math.min(height - 1, Math.max(0, y + dy));
+                for (let dx = -1; dx <= 1; dx++) sum += raw[yy * width + (x + dx + width) % width];
+            }
+            h[y * width + x] = sum / 9;
+        }
+    }
+    const out = canvas(width, height);
+    const image = out.ctx.createImageData(width, height);
+    const px = image.data;
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            const left = h[y * width + (x - 1 + width) % width], right = h[y * width + (x + 1) % width];
+            const up = h[((y - 1 + height) % height) * width + x], down = h[((y + 1) % height) * width + x];
+            let nx = (left - right) * strength, ny = (down - up) * strength, nz = 1;
+            const length = Math.hypot(nx, ny, nz);
+            nx /= length; ny /= length; nz /= length;
+            const i = (y * width + x) * 4;
+            px[i] = (nx * 0.5 + 0.5) * 255;
+            px[i + 1] = (ny * 0.5 + 0.5) * 255;
+            px[i + 2] = (nz * 0.5 + 0.5) * 255;
+            px[i + 3] = 255;
+        }
+    }
+    out.ctx.putImageData(image, 0, 0);
+    return toTexture(out.c, name);
 }
 
 // ---------- SIGNS ----------
