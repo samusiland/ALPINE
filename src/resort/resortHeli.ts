@@ -7,6 +7,7 @@ import { skier, stowSkis } from '../skier';
 import { snapCamera } from '../camera';
 import { career, earn, formatChf, spend } from '../career';
 import { registerHeli, heliPrice, type HeliRow } from '../heli';
+import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
 import { findTreeCollision } from '../world/obstacles';
 import { toLocal } from './geo.ts';
 import { createHelicopter, createHelipad, spinRotors, ROTOR_RADIUS, type Helicopter } from './helicopter.ts';
@@ -85,6 +86,7 @@ export class ResortHeli {
     private call = false;
     private boardWas = false;
     private skipWas = false;
+    private guide = 0;              // seconds the guide's warning still shows
 
     constructor(ground: ResortGround, macro: MacroMaps, keepsClear: (x: number, z: number) => boolean) {
         this.ground = ground;
@@ -259,6 +261,12 @@ export class ResortHeli {
         return '';
     }
 
+    // Where the rescue helicopter brings you (beside the heliport, on foot)
+    rescueSpot(): { x: number; z: number; heading: number } {
+        const h = this.pad.heading * Math.PI / 180;
+        return { x: this.pad.x + Math.sin(h) * 14, z: this.pad.z + Math.cos(h) * 14, heading: this.pad.heading };
+    }
+
     // For the map: where to go (the helicopter waiting for you), or where you're going
     mapTarget(): { x: number; z: number } | null {
         if (this.phase === 'starting' || this.phase === 'toPickup' || this.phase === 'waiting') return this.pickup;
@@ -359,6 +367,10 @@ export class ResortHeli {
                 break;
         }
         this.updateRun();
+        if (this.guide > 0) {
+            this.guide -= dt;
+            if (this.guide <= 0) this.setHint('');
+        }
     }
 
     private setHint(text: string) {
@@ -519,10 +531,16 @@ export class ResortHeli {
         stowSkis(false);
         snapCamera();
         showTrick(`${drop.name.toUpperCase()} · ${drop.vertical} M OF POWDER BELOW YOU`, 4);
+        // the guide's word before you go
+        const danger = avalancheDanger();
+        const advice = danger >= 4 ? 'STAY OFF THE STEEPEST SLOPES, NO BIG JUMPS'
+            : danger === 3 ? 'KEEP AWAY FROM THE STEEP FACES WHERE YOU CAN'
+                : 'GOOD SNOW TODAY. STILL: IF IT SLIDES, SKI OUT TO THE SIDE';
+        this.guide = 7;
+        this.setHint(`GUIDE: AVALANCHE DANGER ${dangerLabel(danger)} · ${advice}${hasKit() ? '' : ' · AND YOU HAVE NO TRANSCEIVER!'}`);
         this.run = { name: drop.name, top: player.y, vertical: drop.vertical };
         this.phase = 'dropping';
         this.waited = 0;
-        this.setHint('');
     }
 
     // The run: ski (most of) it to the bottom for reputation

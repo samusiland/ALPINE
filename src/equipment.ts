@@ -1,4 +1,5 @@
 import { career, formatChf, levelOf, saveCareer, spend } from './career';
+import { avalancheHtml } from './avalanche';
 
 // --------------------------------------------------
 // EQUIPMENT
@@ -207,7 +208,8 @@ export function shopPageHtml(shopName: string, message = ''): string {
             <div class="menu-heading">SKI SERVICE · WAX</div>
             <div class="career-help">${currentWax}</div>
             ${waxRows}
-        </div>`;
+        </div>
+        ${avalancheHtml('shop')}`;
 }
 
 // For the career page: what you ski on

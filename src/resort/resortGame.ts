@@ -28,6 +28,7 @@ import { ResortRaces } from './resortRaces.ts';
 import { ResortShops } from './resortShops.ts';
 import { ResortProperties } from './resortProperties.ts';
 import { ResortHeli } from './resortHeli.ts';
+import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortTaxis } from './resortTaxis.ts';
 import { ResortJobs } from './resortJobs.ts';
 
@@ -57,6 +58,7 @@ export function createResortWorld(slug: string): World {
     let properties: ResortProperties;
     let taxis: ResortTaxis;
     let heli: ResortHeli;
+    let avalanche: ResortAvalanche;
     let jobs: ResortJobs;
     let villageName = 'The';
 
@@ -174,6 +176,7 @@ export function createResortWorld(slug: string): World {
             });
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
             map.setJob(() => jobs.mapTarget() ?? heli.mapTarget());
+            avalanche = new ResortAvalanche(ground, () => heli.rescueSpot());
         },
 
         // (the lifts run first: they move you while you ride them)
@@ -191,6 +194,7 @@ export function createResortWorld(slug: string): World {
             skiers.update(dt);
             jobs.update(dt, races.active);
             heli.update(dt, races.active);
+            avalanche.update(dt, races.active);
             races.update(dt);
             shops.update(races.active);
             properties.update(dt, races.active);
@@ -211,7 +215,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

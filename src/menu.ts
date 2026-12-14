@@ -4,6 +4,7 @@ import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { bookTaxi, taxiPageHtml } from './taxi';
 import { bookHeli, heliPageHtml } from './heli';
+import { buyKit } from './avalanche';
 import { jobsPageHtml, quitJob, takeJob } from './jobs';
 import { sun } from './engine';
 import { clearKeys } from './input';
@@ -550,6 +551,8 @@ export function initMenu(onRestart: () => void) {
             if (message) showPage(menu, 'taxi', message);
             else setMenuOpen(menu, false);
         }
+        if (action === 'kit-shop') showPage(menu, 'shop', buyKit());
+        if (action === 'kit-heli') showPage(menu, 'heli', buyKit());
         if (action === 'heli-go') {
             const message = bookHeli(target.closest<HTMLElement>('[data-heli]')?.dataset.heli ?? '');
             if (message) showPage(menu, 'heli', message);

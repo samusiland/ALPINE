@@ -1,4 +1,5 @@
 import { career, formatChf } from './career';
+import { avalancheHtml } from './avalanche';
 
 // --------------------------------------------------
 // HELI-SKIING
@@ -65,5 +66,6 @@ export function heliPageHtml(message = ''): string {
         </div>
         ${note ? `<div class="shop-message">${escape(note)}</div>` : ''}
         ${problem ? '' : `<div class="shop-item-description">The helicopter lands near you. You pay when you get in. Off-piste, far from the lifts: ski it all the way down for reputation.</div>`}
-        ${rows.length ? `<div class="menu-section"><div class="menu-heading">DROPS</div>${items}</div>` : ''}`;
+        ${rows.length ? `<div class="menu-section"><div class="menu-heading">DROPS</div>${items}</div>` : ''}
+        ${avalancheHtml('heli')}`;
 }

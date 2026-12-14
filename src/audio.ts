@@ -54,6 +54,8 @@ let rockRumble: Loop;  // a body tumbling down the rocks
 let spray: Loop;       // snow sprayed into the air while skidding
 let grind: Loop;       // sliding on a rail or box (snowpark)
 let motor: Loop;       // the moving carpet's motor
+let avalancheRoar: Loop;      // a slide: the deep roar of the snow
+let avalancheHiss: Loop;      // ...and the hiss of its powder cloud
 
 // ---------- BUILDING BLOCKS ----------
 
@@ -170,6 +172,8 @@ function startAudio() {
     spray = makeLoop(whiteNoise, 'highpass', 4500, 0.7);
     grind = makeLoop(whiteNoise, 'bandpass', 3600, 9);
     motor = makeLoop(brownNoise, 'lowpass', 160);
+    avalancheRoar = makeLoop(brownNoise, 'lowpass', 90, 1.4);
+    avalancheHiss = makeLoop(brownNoise, 'bandpass', 700, 0.6);
 
     // Rails also ring a little: a few metal "tones" under the grind
     for (const tone of [523, 1347, 2210, 3170]) {
@@ -288,6 +292,28 @@ export function playTrickChime(sketchy: boolean) {
         oscillator.start(start);
         oscillator.stop(start + 0.65);
     });
+}
+
+// ---- Avalanches ----
+
+// The snowpack collapsing under you: a deep, muffled "whumpf", then a
+// sharp crack as the slab breaks away above
+export function playWhumpf() {
+    if (!context) return;
+    thump(0.6, 70, 0.6);
+    burst({ volume: 0.35, seconds: 0.5, frequency: 160, brown: true, attack: 0.02 });
+    burst({ volume: 0.3, seconds: 0.18, frequency: 2600, type: 'bandpass', q: 1.2, delay: 0.35 });
+    burst({ volume: 0.2, seconds: 0.6, frequency: 900, sweepTo: 250, type: 'bandpass', q: 0.8, delay: 0.4 });
+}
+
+// A slide on its way: 0 silent .. 1 right on top of you; pan -1 left .. 1 right
+export function setAvalancheSound(loudness: number, panning: number) {
+    if (!context) return;
+    const l = clamp(loudness, 0, 1);
+    glideTo(avalancheRoar.gain.gain, 0.9 * l, 0.2);
+    glideTo(avalancheHiss.gain.gain, 0.25 * l * l, 0.2);
+    glideTo(avalancheRoar.pan.pan, clamp(panning, -1, 1) * 0.6, 0.2);
+    glideTo(avalancheHiss.pan.pan, clamp(panning, -1, 1) * 0.6, 0.2);
 }
 
 // ---- Skiing events ----
