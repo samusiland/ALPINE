@@ -6,11 +6,12 @@ import { showHint, showTrick, setRideControls } from '../hud';
 import { skier, stowSkis } from '../skier';
 import { snapCamera } from '../camera';
 import { career, earn, formatChf, spend } from '../career';
-import { registerHeli, heliPrice, type HeliRow } from '../heli';
+import { registerHeli, heliPrice, RENT_ID, RENT_PER_MINUTE, RENT_PRICE, type HeliRow } from '../heli';
 import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
 import { setHeliSound } from '../audio';
 import { cameraEntity } from '../engine';
 import { findTreeCollision } from '../world/obstacles';
+import { noSnowAt } from '../world/ground';
 import { app } from '../engine';
 import { MeshBuilder } from '../meshBuilder';
 import { toLocal } from './geo.ts';
@@ -31,7 +32,7 @@ import type { ResortGround } from './resortGround.ts';
 // --------------------------------------------------
 
 const HELIPORT = { lat: 46.0286, lon: 7.7531 };   // Zermatt's heliport
-const CRUISE = 55;                  // m/s (about 200 km/h)
+const CRUISE = 62;                  // m/s (about 225 km/h)
 const ACCELERATION = 3.5;           // m/s²
 const CLIMB = 6;                    // m/s straight up or down near the ground
 const HOVER = 22;                   // metres above a landing spot before going straight down
@@ -51,9 +52,9 @@ const AWAY_FROM_PISTES = 400;       // metres from any piste
 const LEAST_VERTICAL = 650;
 
 // You at the controls (see pilot())
-const PILOT_FORWARD = 8;            // m/s² with W
+const PILOT_FORWARD = 9;            // m/s² with W
 const PILOT_BACK = 6;               // m/s² with S (slowing down, then backwards)
-const PILOT_DRAG = 0.13;            // top speed about 8 / 0.13 = 61 m/s (220 km/h)
+const PILOT_DRAG = 0.13;            // top speed about 9 / 0.13 = 69 m/s (250 km/h)
 const PILOT_YAW = 55;               // degrees per second turning (A D)
 const PILOT_CLIMB = 9;              // m/s up (SPACE)
 const PILOT_SINK = 7;               // m/s down (SHIFT)
@@ -109,6 +110,11 @@ export class ResortHeli {
     private load = 0;               // how hard the rotor works (for the sound)
     private loadSpeed = 0;
     private loadHeight = 0;
+    // renting it: flying wherever you like, paying by the minute
+    private rental = false;
+    private rentTime = 0;           // seconds in the air
+    private rentPaid = 0;           // CHF paid so far
+    private broke = false;          // out of money: flying back
 
     constructor(ground: ResortGround, macro: MacroMaps, keepsClear: (x: number, z: number) => boolean) {
         this.ground = ground;
@@ -280,18 +286,20 @@ export class ResortHeli {
     }
 
     private book(id: string): string {
-        const drop = this.drops.find(d => d.id === id);
-        if (!drop || this.phase !== 'parked') return 'That drop is not possible now.';
-        const row = this.rows().rows.find(r => r.id === id)!;
-        if (career.chf < row.price) return `This drop costs ${formatChf(row.price)}: you have ${formatChf(career.chf)}.`;
+        const rent = id === RENT_ID;
+        const drop = rent ? null : this.drops.find(d => d.id === id);
+        if ((!drop && !rent) || this.phase !== 'parked') return 'That is not possible now.';
+        const price = rent ? RENT_PRICE : this.rows().rows.find(r => r.id === id)!.price;
+        if (career.chf < price) return `${rent ? 'Renting it' : 'This drop'} costs ${formatChf(price)}: you have ${formatChf(career.chf)}.`;
         // where it lands for you: the heliport if you're there, else
         // the nearest open, level spot
         const atPad = Math.hypot(player.x - this.pad.x, player.z - this.pad.z) < 120;
         const pickup = atPad ? { x: this.pad.x, z: this.pad.z, y: this.pad.y } : this.landingNear(player.x, player.z, 90);
         if (!pickup) return 'There is nowhere open and level enough to land near you. Go to open ground, or take a taxi to the heliport.';
         this.pickup = pickup;
-        this.drop = drop;
-        this.price = row.price;
+        this.drop = drop ?? null;
+        this.price = price;
+        this.rental = rent;
         this.phase = atPad ? 'waiting' : 'starting';
         this.waited = 0;
         showTrick(atPad ? 'YOUR HELICOPTER IS READY' : 'HELICOPTER ON ITS WAY', 2);
@@ -359,7 +367,8 @@ export class ResortHeli {
                 if (this.waited > GIVE_UP) { this.cancel('YOUR HELICOPTER COULD NOT WAIT ANY LONGER'); break; }
                 const d = Math.hypot(player.x - this.position.x, player.z - this.position.z);
                 if (d < DOOR && this.free()) {
-                    this.setHint(`HELICOPTER TO ${this.drop!.name.toUpperCase()} · ${formatChf(this.price)} · PRESS E TO GET IN · H TO CANCEL`);
+                    if (this.rental) this.setHint(`YOUR RENTED HELICOPTER · ${formatChf(this.price)} + ${formatChf(RENT_PER_MINUTE)} A MINUTE · PRESS E TO GET IN · H TO CANCEL`);
+                    else this.setHint(`HELICOPTER TO ${this.drop!.name.toUpperCase()} · ${formatChf(this.price)} · PRESS E TO GET IN · H TO CANCEL`);
                     if (board) this.getIn();
                 } else {
                     this.setHint(`YOUR HELICOPTER IS WAITING ${Math.round(d)} M AWAY · H TO CANCEL`);
@@ -377,11 +386,17 @@ export class ResortHeli {
                 // G: take the controls back
                 const take = input.glide && !this.autoWas;
                 this.autoWas = input.glide;
-                if (take && this.spin >= 0.98) {
+                if (this.rental) this.payRent(dt);
+                if (take && this.spin >= 0.98 && !this.broke) {
                     this.flight = null;
                     this.velocity.set(Math.sin(this.heading * Math.PI / 180), 0, Math.cos(this.heading * Math.PI / 180)).mulScalar(this.lastSpeed);
                     this.phase = 'piloting';
-                    setRideControls('pilot', `FLYING TO ${this.drop!.name}`);
+                    if (this.rental) {
+                        this.drop = null;           // (no pin: fly wherever you like)
+                        setRideControls('rental');
+                    } else {
+                        setRideControls('pilot', `FLYING TO ${this.drop!.name}`);
+                    }
                     break;
                 }
                 const f = this.flight!;
@@ -397,16 +412,22 @@ export class ResortHeli {
                 this.sit();
                 const left = f.along[f.along.length - 1] - f.distance;
                 if (this.spin < 0.98) this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
+                else if (this.rental) this.setHint(`${this.broke ? 'OUT OF MONEY: ' : ''}AUTOPILOT BACK TO THE HELIPORT · ${(left / 1000).toFixed(1)} KM · ${this.meter()}${this.broke ? '' : ' · G TO FLY IT YOURSELF'}`);
                 else this.setHint(`AUTOPILOT TO ${this.drop!.name.toUpperCase()} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP · G TO FLY IT YOURSELF`);
-                if (landed) this.getOut();
+                if (landed) this.getOut(!this.rental);
                 break;
             }
             case 'dropping':
                 // a moment on the snow, then it lifts off and flies home
                 this.waited += dt;
                 if (this.waited > 5) {
-                    this.flight = this.plan(this.position, this.pad);
-                    this.phase = 'returning';
+                    // (already home: it just stops)
+                    if (Math.hypot(this.position.x - this.pad.x, this.position.z - this.pad.z) < 5) {
+                        this.phase = 'parked';
+                    } else {
+                        this.flight = this.plan(this.position, this.pad);
+                        this.phase = 'returning';
+                    }
                 }
                 break;
             case 'returning':
@@ -454,7 +475,13 @@ export class ResortHeli {
         let forward = v.x * fx + v.z * fz, side = v.x * sx + v.z * sz;
         const ground = g.surfaceHeight(this.position.x, this.position.z);
         const onGround = this.position.y - ground < 0.35;
-        if (auto && ready) {
+        if (this.rental) this.payRent(dt);
+        if (this.rental && ready && (auto || this.broke)) {
+            // the autopilot flies you home (and lands it at the heliport)
+            this.homeward();
+            return;
+        }
+        if (auto && ready && this.drop) {
             // the autopilot flies you there (as when you just ride along)
             this.flight = this.plan(this.position, this.drop!);
             this.flight.speed = Math.hypot(v.x, v.z);
@@ -519,10 +546,23 @@ export class ResortHeli {
         this.sit();
         player.speed = Math.hypot(v.x, v.z);            // (for the speedometer)
 
+        const landed = p.y - below < 0.35 && Math.hypot(v.x, v.z) < 3;
+        if (this.rental) {
+            // anywhere you like
+            if (!ready) this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
+            else if (landed && exit) {
+                if (this.tooSteep(p.x, p.z)) showTrick('TOO STEEP HERE: LAND ON LEVEL SNOW', 2);
+                else this.getOut(false);
+            } else {
+                const high = Math.round(p.y - below);
+                this.setHint(`${landed ? 'LANDED · E TO GET OUT' : `${Math.round(p.y)} M · ${high} M ABOVE THE GROUND`} · ${this.meter()} · G: BACK TO THE HELIPORT`);
+            }
+            return;
+        }
+
         // where to: the pin
         const drop = this.drop!;
         const toX = drop.x - p.x, toZ = drop.z - p.z, far = Math.hypot(toX, toZ);
-        const landed = p.y - below < 0.35 && Math.hypot(v.x, v.z) < 3;
         if (!ready) {
             this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
         } else if (landed && exit) {
@@ -537,6 +577,41 @@ export class ResortHeli {
             const climb = drop.y + 60 > p.y ? ' · CLIMB (SPACE): IT IS HIGHER UP' : '';
             this.setHint(`FLY TO THE PIN · ${(far / 1000).toFixed(1)} KM · ${way}${climb}${landed ? ' · E TO GET OUT HERE' : ''}`);
         }
+    }
+
+    // ---------- RENTED ----------
+
+    // The meter: time in the air and what it has cost so far
+    private meter(): string {
+        const t = Math.floor(this.rentTime);
+        return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} · ${formatChf(this.price + this.rentPaid)}`;
+    }
+
+    // Every minute in the air is paid as it starts (after the first,
+    // which the rental price covers). Out of money: the pilot flies it home.
+    private payRent(dt: number) {
+        if (this.spin < 0.98 || this.broke) return;
+        const before = Math.floor(this.rentTime / 60);
+        this.rentTime += dt;
+        if (Math.floor(this.rentTime / 60) === before) return;
+        if (spend(RENT_PER_MINUTE)) {
+            this.rentPaid += RENT_PER_MINUTE;
+            showTrick(`ANOTHER MINUTE · ${formatChf(RENT_PER_MINUTE)}`, 1.5);
+        } else {
+            this.broke = true;
+            showTrick('OUT OF MONEY · THE PILOT IS TAKING YOU BACK', 3);
+        }
+    }
+
+    // The autopilot back to the heliport, landing it there
+    private homeward() {
+        const v = this.velocity;
+        this.drop = { id: 'heliport', name: 'the heliport', x: this.pad.x, z: this.pad.z, y: this.pad.y, heading: this.pad.heading, vertical: 0 };
+        this.flight = this.plan(this.position, this.pad);
+        this.flight.speed = Math.hypot(v.x, v.z);
+        this.phase = 'flying';
+        this.autoWas = true;
+        setRideControls('heli', 'BACK TO THE HELIPORT');
     }
 
     private tooSteep(x: number, z: number): boolean {
@@ -689,7 +764,7 @@ export class ResortHeli {
             this.cancel(`YOU CAN'T PAY THE ${formatChf(this.price)}`);
             return;
         }
-        const drop = this.drop!;
+        const drop = this.drop;
         this.flight = null;
         this.phase = 'piloting';
         this.velocity.set(0, 0, 0);
@@ -703,7 +778,14 @@ export class ResortHeli {
         player.airborne = false;
         skier.enabled = false;
         stowSkis(true);
-        setRideControls('pilot', `FLYING TO ${drop.name}`);
+        if (this.rental) {
+            this.rentTime = 0;
+            this.rentPaid = 0;
+            this.broke = false;
+            setRideControls('rental');
+        } else {
+            setRideControls('pilot', `FLYING TO ${drop!.name}`);
+        }
         showTrick(`PAID ${formatChf(this.price)}`, 2);
         this.sit();
     }
@@ -720,10 +802,10 @@ export class ResortHeli {
     // At the top: out on your skis beside the helicopter, facing down the
     // run (or, landed somewhere else, down the slope there)
     private getOut(atDrop = true) {
-        const drop = this.drop!;
+        const drop = this.drop;
         const g = this.ground;
-        let heading = drop.heading;
-        if (!atDrop) {
+        let heading = drop?.heading ?? this.heading;
+        if (!atDrop || !drop) {
             const x = this.position.x, z = this.position.z;
             heading = Math.atan2(g.surfaceHeight(x - 5, z) - g.surfaceHeight(x + 5, z), g.surfaceHeight(x, z - 5) - g.surfaceHeight(x, z + 5)) * 180 / Math.PI;
         }
@@ -731,7 +813,8 @@ export class ResortHeli {
         // (beside it, a few metres down the slope)
         let x = this.position.x + Math.sin(h) * 6 + Math.cos(h) * 3, z = this.position.z + Math.cos(h) * 6 - Math.sin(h) * 3;
         if (findTreeCollision(x, z, 0.6)) { x = this.position.x + Math.sin(h) * 6; z = this.position.z + Math.cos(h) * 6; }
-        placePlayer(x, z, heading, false);
+        // (on foot where there's no snow: at the heliport in the village)
+        placePlayer(x, z, heading, !!noSnowAt(x, z) || Math.hypot(x - this.pad.x, z - this.pad.z) < 40);
         player.inHeli = false;
         skier.enabled = true;
         stowSkis(false);
@@ -739,7 +822,17 @@ export class ResortHeli {
         this.velocity.set(0, 0, 0);
         this.pitch = this.roll = 0;
         this.place();
-        if (!atDrop) {
+        if (this.rental) {
+            showTrick(`OUT OF THE HELICOPTER · ${this.meter()} IN ALL`, 4);
+            this.rental = false;
+            this.drop = null;
+            this.run = null;
+            this.phase = 'dropping';
+            this.waited = 0;
+            this.setHint('');
+            return;
+        }
+        if (!atDrop || !drop) {
             showTrick('OUT OF THE HELICOPTER · NOT AT THE DROP: NO HELI RUN THIS TIME', 4);
             this.run = null;
             this.phase = 'dropping';
@@ -781,6 +874,7 @@ export class ResortHeli {
         if (message) showTrick(message, 3);
         this.pickup = null;
         this.drop = null;
+        this.rental = false;
         // (back to the heliport, if it had left it)
         if (Math.hypot(this.position.x - this.pad.x, this.position.z - this.pad.z) > 5) {
             this.flight = this.plan(this.position, this.pad);

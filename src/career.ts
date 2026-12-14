@@ -17,6 +17,8 @@
 // so it's still there next time you play.
 // --------------------------------------------------
 
+import { NATIONS, flag, nationName } from './nations';
+
 const SAVE_KEY = 'alpine.career.v1';
 const KM_PAY = 30;                   // CHF per kilometre skied
 const KM_REPUTATION = 15;
@@ -56,6 +58,27 @@ export interface CareerSave {
     wax: { id: string; km: number };                           // the wax on your skis, and how long it lasts
     home: string;                                              // the property you start from ('' = the resort's start)
     restaurants?: string[];                                    // mountain restaurants found (see restaurants.ts)
+    profile?: Profile;                                         // who you are (see the YOUR SKIER page)
+}
+
+// Your skier: shown on the career card, the badge and race results
+export interface Profile {
+    name: string;                   // '' = not chosen yet
+    nation: string;                 // three-letter code, e.g. SUI (see nations.ts)
+    club: string;                   // ski club or home town (just for show)
+}
+
+export function profile(): Profile {
+    if (!career.profile) career.profile = { name: '', nation: 'SUI', club: '' };
+    return career.profile;
+}
+
+// How race boards show you: 'S. MEIER', or YOU before a name is chosen
+export function raceName(): string {
+    const name = profile().name.trim();
+    if (!name) return 'YOU';
+    const parts = name.split(/\s+/);
+    return (parts.length > 1 ? `${parts[0][0]}. ${parts.slice(1).join(' ')}` : name).toUpperCase();
 }
 
 // Your best result in one race
@@ -322,7 +345,9 @@ export function refreshBadge() {
     if (!badge) return;
     const level = levelOf(career.reputation);
     badge.querySelector('.career-money')!.textContent = formatChf(career.chf);
-    badge.querySelector('.career-rank')!.textContent = `LV ${level.level} · ${level.title.toUpperCase()}`;
+    const me = profile();
+    const who = me.name.trim() ? `${flag(me.nation)} ${me.name.trim().toUpperCase()} · ` : '';
+    badge.querySelector('.career-rank')!.textContent = `${who}LV ${level.level} · ${level.title.toUpperCase()}`;
     (badge.querySelector('.career-bar span') as HTMLSpanElement).style.width = `${Math.round(level.progress * 100)}%`;
 }
 
@@ -345,6 +370,49 @@ function toast(title: string, detail: string, big = false) {
     window.setTimeout(() => item.remove(), big ? 4800 : 3200);
 }
 
+function escapeHtml(text: string): string {
+    return text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
+
+// Name, flag and club at the top of the career card
+function whoHtml(): string {
+    const me = profile();
+    const name = me.name.trim() ? escapeHtml(me.name.trim().toUpperCase()) : 'NAME YOUR SKIER';
+    const club = me.club.trim() ? ` · ${escapeHtml(me.club.trim())}` : '';
+    return `<div class="career-card-who"><span class="career-flag">${flag(me.nation)}</span> ${name}
+        <div class="career-card-nation">${escapeHtml(nationName(me.nation))}${club}</div></div>
+        <button class="menu-button small" data-action="profile">EDIT YOUR SKIER</button>`;
+}
+
+// The YOUR SKIER page: change your name, nationality and club
+export function profilePageHtml(): string {
+    const me = profile();
+    const options = NATIONS.map(([code, name]) =>
+        `<option value="${code}"${code === me.nation ? ' selected' : ''}>${flag(code)} ${escapeHtml(name)} (${code})</option>`).join('');
+    return `
+        <div class="menu-section">
+            <div class="menu-heading">YOUR SKIER</div>
+            <label class="profile-field"><span class="menu-label">Name</span>
+                <input class="profile-input" data-profile="name" maxlength="24" placeholder="e.g. Sami Meier" value="${escapeHtml(me.name)}"></label>
+            <label class="profile-field"><span class="menu-label">Nationality</span>
+                <select class="profile-input" data-profile="nation">${options}</select></label>
+            <label class="profile-field"><span class="menu-label">Ski club / home town</span>
+                <input class="profile-input" data-profile="club" maxlength="28" placeholder="e.g. SC Zermatt" value="${escapeHtml(me.club)}"></label>
+            <div class="career-help">Shown on your career card, at the top left, and on race results
+            (as <span class="profile-preview">${escapeHtml(raceName())} · ${me.nation}</span>). Saved automatically.</div>
+        </div>
+        <button class="menu-button" data-action="career">BACK TO CAREER</button>`;
+}
+
+// A field on the YOUR SKIER page changed
+export function setProfile(field: keyof Profile, value: string) {
+    profile()[field] = value.slice(0, 28);
+    save();
+    refreshBadge();
+    const preview = document.querySelector('.profile-preview');
+    if (preview) preview.textContent = `${raceName()} · ${profile().nation}`;
+}
+
 // The career page in the pause menu
 // (`extra`: more sections after the stats, e.g. your gear)
 export function careerPageHtml(extra = ''): string {
@@ -354,6 +422,7 @@ export function careerPageHtml(extra = ''): string {
     const toNext = level.level < LEVELS.length ? `${Math.max(0, level.next - career.reputation)} REP TO LEVEL ${level.level + 1}` : 'TOP LEVEL';
     return `
         <div class="career-card">
+            ${whoHtml()}
             <div class="career-card-level">LEVEL ${level.level}</div>
             <div class="career-card-title">${level.title.toUpperCase()}</div>
             <div class="career-bar large"><span style="width:${Math.round(level.progress * 100)}%"></span></div>

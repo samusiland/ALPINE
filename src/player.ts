@@ -183,9 +183,9 @@ let feetWasPressed = false;
 // Ski boots are not made for walking: slow, careful steps. Running
 // (SHIFT) is a clumsy jog. Deep snow and uphill slow you down, and
 // slopes steeper than about 37° are too steep to climb.
-const WALK_SPEED = 2.2;          // m/s: a brisk walk (8 km/h)
-const RUN_SPEED = 4.8;           // ...and a run (SHIFT, 17 km/h)
-const BACK_SPEED = 1.2;
+const WALK_SPEED = 2.7;          // m/s: a fast walk (10 km/h)
+const RUN_SPEED = 5.8;           // ...and a run (SHIFT, 21 km/h)
+const BACK_SPEED = 1.4;
 const WALK_TURN = 150;            // degrees per second
 const MAX_WALK_SLOPE = 0.75;      // rise per metre (~37°)
 // Metres per full step cycle (left + right): longer steps when jogging,

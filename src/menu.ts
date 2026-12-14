@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
-import { career, careerPageHtml, formatChf, goToRace, levelOf, resetCareer } from './career';
+import { career, careerPageHtml, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
+import { flag } from './nations';
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { bookTaxi, taxiPageHtml } from './taxi';
@@ -407,6 +408,14 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-footer">ESC &nbsp; CLOSE</div>
           </div>
 
+          <div class="menu-page" data-page="profile">
+            <button class="back-button" data-action="career">&lsaquo; BACK</button>
+            <div class="menu-title">YOUR SKIER<span>.</span></div>
+            <div class="menu-subtitle">NAME · NATIONALITY · CLUB</div>
+            <div class="profile-page"></div>
+            <div class="menu-footer">ESC &nbsp; BACK</div>
+          </div>
+
           <div class="menu-page" data-page="colours">
             <button class="back-button" data-action="back">&lsaquo; BACK</button>
             <div class="menu-title">OUTFIT<span>.</span></div>
@@ -425,7 +434,9 @@ function buildMenu(): HTMLDivElement {
 // Highlights the currently chosen options and shows current values
 function refreshMenu(menu: HTMLDivElement) {
     const level = levelOf(career.reputation);
-    menu.querySelector('.career-button-text')!.textContent = `LV ${level.level} · ${level.title.toUpperCase()}   ${formatChf(career.chf)}`;
+    const me = profile();
+    const who = me.name.trim() ? `${flag(me.nation)} ${me.name.trim().toUpperCase()} · ` : '';
+    menu.querySelector('.career-button-text')!.textContent = `${who}LV ${level.level} · ${level.title.toUpperCase()}   ${formatChf(career.chf)}`;
 
     menu.querySelectorAll<HTMLButtonElement>('.weather-card').forEach(card => {
         card.classList.toggle('selected', card.dataset.weather === settings.weather);
@@ -480,7 +491,7 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-type Page = 'main' | 'colours' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant';
+type Page = 'main' | 'colours' | 'profile' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant';
 let menuPage: Page = 'main';
 let shopName = '';
 let propertyId = '';
@@ -489,6 +500,7 @@ let menuElement: HTMLDivElement | null = null;
 function showPage(menu: HTMLDivElement, page: Page, message = '') {
     menuPage = page;
     if (page === 'career') menu.querySelector('.career-page')!.innerHTML = careerPageHtml(gearSummaryHtml() + propertiesSummaryHtml() + restaurantsSummaryHtml());
+    if (page === 'profile') menu.querySelector('.profile-page')!.innerHTML = profilePageHtml();
     if (page === 'shop') menu.querySelector('.shop-page')!.innerHTML = shopPageHtml(shopName, message);
     if (page === 'property') menu.querySelector('.property-page')!.innerHTML = propertyPageHtml(propertyId, message);
     if (page === 'jobs') menu.querySelector('.jobs-page')!.innerHTML = jobsPageHtml(message);
@@ -527,6 +539,7 @@ export function initMenu(onRestart: () => void) {
         if (action === 'resume') setMenuOpen(menu, false);
         if (action === 'colours') showPage(menu, 'colours');
         if (action === 'career') showPage(menu, 'career');
+        if (action === 'profile') showPage(menu, 'profile');
         if (action === 'new-career' && window.confirm('Start a new career? Your money, level and discoveries will be lost.')) {
             resetCareer();
             showPage(menu, 'career');
@@ -610,9 +623,14 @@ export function initMenu(onRestart: () => void) {
         }
     });
 
-    // Sliders
+    // Sliders (and the YOUR SKIER fields)
     menu.addEventListener('input', event => {
         const slider = event.target as HTMLInputElement;
+        const field = slider.dataset.profile as keyof Profile | undefined;
+        if (field) {
+            setProfile(field, slider.value);
+            return;
+        }
 
         if (slider.dataset.setting === 'maxSpeedKmh') settings.maxSpeedKmh = Number(slider.value);
         if (slider.dataset.setting === 'cameraDistance') settings.cameraDistance = Number(slider.value);
@@ -623,6 +641,11 @@ export function initMenu(onRestart: () => void) {
         settingsChanged(menu);
     });
 
+    // Typing your name mustn't press game keys (M for the map, E, ...)
+    menu.addEventListener('keydown', event => {
+        if ((event.target as HTMLElement).closest('.profile-input') && event.key !== 'Escape') event.stopPropagation();
+    });
+
     // ESC opens and closes the menu
     window.addEventListener('keydown', event => {
         if (event.key === 'Escape' && !isKeyForPisteMap(event)) {
@@ -630,6 +653,7 @@ export function initMenu(onRestart: () => void) {
             // On the colours page ESC goes back; otherwise it opens/closes
             // (and in a shop it takes you out of the shop)
             if (menuOpen && (menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi' || menuPage === 'jobs' || menuPage === 'heli' || menuPage === 'restaurant')) setMenuOpen(menu, false);
+            else if (menuOpen && menuPage === 'profile') showPage(menu, 'career');
             else if (menuOpen && menuPage !== 'main') showPage(menu, 'main');
             else setMenuOpen(menu, !menuOpen);
         }

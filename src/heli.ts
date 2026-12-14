@@ -11,6 +11,8 @@ import { avalancheHtml } from './avalanche';
 //
 // The price is like a real heli drop's: a fixed charge, plus more for
 // a longer run (more vertical metres) and a longer flight.
+//
+// Or rent it and fly it wherever you want, paying by the minute.
 // --------------------------------------------------
 
 export interface HeliRow {
@@ -22,9 +24,15 @@ export interface HeliRow {
     price: number;                  // CHF
 }
 
+// Renting it: you fly it yourself, wherever you like
+export const RENT_PRICE = 250;          // CHF when you get in
+export const RENT_PER_MINUTE = 45;      // CHF for every minute in the air after that
+export const RENT_ID = 'rent';
+
 interface HeliService {
     // where you could be dropped ('problem' if not now)
     rows(): { rows: HeliRow[]; problem: string };
+    // book(RENT_ID) rents it instead
     // book a drop: '' if the helicopter is on its way, otherwise why not
     book(id: string): string;
 }
@@ -66,6 +74,15 @@ export function heliPageHtml(message = ''): string {
         </div>
         ${note ? `<div class="shop-message">${escape(note)}</div>` : ''}
         ${problem ? '' : `<div class="shop-item-description">The helicopter lands near you. You pay when you get in. Off-piste, far from the lifts: ski it all the way down for reputation.</div>`}
+        ${problem ? '' : `<div class="menu-section"><div class="menu-heading">RENT IT · FLY ANYWHERE</div>
+            <div class="shop-item">
+                <div class="shop-item-text">
+                    <div class="shop-item-name">Rent the helicopter</div>
+                    <div class="shop-item-description">You fly it, wherever you want: over the Matterhorn, to Italy, onto any summit.
+                    ${formatChf(RENT_PRICE)} when you get in, then ${formatChf(RENT_PER_MINUTE)} a minute. Land on level snow and press E to get out.</div>
+                </div>
+                <button class="shop-button buy${career.chf < RENT_PRICE ? ' poor' : ''}" data-action="heli-go" data-heli="${RENT_ID}">${formatChf(RENT_PRICE)}</button>
+            </div></div>`}
         ${rows.length ? `<div class="menu-section"><div class="menu-heading">DROPS</div>${items}</div>` : ''}
         ${avalancheHtml('heli')}`;
 }

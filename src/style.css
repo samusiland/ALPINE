@@ -1554,3 +1554,60 @@ body.piste-map-open .now-playing {
 .property-dot.home {
     box-shadow: 0 0 0 3px rgba(245, 189, 53, 0.35);
 }
+
+/* ---------- YOUR SKIER (name, nationality, club) ---------- */
+
+.career-card-who {
+    font-size: 18px;
+    font-weight: 900;
+    letter-spacing: 1px;
+}
+
+.career-flag {
+    font-size: 22px;
+}
+
+.career-card-nation {
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 400;
+    letter-spacing: 1px;
+    color: rgba(255, 255, 255, 0.65);
+}
+
+.menu-button.small {
+    margin: 10px 0 14px;
+    padding: 6px 12px;
+    font-size: 11px;
+}
+
+.profile-field {
+    display: block;
+    margin-bottom: 14px;
+}
+
+.profile-field .menu-label {
+    display: block;
+    margin-bottom: 6px;
+}
+
+.profile-input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 9px 12px;
+    font: inherit;
+    font-size: 15px;
+    color: #fff;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 6px;
+    outline: none;
+}
+
+.profile-input:focus {
+    border-color: #f5bd35;
+}
+
+.profile-input option {
+    color: #000;
+}

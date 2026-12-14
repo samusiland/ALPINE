@@ -5,7 +5,7 @@ import { player, placePlayer } from '../player';
 import { snapCamera } from '../camera';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { isMenuOpen } from '../menu';
-import { career, careerRace, earn, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
+import { career, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
 import { addObstacle } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { Difficulty } from '../world/maps';
@@ -639,7 +639,7 @@ export class ResortRaces {
     private finish(race: Race, time: number) {
         this.state = 'finished';
         this.finishTime = time;
-        const board = [...race.field.map(r => ({ ...r, you: false })), { name: 'YOU', nation: 'SUI', time, you: true }]
+        const board = [...race.field.map(r => ({ ...r, you: false })), { name: raceName(), nation: profile().nation, time, you: true }]
             .sort((a, b) => a.time - b.time);
         const place = board.findIndex(r => r.you) + 1;
         const first = !career.races[race.id];
