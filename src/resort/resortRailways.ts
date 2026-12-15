@@ -509,6 +509,50 @@ function buildTrack(b: MeshBuilder, track: Track, from: number, to: number, grou
             });
         }
     });
+    // the embankment's ends (where the line ends, or meets a bridge):
+    // closed with a solid face of stone down to the ground, so it's a
+    // whole bank, not two slopes with nothing between them
+    const count = track.xs.length;
+    const bankFoot = (i: number, way: number): Vec3Tuple => {
+        const edge = side(i, way * 1.7, -TRACK_HEIGHT + 0.12);
+        const f = track.frame(i);
+        const drop = Math.max(0, edge[1] - ground.surfaceHeight(edge[0], edge[2]));
+        const out = 2 + Math.min(drop, BRIDGE_ABOVE + 1) * 1.4;
+        const x = track.xs[i] + f.lx * way * out, z = track.zs[i] + f.lz * way * out;
+        return [x, Math.min(ground.surfaceHeight(x, z), edge[1]) - 0.25, z];
+    };
+    const endFace = (i: number, forwards: boolean) => {
+        const f = track.frame(i);
+        const middleTop = side(i, 0, -TRACK_HEIGHT + 0.12);
+        const middleFoot: Vec3Tuple = [middleTop[0], ground.surfaceHeight(middleTop[0], middleTop[2]) - 0.4, middleTop[2]];
+        const tops = [side(i, 1.7, -TRACK_HEIGHT + 0.12), middleTop, side(i, -1.7, -TRACK_HEIGHT + 0.12)];
+        const feet = [bankFoot(i, 1), middleFoot, bankFoot(i, -1)];
+        b.addSurface(1, 2, (r, c) => r ? tops[c] : feet[c], {
+            color: (r) => r ? EMBANKMENT : [EMBANKMENT[0] * 0.85, EMBANKMENT[1] * 0.85, EMBANKMENT[2] * 0.85],
+            facing: forwards ? [f.dx, 0, f.dz] : [-f.dx, 0, -f.dz]
+        });
+    };
+    runs(false, (a, z) => {
+        if (a === 0 || track.bridge[a - 1]) endFace(Math.max(from, a - (a > 0 ? 1 : 0)), false);
+        if (z === count - 1 || track.bridge[z + 1]) endFace(Math.min(to, z + (z < count - 1 ? 1 : 0)), true);
+    });
+    // the end of the line: a buffer stop (a steel frame with a red and
+    // white beam) just before the track ends
+    if (to === count - 1 && !track.bridge[count - 1]) {
+        const i = count - 1, f = track.frame(i);
+        const at = side(i, 0, 0);
+        placed(b, at[0] - f.dx * 1.2, at[1], at[2] - f.dz * 1.2, Math.atan2(f.dx, f.dz) * 180 / Math.PI, () => {
+            for (const x of [-0.5, 0.5]) {
+                b.addBeam([x, 0, 0.2], [x, 1.05, 0], 0.07, DARK, 6);            // the posts, leaning back
+                b.addBeam([x, 0, -1.2], [x, 0.95, -0.1], 0.06, DARK, 6);        // the braces
+            }
+            for (let k = 0; k < 6; k++) {
+                b.addRoundedBox([-1.05 + k * 0.42, 0.95, 0.05], [0.42, 0.32, 0.16], 0.1, k % 2 ? [236, 236, 230] : [196, 30, 30]);
+            }
+        });
+        addObstacle(at[0] - f.dx * 1.2, at[2] - f.dz * 1.2, 1.3, 'THE BUFFER STOP');
+    }
+
     // bridges: two steel girders under the track, concrete piers down to
     // the ground every 12 m, and railings
     runs(true, (a, z) => {

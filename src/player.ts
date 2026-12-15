@@ -533,11 +533,14 @@ function hitTrees() {
         if (back < 0.15) {
             // along it (the way that goes down more), a little away from it
             let ax = -normalZ, az = normalX;
-            const ahead = surfaceHeight(player.x + ax * 3, player.z + az * 3);
-            const behind = surfaceHeight(player.x - ax * 3, player.z - az * 3);
+            // (judged over 10 m each way: right beside it, the bank can mislead)
+            const ahead = surfaceHeight(player.x + ax * 10, player.z + az * 10);
+            const behind = surfaceHeight(player.x - ax * 10, player.z - az * 10);
             if (behind < ahead) { ax = -ax; az = -az; }
-            dirX = ax + 0.15 * normalX;
-            dirZ = az + 0.15 * normalZ;
+            // (straight along it: turned away, on a steep side slope, you'd be
+            // skating uphill and couldn't move)
+            dirX = ax + 0.02 * normalX;
+            dirZ = az + 0.02 * normalZ;
             const l = Math.hypot(dirX, dirZ) || 1;
             dirX /= l; dirZ /= l;
         }
