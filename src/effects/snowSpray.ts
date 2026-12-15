@@ -197,6 +197,24 @@ function emit(key: keyof typeof emitTimers, rate: number, dt: number, make: () =
     }
 }
 
+// A helicopter's rotor blowing up the snow under it (resort/helicopter.ts):
+// a ring of snow rushing out sideways and billowing up. `strength` 0..1
+// (more the closer it is to the ground)
+let washTimer = 0;
+export function rotorWash(dt: number, x: number, z: number, strength: number) {
+    if (strength <= 0.02) { washTimer = 0; return; }
+    washTimer += dt * 220 * strength;
+    while (washTimer >= 1) {
+        washTimer -= 1;
+        const a = Math.random() * Math.PI * 2, r = random(1, 5);
+        const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+        const out = random(7, 15) * (0.5 + 0.5 * strength);
+        spawn(px, groundHeight(px, pz) + 0.3, pz,
+            Math.cos(a) * out, random(1.5, 4.5) * strength, Math.sin(a) * out,
+            random(1.5, 2.8), random(0.8, 1.5), random(4, 7), random(0.4, 0.65) * (0.4 + 0.6 * strength));
+    }
+}
+
 // ---------- EVERY FRAME ----------
 
 const right = new pc.Vec3();

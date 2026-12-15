@@ -1707,6 +1707,23 @@ export class ResortLifts {
         return hours;
     }
 
+    // The stations, for their sound (worldSounds.ts): where, what kind,
+    // seconds between chairs passing through, and whether it runs now
+    private spots: { x: number; y: number; z: number; kind: Kind; interval: number; line: LiftLine }[] | null = null;
+    stationSounds() {
+        if (!this.spots) {
+            this.spots = [];
+            for (const line of this.lines) {
+                const interval = line.kind === 'tram' ? 0 : line.spacing / line.speed;
+                for (const a of [0, line.length]) {
+                    const x = line.bx + line.dirX * a, z = line.bz + line.dirZ * a;
+                    this.spots.push({ x, y: this.ground.surfaceHeight(x, z), z, kind: line.kind, interval, line });
+                }
+            }
+        }
+        return this.spots.map(s => ({ x: s.x, y: s.y, z: s.z, kind: s.kind, interval: s.interval, open: this.openNow(s.line) }));
+    }
+
     openNow(line: LiftLine): boolean {
         return isOpen(this.hoursOf(line));
     }

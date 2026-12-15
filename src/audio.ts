@@ -26,13 +26,14 @@ import { player, type PlayerFrame } from './player';
 import { settings } from './settings';
 import { offPisteAmount } from './world/ground';
 import { findTreeCollision } from './world/obstacles';
+import { sunAt, clockMinutes } from './dayClock';
 
 let context: AudioContext | null = null;
 let master: GainNode;
 let whiteNoise: AudioBuffer;
 let brownNoise: AudioBuffer;
 
-interface Loop {
+export interface Loop {
     gain: GainNode;              // volume
     filter: BiquadFilterNode;    // tone (which part of the noise we hear)
     pan: StereoPannerNode;       // -1 left ... +1 right
@@ -44,6 +45,7 @@ let windRoar: Loop;                    // deep buffeting at high speed
 let whistle: Loop;                     // air whistling past the helmet
 let flap: Loop;                        // the baggy jacket flapping
 let ambientLeft: Loop, ambientRight: Loop;  // the weather's own wind
+let howl: Loop;                        // a storm howling over the ridges
 // Skis
 let glide: Loop;       // skis running straight on the snow
 let carveRip: Loop;    // the edge slicing into the snow in a turn
@@ -79,7 +81,7 @@ function makeNoise(seconds: number, brown: boolean): AudioBuffer {
 }
 
 // A noise sound that plays forever through a filter; starts silent
-function makeLoop(noise: AudioBuffer, type: BiquadFilterType, frequency: number, q = 0.7, panning = 0): Loop {
+export function makeLoop(noise: AudioBuffer, type: BiquadFilterType, frequency: number, q = 0.7, panning = 0): Loop {
     const ctx = context!;
     const source = ctx.createBufferSource();
     source.buffer = noise;
@@ -105,7 +107,7 @@ function makeLoop(noise: AudioBuffer, type: BiquadFilterType, frequency: number,
 
 // Adds a steady "flutter" (a quick regular wobble in volume) to a loop.
 // Returns the wobble's oscillator so its speed can change later.
-function addFlutter(loop: Loop, rate: number, depth: number): OscillatorNode {
+export function addFlutter(loop: Loop, rate: number, depth: number): OscillatorNode {
     const ctx = context!;
     const flutter = ctx.createOscillator();
     flutter.frequency.value = rate;
@@ -122,7 +124,7 @@ function addFlutter(loop: Loop, rate: number, depth: number): OscillatorNode {
 }
 
 // Glides a value smoothly instead of jumping (jumps would click)
-function glideTo(param: AudioParam, value: number, smoothing = 0.06) {
+export function glideTo(param: AudioParam, value: number, smoothing = 0.06) {
     param.setTargetAtTime(value, context!.currentTime, smoothing);
 }
 
@@ -161,6 +163,7 @@ function startAudio() {
     flapFlutter = addFlutter(flap, 9, 0.85);
     ambientLeft = makeLoop(brownNoise, 'lowpass', 400, 0.7, -0.6);
     ambientRight = makeLoop(brownNoise, 'lowpass', 400, 0.7, 0.6);
+    howl = makeLoop(whiteNoise, 'bandpass', 450, 7);
 
     glide = makeLoop(whiteNoise, 'bandpass', 3000, 0.5);
     carveRip = makeLoop(whiteNoise, 'bandpass', 1100, 2.2);
@@ -195,6 +198,15 @@ function startAudio() {
     hum.start();
 }
 
+// For the sounds of the world around you (resort/worldSounds.ts): the
+// sound system, once it has started
+export function soundSystem(): AudioContext | null {
+    return context;
+}
+export function soundOutput(): GainNode {
+    return master;
+}
+
 window.addEventListener('pointerdown', startAudio);
 window.addEventListener('keydown', startAudio);
 
@@ -214,7 +226,7 @@ interface Burst {
 }
 
 // A short burst of filtered noise that dies away (snow thrown, a crunch...)
-function burst(b: Burst) {
+export function burst(b: Burst) {
     if (!context || b.volume <= 0.001) return;
     const ctx = context;
     const start = ctx.currentTime + (b.delay ?? 0);
@@ -241,7 +253,7 @@ function burst(b: Burst) {
 }
 
 // A deep "thud" (a tone that drops in pitch quickly), felt more than heard
-function thump(volume: number, pitch: number, seconds = 0.25, delay = 0, panning = 0) {
+export function thump(volume: number, pitch: number, seconds = 0.25, delay = 0, panning = 0) {
     if (!context || volume <= 0.001) return;
     const ctx = context;
     const start = ctx.currentTime + delay;
@@ -508,6 +520,9 @@ const gustTargets = [0, 0, 0];
 let buffet = 0;          // random buffeting of the deep roar
 
 const WEATHER_WIND = { clear: 0.025, cloudy: 0.05, snowing: 0.07, blizzard: 0.38 };
+const WEATHER_HOWL = { clear: 0, cloudy: 0.006, snowing: 0.025, blizzard: 0.13 };
+let weatherWind = WEATHER_WIND.clear;   // (the weather changes slowly: so does its wind)
+let weatherHowl = 0;
 
 // frame is null while the game is paused (menu open): everything goes quiet
 export function updateAudio(dt: number, frame: PlayerFrame | null) {
@@ -565,10 +580,21 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     glideTo(flap.gain.gain, 0.32 * flapping * (0.6 + 0.6 * gusts[1]), 0.1);
     glideTo(flapFlutter.frequency, 6 + 14 * fast + 3 * buffet, 0.1);
 
-    const weatherWind = WEATHER_WIND[settings.weather];
-    const blizzard = settings.weather === 'blizzard' ? 2 : 1;
-    glideTo(ambientLeft.gain.gain, weatherWind * (0.4 + gusts[1]), 0.4);
-    glideTo(ambientRight.gain.gain, weatherWind * (0.4 + gusts[2]), 0.4);
+    // The weather's own wind: it rises and falls with the weather (over a
+    // minute or so), blows harder up high than down in the sheltered
+    // valley, and a clear night is still. A storm howls over the ridges.
+    const settle = Math.min(1, dt / 15);
+    weatherWind += (WEATHER_WIND[settings.weather] - weatherWind) * settle;
+    weatherHowl += (WEATHER_HOWL[settings.weather] - weatherHowl) * settle;
+    const exposed = clamp((player.y - 1500) / 1500, 0.35, 1.4);
+    const stillNight = settings.weather === 'clear' && sunAt(clockMinutes()).elevation < -4 ? 0.45 : 1;
+    const wind = weatherWind * exposed * stillNight;
+    const blizzard = 1 + clamp((weatherHowl - 0.025) / 0.1, 0, 1);
+    glideTo(ambientLeft.gain.gain, wind * (0.4 + gusts[1]), 0.4);
+    glideTo(ambientRight.gain.gain, wind * (0.4 + gusts[2]), 0.4);
+    glideTo(howl.gain.gain, weatherHowl * exposed * (0.15 + 1.1 * gusts[0] * gusts[2]), 0.5);
+    glideTo(howl.filter.frequency, 300 + 550 * gusts[0] + 150 * gusts[2], 0.6);
+    glideTo(howl.pan.pan, (gusts[1] - gusts[2]) * 0.8, 0.6);
     glideTo(ambientLeft.filter.frequency, 220 + 450 * gusts[1] * blizzard, 0.4);
     glideTo(ambientRight.filter.frequency, 220 + 450 * gusts[2] * blizzard, 0.4);
 

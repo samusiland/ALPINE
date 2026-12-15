@@ -8,6 +8,7 @@ import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { liftMaterial, makeMaterial } from '../materials';
 import { canvasTexture } from '../liftTextures';
 import { addObstacle, findTreeCollision } from '../world/obstacles';
+import { addDeck } from '../world/decks';
 import { player } from '../player';
 import { stowSkis } from '../skier';
 import { showHint, showTrick, setFade, setRideControls } from '../hud';
@@ -95,6 +96,7 @@ class Track {
     bridge = new Uint8Array(0);             // per sample: on a bridge
     crossing = new Uint8Array(0);           // per sample: skiers can cross the track here
     boards = new Uint8Array(0);             // per sample: a level crossing's boards
+    opening = new Uint8Array(0);            // per sample: a piste passes under the bridge here (no piers)
 
     constructor(points: Point[], ground: ResortGround) {
         // points every STEP metres along the line
@@ -135,19 +137,22 @@ class Track {
         this.ys = ys;
     }
 
-    // Where pistes meet the track, and where it needs bridges:
-    //   - a piste crossing it: the track climbs up and bridges over the
-    //     piste, so you ski under it (an underpass)
-    //   - only clipping a corner of a piste: a level crossing
-    //   - a long stretch along a piste, or by a station: you can cross the
-    //     track anywhere there
-    //   - high over a dip: a bridge
+    // Where pistes meet the track, and where it needs bridges. A piste
+    // crosses where its centre line crosses the track; there:
+    //   - away from the stations: the track climbs on ramps and bridges
+    //     over the piste, so you ski under it (an underpass)
+    //   - by a station (no room to climb): a level crossing, rubber boards
+    //     level with the rails
+    // A piste only running alongside the track, or clipping it, doesn't
+    // cross: the track stays solid there (go round to a crossing).
+    // High over a dip: a bridge too.
     // `stops`: where the stations are (metres along)
     survey(ground: ResortGround, stops: number[]) {
         const count = this.xs.length;
         this.bridge = new Uint8Array(count);
         this.crossing = new Uint8Array(count);
         this.boards = new Uint8Array(count);
+        this.opening = new Uint8Array(count);
         const onPiste = (i: number) => !!ground.pisteHit(this.xs[i], this.zs[i]);
         // stretches on pistes (joined across short gaps)
         const runs: [number, number][] = [];
@@ -159,16 +164,37 @@ class Track {
             if (last && i - last[1] <= 6) last[1] = end; else runs.push([i, end]);
             i = end + 1;
         }
-        const ys = this.ys as Float32Array;
+        // where the pistes' centre lines cross the track: sample (with a
+        // fraction) and how many samples the piste covers each side
+        const centreCrossings = this.centreCrossings(ground);
+        const spans: { a: number; z: number }[] = [];
         for (const [a, z] of runs) {
+            const length = z - a + 1;
+            if (length <= CROSSING_LONGEST) {
+                spans.push({ a: Math.max(0, a - 1), z: Math.min(count - 1, z + 1) });
+                continue;
+            }
+            const inside = centreCrossings.filter(c => c.at >= a - 3 && c.at <= z + 3);
+            if (!inside.length && length <= UNDERPASS_LONGEST) inside.push({ at: (a + z) / 2, reach: length / 2 + 1 });
+            for (const c of inside) {
+                spans.push({ a: Math.max(0, Math.floor(c.at - c.reach)), z: Math.min(count - 1, Math.ceil(c.at + c.reach)) });
+            }
+        }
+        // (joined where they overlap)
+        spans.sort((p, q) => p.a - q.a);
+        const joined: { a: number; z: number }[] = [];
+        for (const sp of spans) {
+            const last = joined[joined.length - 1];
+            if (last && sp.a <= last.z + 1) last.z = Math.max(last.z, sp.z); else joined.push({ ...sp });
+        }
+        const ys = this.ys as Float32Array;
+        for (const { a, z } of joined) {
             const length = z - a + 1;
             const nearStop = stops.some(at => at / STEP > a - RAMP - STOP_CLEAR && at / STEP < z + RAMP + STOP_CLEAR);
             const room = a - RAMP >= 0 && z + RAMP < count;
-            if (length <= CROSSING_LONGEST || nearStop || length > UNDERPASS_LONGEST || !room) {
-                for (let k = Math.max(0, a - 1); k <= Math.min(count - 1, z + 1); k++) {
-                    this.crossing[k] = 1;
-                    if (length <= CROSSING_LONGEST) this.boards[k] = 1;
-                }
+            if (length <= CROSSING_LONGEST + 2 || nearStop || !room) {
+                // a level crossing
+                for (let k = a; k <= z; k++) this.crossing[k] = this.boards[k] = 1;
                 continue;
             }
             // up over the piste on ramps (smoothly: no kinks for the train)
@@ -178,6 +204,7 @@ class Track {
                 const rise = UNDERPASS_HEIGHT * t * t * (3 - 2 * t);
                 ys[k] = Math.max(ys[k], this.snow[k] + TRACK_HEIGHT + rise);
             }
+            for (let k = a; k <= z; k++) this.opening[k] = 1;
         }
         // (even out the joins, never under the snow)
         const evened = new Float32Array(count);
@@ -195,6 +222,41 @@ class Track {
         }
     }
 
+    // The pistes' centre lines crossing the track: at which sample, and the
+    // piste's half-width there in samples (wider if it crosses at a slant)
+    private centreCrossings(ground: ResortGround): { at: number; reach: number }[] {
+        const count = this.xs.length;
+        const out: { at: number; reach: number }[] = [];
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        for (let i = 0; i < count; i++) {
+            minX = Math.min(minX, this.xs[i]); maxX = Math.max(maxX, this.xs[i]);
+            minZ = Math.min(minZ, this.zs[i]); maxZ = Math.max(maxZ, this.zs[i]);
+        }
+        for (const shape of ground.shapes) {
+            if (shape.piste.area) continue;
+            const p = shape.points;
+            for (let k = 1; k < p.length; k++) {
+                const [ax, az] = p[k - 1], [bx, bz] = p[k];
+                if (Math.max(ax, bx) < minX || Math.min(ax, bx) > maxX || Math.max(az, bz) < minZ || Math.min(az, bz) > maxZ) continue;
+                for (let i = 1; i < count; i++) {
+                    const cx = this.xs[i - 1], cz = this.zs[i - 1], dx = this.xs[i], dz = this.zs[i];
+                    // two segments crossing: solve a + (b - a) s = c + (d - c) t
+                    const ex = bx - ax, ez = bz - az, fx = dx - cx, fz = dz - cz;
+                    const den = ex * fz - ez * fx;
+                    if (Math.abs(den) < 1e-6) continue;
+                    const s = ((cx - ax) * fz - (cz - az) * fx) / den;
+                    const t = ((cx - ax) * ez - (cz - az) * ex) / den;
+                    if (s < 0 || s > 1 || t < 0 || t > 1) continue;
+                    const slant = Math.abs(den) / (Math.hypot(ex, ez) * Math.hypot(fx, fz));       // sin of the angle
+                    const half = shape.halves[k] ?? shape.half;
+                    const reach = Math.min(6, (half + 3) / Math.max(slant, 0.5) / STEP);      // (at most ~50 m clear under the bridge)
+                    out.push({ at: i - 1 + t, reach: Math.max(2, reach) });
+                }
+            }
+        }
+        return out;
+    }
+
     // You can't ski over the track (except at the crossings), but you can
     // ski under its bridges
     addObstacles() {
@@ -208,7 +270,8 @@ class Track {
                 if (high) continue;
                 const x = this.xs[i] + (half ? (this.xs[i + 1] - this.xs[i]) * half : 0);
                 const z = this.zs[i] + (half ? (this.zs[i + 1] - this.zs[i]) * half : 0);
-                addObstacle(x, z, 1.5, 'THE RAILWAY');
+                const f = this.frame(i);
+                addObstacle(x, z, 1.5, 'THE RAILWAY', [f.dx, f.dz]);
             }
         }
     }
@@ -250,6 +313,9 @@ interface Stop {
     heading: number;        // (funiculars) the way the station faces, up the line from it
     building: boolean;      // (funiculars) its own building, or a door in a lift's station
     x: number; z: number;   // where you stand to get on
+    // (rack railways) the platform you walk up onto to get on, and where
+    // you step off the train onto it
+    platform?: { tag: string; x: number; y: number; z: number; heading: number };
 }
 
 interface Railway {
@@ -455,7 +521,7 @@ function buildTrack(b: MeshBuilder, track: Track, from: number, to: number, grou
         for (let i = a; i <= z; i++) {
             if ((i - a) % 3 !== 0 && i !== z) continue;
             const top = side(i, 0, -TRACK_HEIGHT - 0.9);
-            if (ground.pisteHit(top[0], top[2])) continue;          // (the piste passes under: no piers in it)
+            if (track.opening[i]) continue;          // (the piste passes under: no piers in its way)
             const bottom = ground.surfaceHeight(top[0], top[2]) - 1;
             b.addBeam([top[0], bottom, top[2]], top, 0.75, CONCRETE, 10);
             addObstacle(top[0], top[2], 0.8, 'THE BRIDGE');
@@ -563,7 +629,22 @@ function buildPlatform(b: MeshBuilder, track: Track, stop: Stop, signs: pc.Entit
         tryStairs(p[0], p[2], p[1], fi.dx * sign, fi.dz * sign);
     }
     const stairs = pick.best;
-    if (stairs) buildStairs(b, stairs.x, stairs.z, stairs.top, stairs.dirX, stairs.dirZ, stairs.steps);
+    if (stairs) {
+        buildStairs(b, stairs.x, stairs.z, stairs.top, stairs.dirX, stairs.dirZ, stairs.steps);
+        // you can walk on it (world/decks.ts): its top, in pieces along the
+        // track (a little overlapped: no gaps on a curve)
+        const tag = `platform ${stop.name} ${stop.at}`;
+        const middle = (FRONT + BACK) / 2 + 0.15, width = (BACK - FRONT) / 2 - 0.15;
+        for (let i = from; i < to; i++) {
+            const a = side(i, middle, TOP), z = side(i + 1, middle, TOP);
+            const dx = (z[0] - a[0]) * 0.06, dz = (z[2] - a[2]) * 0.06;
+            addDeck(a[0] - dx, a[2] - dz, a[1], z[0] + dx, z[2] + dz, z[1], width, tag);
+        }
+        // where you step off the train: on the platform, past the shelter,
+        // facing the stairs
+        const spot = side(Math.min(to - 1, centre + 2), middle, TOP);
+        stop.platform = { tag, x: spot[0], y: spot[1], z: spot[2], heading: Math.atan2(stairs.x - spot[0], stairs.z - spot[2]) * 180 / Math.PI };
+    }
     // solid: you can't ski over the platform or through the shelter
     // (circles every 2 m along it, covering 1.9 to 5.7 m out from the track)
     for (let i = from; i <= to; i++) {
@@ -610,7 +691,12 @@ function buildStairs(b: MeshBuilder, x: number, z: number, top: number, dirX: nu
             b.addBeam([side, 0.95, 0.05], [side, y1 + 0.95, z1], 0.03, STEEL, 6);
         }
     });
-    // solid, like the platform
+    // each step: something to stand on (world/decks.ts)
+    for (const step of steps) {
+        const near = step.along - TREAD / 2, far = step.along + TREAD / 2;
+        addDeck(x + dirX * near, z + dirZ * near, step.y, x + dirX * far, z + dirZ * far, step.y, STAIR_WIDTH / 2);
+    }
+    // solid when skiing, like the platform
     const length = last(steps).along;
     for (let d = 0.6; d < length + 0.6; d += 1.1) {
         const a = Math.min(d, length);
@@ -1034,12 +1120,21 @@ export class ResortRailways {
         for (const railway of this.railways) {
             const reach = railway.kind === 'funicular' ? FUNICULAR_REACH : BOARD_REACH;
             railway.stops.forEach((stop, i) => {
-                const d = Math.hypot(player.x - stop.x, player.z - stop.z);
+                // (standing on its platform: that's the one, wherever on it)
+                const d = stop.platform && player.onDeck === stop.platform.tag ? 0 : Math.hypot(player.x - stop.x, player.z - stop.z);
                 if (d < reach && d < bestD) { bestD = d; best = { railway, stop: i }; }
             });
         }
         if (!best) { if (this.hint) this.setHint(''); return; }
         const { railway, stop } = best as { railway: Railway; stop: number };
+        // a train: you get on from the platform (up its stairs, on foot)
+        const platform = railway.stops[stop].platform;
+        if (platform && player.onDeck !== platform.tag) {
+            this.setHint(player.onFoot
+                ? `WALK UP THE STAIRS ONTO THE PLATFORM TO TAKE THE ${railway.name}`
+                : `TAKE YOUR SKIS OFF (F) AND WALK UP ONTO THE PLATFORM TO TAKE THE ${railway.name}`);
+            return;
+        }
         const last = railway.stops.length - 1;
         const to = stop === last ? railway.stops[0] : railway.stops[last];
         const canBoard = player.crashTimer <= 0 && player.speed < 8;
@@ -1195,6 +1290,26 @@ export class ResortRailways {
 
     // Out on the snow beside a station, facing down the nearest piste
     private stepOut(stop: Stop) {
+        // onto the platform, on foot: walk down its stairs to the snow
+        if (stop.platform) {
+            const p = stop.platform;
+            stowSkis(false);
+            player.onFoot = true;
+            player.onDeck = p.tag;
+            player.walkSpeed = 0;
+            player.x = p.x; player.y = p.y; player.z = p.z;
+            player.heading = p.heading;
+            player.riding = false;
+            player.speed = 0;
+            player.airborne = false;
+            player.verticalVelocity = 0;
+            player.crashTimer = 0;
+            player.chairWait = 0;
+            player.groundVerticalSpeed = 0;
+            snapCamera();
+            showTrick(`${stop.name.toUpperCase()} · DOWN THE STAIRS, THEN F TO PUT YOUR SKIS ON`, 3);
+            return;
+        }
         const spot = this.ground.skiSpotNear(stop.x, stop.z);
         const near = Math.hypot(spot.x - stop.x, spot.z - stop.z) < 120;
         player.x = near ? spot.x : stop.x;

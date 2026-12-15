@@ -14,7 +14,8 @@ import {
     noSnowAt
 } from './world/ground';
 import type { GroundFeature } from './world/ground';
-import { findTreeCollision } from './world/obstacles';
+import { findTreeCollision, pushOut, type TreeTrunk } from './world/obstacles';
+import { standAt } from './world/decks';
 import { judgeLanding, endRun, scoreSlide } from './tricks';
 import { showTrick } from './hud';
 import type { PlayerInput } from './input';
@@ -168,6 +169,7 @@ export const player = {
 
     // On foot (F: skis off, carried on the shoulder)
     onFoot: false,
+    onDeck: '' as string,       // standing on a platform or stairs (world/decks.ts): which
     walkSpeed: 0,             // m/s forwards (negative = stepping back)
     walkCycle: 0,             // steps taken (for the walking animation)
     gearChange: '' as '' | 'off' | 'on',    // taking the skis off / putting them on right now
@@ -237,20 +239,32 @@ function walkStep(dt: number, input: PlayerInput) {
     let z = player.z + Math.cos(h) * player.walkSpeed * dt;
 
     // Bump into trees, walls and posts (no crash: you just stop at them)
-    const hit = findTreeCollision(x, z, WALKER_RADIUS);
-    if (hit) {
-        const dx = x - hit.x, dz = z - hit.z;
-        const d = Math.hypot(dx, dz) || 0.001;
-        x = hit.x + dx / d * (hit.radius + WALKER_RADIUS + 0.01);
-        z = hit.z + dz / d * (hit.radius + WALKER_RADIUS + 0.01);
+    // (not platforms and stairs: you climb them, world/decks.ts)
+    // (a few times: out of one thing may be into the next)
+    for (let k = 0; k < 3; k++) {
+        const hit = findTreeCollision(x, z, WALKER_RADIUS, climbable);
+        if (!hit) break;
+        ({ x, z } = pushOut(hit, x, z, WALKER_RADIUS));
     }
     [x, z] = clampPosition(x, z);
-    const y = surfaceHeight(x, z);
+    let stand = standAt(x, z, surfaceHeight(x, z), player.y, !!player.onDeck);
+    if (stand.blocked) {
+        // a wall or a drop: stay put (or slide along it, if one way is free)
+        const alongX = standAt(x, player.z, surfaceHeight(x, player.z), player.y, !!player.onDeck);
+        const alongZ = standAt(player.x, z, surfaceHeight(player.x, z), player.y, !!player.onDeck);
+        if (!alongX.blocked) { z = player.z; stand = alongX; }
+        else if (!alongZ.blocked) { x = player.x; stand = alongZ; }
+        else { x = player.x; z = player.z; stand = standAt(x, z, surfaceHeight(x, z), player.y, !!player.onDeck); player.walkSpeed = 0; }
+    }
+    player.onDeck = stand.deck ? stand.deck.tag ?? 'deck' : '';
+    const y = stand.y;
     player.groundVerticalSpeed = dt > 0 ? (y - player.y) / dt : 0;
     player.x = x; player.z = z; player.y = y;
     player.speed = Math.abs(player.walkSpeed);
     player.walkCycle += player.walkSpeed * dt / strideLength(Math.abs(player.walkSpeed));
 }
+
+const climbable = (t: TreeTrunk) => t.name === 'THE PLATFORM' || t.name === 'THE STAIRS';
 
 function clamp(value: number, min: number, max: number) {
     return Math.max(min, Math.min(max, value));
@@ -261,6 +275,7 @@ function clamp(value: number, min: number, max: number) {
 export function placePlayer(x: number, z: number, heading: number, onFoot = false) {
     resetPlayer();
     player.onFoot = onFoot;
+    player.onDeck = '';
     player.x = x;
     player.z = z;
     player.y = surfaceHeight(x, z);
@@ -290,6 +305,7 @@ export function resetPlayer() {
     player.tumbling = false;
     tumbleTime = 0;
     player.riding = false;
+    player.onDeck = '';
     player.inTaxi = false;
     player.inHeli = false;
     player.onCarpet = false;
@@ -475,17 +491,18 @@ function hitTrees() {
     const tree = findTreeCollision(player.x, player.z, SKIER_RADIUS);
     if (!tree) return;
 
-    // Push the skier back out of the trunk
-    const dx = player.x - tree.x;
-    const dz = player.z - tree.z;
-    const distance = Math.hypot(dx, dz) || 0.001;
-    const minimumDistance = tree.radius + SKIER_RADIUS;
-
-    // (a tiny gap so we are clearly outside the trunk next frame)
-    const normalX = dx / distance;
-    const normalZ = dz / distance;
-    player.x = tree.x + normalX * (minimumDistance + 0.02);
-    player.z = tree.z + normalZ * (minimumDistance + 0.02);
+    // Push the skier back out of the trunk (a tiny gap so we are clearly
+    // outside next frame; straight out sideways from a railway track)
+    const out = pushOut(tree, player.x, player.z, SKIER_RADIUS);
+    const normalX = out.nx, normalZ = out.nz;
+    player.x = out.x;
+    player.z = out.z;
+    // (out of one thing may be into the next)
+    for (let k = 0; k < 2; k++) {
+        const next = findTreeCollision(player.x, player.z, SKIER_RADIUS);
+        if (!next) break;
+        ({ x: player.x, z: player.z } = pushOut(next, player.x, player.z, SKIER_RADIUS));
+    }
 
     const hardHit = player.speed > 4 && player.crashTimer <= 0;
     if (hardHit) {
@@ -510,6 +527,20 @@ function hitTrees() {
         const downZ = surfaceHeight(player.x, player.z - 1) - surfaceHeight(player.x, player.z + 1);
         const steep = Math.hypot(downX, downZ);
         if (steep > 0.01) { dirX = downX / steep; dirZ = downZ / steep; }
+        // (but not facing back into it, e.g. a track across the slope:
+        // along it instead, the downhill way)
+        const back = dirX * normalX + dirZ * normalZ;
+        if (back < 0.15) {
+            // along it (the way that goes down more), a little away from it
+            let ax = -normalZ, az = normalX;
+            const ahead = surfaceHeight(player.x + ax * 3, player.z + az * 3);
+            const behind = surfaceHeight(player.x - ax * 3, player.z - az * 3);
+            if (behind < ahead) { ax = -ax; az = -az; }
+            dirX = ax + 0.15 * normalX;
+            dirZ = az + 0.15 * normalZ;
+            const l = Math.hypot(dirX, dirZ) || 1;
+            dirX /= l; dirZ /= l;
+        }
         player.heading = Math.atan2(dirX, dirZ) * 180 / Math.PI;
     }
     const into = dirX * normalX + dirZ * normalZ;
@@ -916,7 +947,9 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         if (!bareWarned) showTrick(`NO SNOW ON ${bare}`, 1.2);
     }
     bareWarned = !!bare;
-    if (feetPressed && player.onFoot && bare) {
+    if (feetPressed && player.onFoot && player.onDeck) {
+        showTrick('WALK DOWN THE STAIRS FIRST: NO SKIING ON THE PLATFORM', 1.6);
+    } else if (feetPressed && player.onFoot && bare) {
         showTrick(`NO SNOW ON ${bare}: WALK TO THE SNOW`, 1.4);
     } else if (feetPressed && !crashed && !player.airborne && player.sliding < 0) {
         if (player.onFoot) {

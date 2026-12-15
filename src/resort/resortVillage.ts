@@ -287,7 +287,9 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
     }
     console.log(`ALPINE: ${plans.length} buildings (${cleared} left out at lift stations), ${signed.length} signs: ` +
         Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(', '));
-    return { middle };
+    // (the biggest church: its bells ring the hours, worldSounds.ts)
+    const church = plans.filter(p => p.style === 'church').sort((a, b) => b.size - a.size)[0];
+    return { middle, church: church ? { x: church.centre[0], z: church.centre[1] } : null };
 }
 
 // ---------- STYLES ----------

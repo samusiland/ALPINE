@@ -220,7 +220,9 @@ export class MeshBuilder {
     addSurface(
         rows: number, columns: number,
         point: (row: number, column: number) => Vec3Tuple,
-        options: { wrap?: boolean; color?: (row: number, column: number) => RGB; uv?: (row: number, column: number) => [number, number]; facing?: Vec3Tuple } = {}
+        options: { wrap?: boolean; color?: (row: number, column: number) => RGB; uv?: (row: number, column: number) => [number, number]; facing?: Vec3Tuple;
+            // squares to leave out (the normals stay those of the whole surface)
+            skip?: (row: number, column: number) => boolean } = {}
     ) {
         const first = this.positions.length / 3;
         const points: Vec3Tuple[] = [];
@@ -297,10 +299,14 @@ export class MeshBuilder {
                 options.color ? options.color(r, c) : WHITE, u, v);
         });
 
-        for (const [a, b, c] of triangles) {
+        triangles.forEach(([a, b, c], k) => {
+            if (options.skip) {
+                const square = k >> 1;
+                if (options.skip(Math.floor(square / columns), square % columns)) return;
+            }
             if (flip) this.indices.push(first + a, first + c, first + b);
             else this.indices.push(first + a, first + b, first + c);
-        }
+        });
     }
 
     // A smooth tube through a list of cross-sections ("rings"), like a

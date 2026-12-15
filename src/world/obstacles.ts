@@ -8,6 +8,10 @@ export interface TreeTrunk {
     z: number;
     radius: number;
     name?: string;      // what it is, for the crash message (trees have none)
+    // (one piece of something long and straight, like a railway track:
+    // the way it runs. Pushed out, you go straight away from it, not
+    // round the piece into the next one)
+    along?: [number, number];
 }
 
 const COLLISION_CELL = 10;
@@ -19,8 +23,25 @@ function cellKey(cellX: number, cellZ: number): string {
 
 // Something solid that isn't a tree: `name` is shown when you crash into it
 // (e.g. "THE LIFT HUT" gives "HIT THE LIFT HUT!")
-export function addObstacle(x: number, z: number, radius: number, name: string) {
-    addCollisionTree({ x, z, radius, name });
+export function addObstacle(x: number, z: number, radius: number, name: string, along?: [number, number]) {
+    addCollisionTree({ x, z, radius, name, along });
+}
+
+// Where to put something of radius `r` at (x, z) so it's just outside the
+// obstacle, and the way out (unit)
+export function pushOut(tree: TreeTrunk, x: number, z: number, r: number): { x: number; z: number; nx: number; nz: number } {
+    const dx = x - tree.x, dz = z - tree.z;
+    const clear = tree.radius + r + 0.02;
+    if (tree.along) {
+        // straight out sideways, keeping how far along it you are
+        const [ax, az] = tree.along;
+        const t = dx * ax + dz * az;
+        let nx = -az, nz = ax;
+        if (dx * nx + dz * nz < 0) { nx = -nx; nz = -nz; }
+        return { x: tree.x + ax * t + nx * clear, z: tree.z + az * t + nz * clear, nx, nz };
+    }
+    const d = Math.hypot(dx, dz) || 0.001;
+    return { x: tree.x + dx / d * clear, z: tree.z + dz / d * clear, nx: dx / d, nz: dz / d };
 }
 
 export function addTreeTrunk(x: number, z: number, radius: number) {
@@ -44,7 +65,8 @@ export function setTrunkFinder(finder: TrunkFinder) {
 }
 
 // Returns the tree the skier is touching, or null
-export function findTreeCollision(x: number, z: number, skierRadius: number): TreeTrunk | null {
+// (`skip`: things to walk through, e.g. a platform you climb instead)
+export function findTreeCollision(x: number, z: number, skierRadius: number, skip?: (t: TreeTrunk) => boolean): TreeTrunk | null {
     if (extraTrunks) {
         const trunk = extraTrunks(x, z, skierRadius);
         if (trunk) return trunk;
@@ -58,7 +80,7 @@ export function findTreeCollision(x: number, z: number, skierRadius: number): Tr
             if (!trees) continue;
 
             for (const tree of trees) {
-                if (Math.hypot(x - tree.x, z - tree.z) < tree.radius + skierRadius) {
+                if (Math.hypot(x - tree.x, z - tree.z) < tree.radius + skierRadius && !skip?.(tree)) {
                     return tree;
                 }
             }

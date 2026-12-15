@@ -40,6 +40,7 @@ import { Daylight } from './daylight.ts';
 import { slopeCrowd } from './liftHours.ts';
 import { updateLampLights } from './nightLights.ts';
 import { Snowcats } from './snowcats.ts';
+import { WorldSounds } from './worldSounds.ts';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { clockTotal, sunDirection } from '../dayClock';
 import { setDaylight } from '../weather';
@@ -82,6 +83,7 @@ export function createResortWorld(slug: string): World {
     let jobs: ResortJobs;
     let daylight: Daylight;
     let snowcats: Snowcats;
+    let sounds: WorldSounds;
     let groomedDay = 0;
     let villageName = 'The';
 
@@ -175,7 +177,7 @@ export function createResortWorld(slug: string): World {
             onProgress('Building the village');
             await nextFrame();
             const streetList = village.streets.filter(s => nearHouses(ground, s.points));
-            const { middle } = createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z),
+            const { middle, church } = createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z),
                 new StreetIndex(streetList), village.places);
             onProgress('Clearing the streets');
             await nextFrame();
@@ -220,6 +222,15 @@ export function createResortWorld(slug: string): World {
             border = new ResortBorder(ground);
             snowcats = new Snowcats(ground, macro, skiers.pisteLines);
             groomedDay = groomingDay();
+            sounds = new WorldSounds({
+                stations: () => lifts.stationSounds(),
+                snowcat: (x, z) => snowcats.nearest(x, z),
+                church: church ? { ...church, y: ground.surfaceHeight(church.x, church.z) } : null,
+                restaurants: restaurants.list.map(r => {
+                    const y = ground.surfaceHeight(r.x, r.z);
+                    return { x: r.x, y, z: r.z, mountain: y > 1800 };
+                })
+            });
         },
 
         // (the lifts run first: they move you while you ride them)
@@ -250,6 +261,8 @@ export function createResortWorld(slug: string): World {
 
         // (after the player has moved, so a hit is checked where you are now)
         afterPlayer(dt) {
+            // the sounds around you: lifts, groomers, bells, restaurants
+            sounds.update(dt, cameraEntity);
             // (your race's piste is closed to everyone else)
             skiers.setClosed(races.active ? (x, z) => races.onClosedCourse(x, z) : null);
             // (busy by day, empty at night)
@@ -281,7 +294,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { daylight, snowcats, ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { daylight, sounds, snowcats, ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

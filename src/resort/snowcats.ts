@@ -145,6 +145,17 @@ export class Snowcats {
         console.log(`ALPINE: ${this.cats.length} snow groomers`);
     }
 
+    // The nearest snow groomer at work (for its engine's sound)
+    nearest(x: number, z: number): { x: number; y: number; z: number } | null {
+        let best: Cat | null = null, bestD = Infinity;
+        for (const c of this.cats) {
+            if (!c.out) continue;
+            const d = Math.hypot(c.x - x, c.z - z);
+            if (d < bestD) { bestD = d; best = c; }
+        }
+        return best ? { x: best.x, y: best.y, z: best.z } : null;
+    }
+
     update(dt: number, camera: pc.Vec3) {
         this.time += dt;
         const at = clockMinutes();

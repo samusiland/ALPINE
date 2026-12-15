@@ -33,9 +33,9 @@ import type { ResortGround } from './resortGround.ts';
 // --------------------------------------------------
 
 const HELIPORT = { lat: 46.0286, lon: 7.7531 };   // Zermatt's heliport
-const CRUISE = 62;                  // m/s (about 225 km/h)
-const ACCELERATION = 3.5;           // m/s²
-const CLIMB = 6;                    // m/s straight up or down near the ground
+const CRUISE = 70;                  // m/s (about 250 km/h: flat out, as the real ones on a rescue)
+const ACCELERATION = 7;             // m/s² (nose down hard: it gets going quickly)
+const CLIMB = 9;                    // m/s straight up or down near the ground
 const HOVER = 22;                   // metres above a landing spot before going straight down
 const CLEARANCE = 110;
 const JUMP_HEIGHT = 120;            // metres above the ground to jump out in the wingsuit              // metres above the mountains in flight
@@ -43,7 +43,7 @@ const DOOR = 14;                    // metres from the helicopter to get in
 const GIVE_UP = 180;                // seconds it waits for you
 const WALKED_OFF = 300;             // metres from the pickup: cancelled
 const HURRY = 3;
-const SPIN_UP = 0.22;               // share of full rotor speed per second
+const SPIN_UP = 0.5;                // share of full rotor speed per second (2 s: the engine is kept warm)
 
 // Drops: where they may be
 const DROP_LOWEST = 2900, DROP_HIGHEST = 3950;
@@ -334,7 +334,8 @@ export class ResortHeli {
         // the rotors: turning whenever it's not parked
         const wantSpin = this.phase === 'parked' ? 0 : 1;
         this.spin = Math.max(0, Math.min(1, this.spin + Math.sign(wantSpin - this.spin) * SPIN_UP * dt));
-        spinRotors(this.heli, this.spin, dt, this.rotorState);
+        const groundY = this.ground.surfaceHeight(this.position.x, this.position.z);
+        spinRotors(this.heli, this.spin, dt, this.rotorState, this.position.y - groundY);
 
         switch (this.phase) {
             case 'parked':
