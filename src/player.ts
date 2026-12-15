@@ -20,6 +20,7 @@ import { showTrick } from './hud';
 import type { PlayerInput } from './input';
 import { settings } from './settings';
 import { glideStep, openWing, flight, LOWEST_OPENING } from './gliderFlight';
+import { wingsuitStep, spreadWingsuit, suitFlight, LOWEST_SPREAD } from './wingsuitFlight';
 import { careerFlight } from './career';
 import { gear, waxFriction } from './equipment';
 import { energy } from './restaurants';
@@ -157,6 +158,12 @@ export const player = {
     glideBrake: 0,            // 0..1 both brakes pulled (S)
     glideSpeedBar: 0,         // 0..1 speed bar pushed (W)
 
+    // The wingsuit (V high in the air; see wingsuitFlight.ts)
+    wingsuit: false,          // flying in the wingsuit
+    suitOpen: 0,              // 0 = arms in .. 1 = fully spread
+    suitBank: 0,              // degrees banked (+ = turning left)
+    suitPitch: 0,             // -1 flare (S) .. +1 dive (W)
+
     // On foot (F: skis off, carried on the shoulder)
     onFoot: false,
     walkSpeed: 0,             // m/s forwards (negative = stepping back)
@@ -177,6 +184,9 @@ export interface PlayerFrame {
 let jumpWasPressed = false;
 let resetWasPressed = false;
 let glideWasPressed = false;
+let suitWasPressed = false;
+let pullWarned = false;
+const PULL_WARNING = 120;           // metres above the ground: open the parachute!
 let feetWasPressed = false;
 
 // ---------- ON FOOT ----------
@@ -292,12 +302,20 @@ export function resetPlayer() {
     player.gliding = false;
     player.wingOpen = 0;
     player.glideBank = 0;
+    player.wingsuit = false;
+    player.suitOpen = 0;
+    player.suitBank = 0;
+    player.suitPitch = 0;
     player.onFoot = !!start.onFoot;
     player.walkSpeed = 0;
     player.gearChange = '';
     player.gearProgress = 0;
     endRun();
 }
+
+// W / S in the wingsuit this frame
+let suitDive = 0;
+let suitFlare = 0;
 
 // W / S under the wing this frame
 let glideSpeedBar = 0;
@@ -312,6 +330,14 @@ function land(groundY: number, frame: PlayerFrame) {
     // Touching down under the wing: a flight, not a trick (no air-time
     // bonus); the wing collapses behind you (glider.ts)
     const wasFlying = player.gliding;
+    // In the wingsuit, without the parachute: nobody lands that
+    const inSuit = player.wingsuit;
+    if (inSuit) {
+        player.wingsuit = false;
+        player.suitBank = 0;
+        player.airTime = 0;
+        showTrick('NO PARACHUTE!', 2.5);
+    }
     if (wasFlying) {
         player.gliding = false;
         player.airTime = 0;
@@ -331,7 +357,7 @@ function land(groundY: number, frame: PlayerFrame) {
     // the hard groomed piste does not
     const cushion = 1 - 0.35 * offPisteAmount(player.x, player.z);
 
-    const quality = judgeLanding({
+    const quality = inSuit ? 'crash' : judgeLanding({
         spin: player.airRotation,
         flip: player.flipRotation,
         grabTime: player.grabTime,
@@ -706,6 +732,10 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         player.heading = freeHeading
             ? ((player.heading % 360) + 540) % 360 - 180
             : clamp(player.heading, -MAX_HEADING, MAX_HEADING);
+    } else if (player.wingsuit) {
+        // In the wingsuit (wingsuitFlight.ts); a tree ends the flight
+        if (crashed) player.wingsuit = false;
+        else wingsuitStep(player, dt, steering, suitDive, suitFlare);
     } else if (player.gliding) {
         // Under the wing (gliderFlight.ts). A crash (a tree) tears you
         // out of the flight: the wing collapses and you fall.
@@ -792,7 +822,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             player.y = groundY;
         }
     } else {
-        if (!player.gliding) player.verticalVelocity -= GRAVITY * dt;
+        if (!player.gliding && !player.wingsuit) player.verticalVelocity -= GRAVITY * dt;
         player.y += player.verticalVelocity * dt;
 
         if (player.y <= groundY) {
@@ -920,7 +950,14 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     glideWasPressed = input.glide;
     if (glidePressed && !crashed) {
         const above = player.airborne ? player.y - surfaceHeight(player.x, player.z) : 0;
-        if (player.gliding) {
+        if (player.wingsuit) {
+            // the parachute: out of the wingsuit flight, under a canopy
+            // (gliderFlight.ts flies it, glider.ts draws it)
+            player.wingsuit = false;
+            openWing(player);
+            const dropped = Math.max(0, suitFlight.startY - player.y);
+            showTrick(`PARACHUTE OUT  ·  WINGSUIT ${(suitFlight.distance / 1000).toFixed(1)} KM  ·  ${suitFlight.time.toFixed(0)} S  ·  ${Math.round(dropped)} M DOWN  ·  TOP ${Math.round(suitFlight.top * 3.6)} KM/H`, 4);
+        } else if (player.gliding) {
             player.gliding = false;
             showTrick('WING RELEASED', 1.5);
         } else if (player.airborne && player.sliding < 0 && above >= LOWEST_OPENING) {
@@ -930,6 +967,25 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
             showTrick(player.airborne ? 'TOO LOW FOR THE WING' : 'JUMP FIRST, THEN G', 1.2);
         }
     }
+    // V: spread the wingsuit (high in the air: off a cliff, out of the helicopter)
+    const suitPressed = input.wingsuit && !suitWasPressed;
+    suitWasPressed = input.wingsuit;
+    if (suitPressed && !crashed && !player.gliding && !player.wingsuit && player.sliding < 0) {
+        const above = player.airborne ? player.y - surfaceHeight(player.x, player.z) : 0;
+        if (player.airborne && above >= LOWEST_SPREAD) {
+            spreadWingsuit(player);
+            showTrick('WINGSUIT  ·  G FOR THE PARACHUTE', 2);
+        } else {
+            showTrick(player.airborne ? 'TOO LOW FOR THE WINGSUIT' : 'JUMP OFF A CLIFF (OR OUT OF THE HELICOPTER), THEN V', 1.6);
+        }
+    }
+    suitDive = player.wingsuit && input.accelerate ? 1 : 0;
+    suitFlare = player.wingsuit && input.brake ? 1 : 0;
+    if (player.wingsuit) {
+        player.flipInput = 0;
+        player.grabbing = false;
+    }
+
     // Under the wing W and S are the speed bar and the brakes, A D steer:
     // no flips or grabs
     glideSpeedBar = player.gliding && input.accelerate ? 1 : 0;
@@ -977,6 +1033,14 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     player.heightAboveGround = player.airborne
         ? player.y - surfaceHeight(player.x, player.z)
         : 0;
+
+    // In the wingsuit close to the ground: time for the parachute
+    if (player.wingsuit && player.suitOpen >= 1 && player.heightAboveGround < PULL_WARNING) {
+        if (!pullWarned) showTrick('PULL! G FOR THE PARACHUTE', 1.5);
+        pullWarned = true;
+    } else if (!player.wingsuit || player.heightAboveGround > PULL_WARNING * 1.5) {
+        pullWarned = false;
+    }
 
     player.crashTimer = Math.max(0, player.crashTimer - dt);
     player.landingCompression = Math.max(0, player.landingCompression - dt * 0.8);

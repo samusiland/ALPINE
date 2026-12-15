@@ -167,6 +167,7 @@ const SKI_CONTROLS: Control[] = [
     ['SPACE', 'HOLD TO LOAD, RELEASE TO JUMP'],
     ['IN THE AIR:', 'A D SPIN · W FRONTFLIP · S BACKFLIP · SHIFT GRAB'],
     ['G', 'OPEN THE SPEED-FLYING WING (IN THE AIR)'],
+    ['V', 'SPREAD THE WINGSUIT (HIGH IN THE AIR, OFF A CLIFF)'],
     ['F', 'TAKE YOUR SKIS OFF AND WALK (WHEN STOPPED)'],
     ['E', 'GET ON A LIFT (AT ITS BOTTOM STATION)']
 ];
@@ -176,6 +177,13 @@ const FLY_CONTROLS: Control[] = [
     ['W / ↑', 'SPEED BAR: FASTER, SINKS MORE'],
     ['S / ↓', 'BRAKES: SLOWER · FLARE JUST BEFORE LANDING'],
     ['G', 'LET GO OF THE WING']
+];
+
+const SUIT_CONTROLS: Control[] = [
+    ['A D / ← →', 'BANK AND TURN'],
+    ['W / ↑', 'DIVE: STEEPER AND FASTER'],
+    ['S / ↓', 'FLARE: PULL UP (COSTS SPEED)'],
+    ['G', 'OPEN THE PARACHUTE (YOU CAN\'T LAND WITHOUT IT!)']
 ];
 
 const WALK_CONTROLS: Control[] = [
@@ -214,7 +222,8 @@ const RIDE_CONTROLS: Record<RideKind, Control[]> = {
         ['SPACE', 'CLIMB (AND LIFT OFF)'],
         ['SHIFT', 'GO DOWN (AND LAND)'],
         ['E', 'GET OUT (LANDED ON LEVEL SNOW)'],
-        ['G', 'AUTOPILOT BACK TO THE HELIPORT']
+        ['G', 'AUTOPILOT BACK TO THE HELIPORT'],
+        ['V', 'JUMP OUT IN THE WINGSUIT (HIGH UP)']
     ]
 };
 
@@ -246,16 +255,18 @@ export function setRideControls(kind: RideKind, name = '') {
 }
 
 // Every frame: skiing, flying under the wing, or carried by a ride?
-export function showControls(mode: 'ski' | 'fly' | 'walk' | 'ride') {
+export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride') {
     const key = mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode;
     if (key === shownControls) return;
     shownControls = key;
     const list = mode === 'ride' ? [...RIDE_CONTROLS[rideKind], ...ALWAYS]
         : mode === 'fly' ? [...FLY_CONTROLS, ...ALWAYS]
+        : mode === 'suit' ? [...SUIT_CONTROLS, ...ALWAYS]
         : mode === 'walk' ? [...WALK_CONTROLS, ...ALWAYS]
         : [...SKI_CONTROLS, ...ALWAYS];
     const title = mode === 'ride' ? `<div class="controls-title">${rideTitle || RIDE_NAMES[rideKind]}</div>`
         : mode === 'fly' ? '<div class="controls-title">SPEED FLYING</div>'
+        : mode === 'suit' ? '<div class="controls-title">WINGSUIT</div>'
         : mode === 'walk' ? '<div class="controls-title">ON FOOT</div>' : '';
     controlsDisplay.innerHTML = title + list.map(([k, what]) => `${k} &nbsp; ${what}`).join('<br>');
     // a short fade so the change is noticed, not a jump

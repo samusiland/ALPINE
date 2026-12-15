@@ -5,6 +5,7 @@ import { isMenuOpen, openHeli } from '../menu';
 import { showHint, showTrick, setRideControls } from '../hud';
 import { skier, stowSkis } from '../skier';
 import { snapCamera } from '../camera';
+import { spreadWingsuit } from '../wingsuitFlight';
 import { career, earn, formatChf, spend } from '../career';
 import { registerHeli, heliPrice, RENT_ID, RENT_PER_MINUTE, RENT_PRICE, type HeliRow } from '../heli';
 import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
@@ -36,7 +37,8 @@ const CRUISE = 62;                  // m/s (about 225 km/h)
 const ACCELERATION = 3.5;           // m/s²
 const CLIMB = 6;                    // m/s straight up or down near the ground
 const HOVER = 22;                   // metres above a landing spot before going straight down
-const CLEARANCE = 110;              // metres above the mountains in flight
+const CLEARANCE = 110;
+const JUMP_HEIGHT = 120;            // metres above the ground to jump out in the wingsuit              // metres above the mountains in flight
 const DOOR = 14;                    // metres from the helicopter to get in
 const GIVE_UP = 180;                // seconds it waits for you
 const WALKED_OFF = 300;             // metres from the pickup: cancelled
@@ -106,6 +108,7 @@ export class ResortHeli {
     private readonly velocity = new pc.Vec3();
     private yawRate = 0;
     private autoWas = false;
+    private suitWas = true;         // (V held: jump out in the wingsuit)
     private readonly pin: pc.Entity;
     private load = 0;               // how hard the rotor works (for the sound)
     private loadSpeed = 0;
@@ -469,6 +472,8 @@ export class ResortHeli {
         this.skipWas = input.board;
         const auto = input.glide && !this.autoWas;
         this.autoWas = input.glide;
+        const jump = input.wingsuit && !this.suitWas;
+        this.suitWas = input.wingsuit;
         const h = this.heading * Math.PI / 180;
         const fx = Math.sin(h), fz = Math.cos(h), sx = Math.cos(h), sz = -Math.sin(h);
         const v = this.velocity;
@@ -548,6 +553,11 @@ export class ResortHeli {
 
         const landed = p.y - below < 0.35 && Math.hypot(v.x, v.z) < 3;
         if (this.rental) {
+            // V: out of the door in the wingsuit (high enough to fly)
+            if (jump && ready) {
+                if (p.y - below >= JUMP_HEIGHT) { this.jumpOut(); return; }
+                showTrick(`TOO LOW TO JUMP · CLIMB (SPACE) TO ${JUMP_HEIGHT} M ABOVE THE GROUND`, 2);
+            }
             // anywhere you like
             if (!ready) this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
             else if (landed && exit) {
@@ -555,7 +565,7 @@ export class ResortHeli {
                 else this.getOut(false);
             } else {
                 const high = Math.round(p.y - below);
-                this.setHint(`${landed ? 'LANDED · E TO GET OUT' : `${Math.round(p.y)} M · ${high} M ABOVE THE GROUND`} · ${this.meter()} · G: BACK TO THE HELIPORT`);
+                this.setHint(`${landed ? 'LANDED · E TO GET OUT' : `${Math.round(p.y)} M · ${high} M ABOVE THE GROUND${high >= JUMP_HEIGHT ? ' · V TO JUMP OUT IN THE WINGSUIT' : ''}`} · ${this.meter()} · G: BACK TO THE HELIPORT`);
             }
             return;
         }
@@ -851,6 +861,42 @@ export class ResortHeli {
         this.run = { name: drop.name, top: player.y, vertical: drop.vertical };
         this.phase = 'dropping';
         this.waited = 0;
+    }
+
+    // Out of the door in flight, in the wingsuit (wingsuitFlight.ts): the
+    // rental ends and the pilot flies it home
+    private jumpOut() {
+        const v = this.velocity, p = this.position;
+        const h = this.heading * Math.PI / 180;
+        showTrick(`OUT OF THE DOOR!  ·  ${this.meter()} IN ALL`, 3);
+        this.rental = false;
+        this.drop = null;
+        this.run = null;
+        player.riding = false;
+        player.inTaxi = false;
+        player.inHeli = false;
+        player.onFoot = false;
+        player.crashTimer = 0;
+        player.landedRotation = 0;
+        player.airRotation = 0;
+        player.flipRotation = 0;
+        skier.enabled = true;
+        stowSkis(false);
+        // (out of the side door, below the skids)
+        player.x = p.x + Math.cos(h) * 1.5;
+        player.z = p.z - Math.sin(h) * 1.5;
+        player.y = p.y - 1.5;
+        player.heading = this.heading;
+        player.speed = Math.max(0.5, v.x * Math.sin(h) + v.z * Math.cos(h));
+        player.verticalVelocity = Math.min(0, v.y);
+        player.airborne = true;
+        player.airTime = 0;
+        spreadWingsuit(player);
+        snapCamera();
+        this.flight = this.plan(this.position, this.pad);
+        this.flight.speed = Math.hypot(v.x, v.z);
+        this.phase = 'returning';
+        this.setHint('');
     }
 
     // The run: ski (most of) it to the bottom for reputation

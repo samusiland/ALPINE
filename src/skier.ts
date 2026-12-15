@@ -5,6 +5,7 @@ import { slopeAlong, headingFromFallLine, drawnLift, offPisteAmount } from './wo
 import { MeshBuilder } from './meshBuilder';
 import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
 import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
+import { pathAngle } from './wingsuitFlight';
 import { BONE, bindPositions, buildPants, buildJacket, buildSleeves } from './skierClothes';
 import type { BindMeasurements } from './skierClothes';
 import {
@@ -623,6 +624,21 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         pose = { ankle: 12, thighBack: 30, spine: 6, armForward: 85, armOut: 20, elbow: 40, poleAngle: 0 };
     }
 
+    // The wingsuit: body straight and a little arched, legs straight and
+    // apart, arms spread out to the sides (back a little to dive, forward
+    // to flare), stretching the fabric wings between them
+    if (player.wingsuit) {
+        const s = smoothStep(player.suitOpen);
+        const p = player.suitPitch;
+        const suit: Pose = {
+            ankle: 2, thighBack: -4, spine: -10,
+            armForward: -12 - 18 * Math.max(0, p) + 22 * Math.max(0, -p),
+            armOut: 78 - 14 * Math.max(0, p),
+            elbow: 6, poleAngle: 0
+        };
+        pose = blendPose(pose, suit, s);
+    }
+
     // Landing: the knees absorb the impact
     pose.thighBack += player.landingCompression * 220;
     pose.ankle += player.landingCompression * 80;
@@ -715,6 +731,12 @@ let bodyDrop = 0;            // legs absorbing bumps (metres)
 let lastGroundSpeed = 0;
 let idleTime = 0;
 let flyRoll = 0;             // swinging out under a banked wing
+let suitTilt = 0;            // the wingsuit: lying forward (degrees)
+let suitBankShown = 0;       // ...banked into a turn
+let suitSpread = 0;          // ...arms and legs spread (0..1)
+let suitPoles = false;       // (poles hidden while in the wingsuit)
+const bankRotation = new pc.Quat();
+const tiltRotation = new pc.Quat();
 let walkAmount = 0;          // 0 standing .. 1 walking (blends the steps in)
 let walkTwist = 0;           // shoulders turning against the hips with each step
 
@@ -823,15 +845,30 @@ export function updateSkierModel(
     // ---------- WHOLE BODY ----------
     // Flips turn the body around its middle (not around the feet).
     // After landing, any small leftover angle settles out smoothly.
+    // The wingsuit: lying forward, roughly level along the flight (a
+    // little nose-up against the air), banked into turns round the
+    // direction of flight
+    const suitTarget = player.wingsuit
+        ? Math.max(40, Math.min(110, 72 + 0.6 * pathAngle(player) + 10 * player.suitPitch))
+        : 0;
+    suitTilt = approach(suitTilt, suitTarget, player.wingsuit ? 3 : 5, dt);
+    suitBankShown = approach(suitBankShown, player.wingsuit ? -player.suitBank : 0, 5, dt);
+    suitSpread = approach(suitSpread, player.wingsuit ? player.suitOpen : 0, 6, dt);
+    if (suitPoles !== player.wingsuit) {
+        suitPoles = player.wingsuit;
+        showPoles(!suitPoles);
+    }
     if (player.airborne) {
-        visualFlip = player.flipRotation;
+        visualFlip = player.flipRotation + suitTilt;
     } else {
         visualFlip = ((visualFlip % 360) + 540) % 360 - 180;
         visualFlip = approach(visualFlip, 0, 15, dt);
     }
     flipRotation.setFromEulerAngles(visualFlip, 0, 0);
+    bankRotation.setFromEulerAngles(0, 0, suitBankShown);
+    tiltRotation.mul2(bankRotation, flipRotation);
     yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation, 0);
-    flipRotation.transformVector(BODY_MIDDLE, flipOffset);
+    tiltRotation.transformVector(BODY_MIDDLE, flipOffset);
     flipOffset.sub2(BODY_MIDDLE, flipOffset);
     yawRotation.transformVector(flipOffset, flipOffset);
 
@@ -864,7 +901,7 @@ export function updateSkierModel(
     yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation + slideStance + fallen.spin, 0);
     pitchRotation.setFromEulerAngles(slopePitch, 0, 0);
     rollRotation.setFromEulerAngles(0, 0, roll);
-    rotation.mul2(yawRotation, flipRotation).mul(pitchRotation).mul(rollRotation);
+    rotation.mul2(yawRotation, tiltRotation).mul(pitchRotation).mul(rollRotation);
     skier.setRotation(rotation);
 
     // Fallen: the body tips over around the hips (not the feet), so the
@@ -977,7 +1014,7 @@ export function updateSkierModel(
         const kneePosZ = SHIN_LENGTH * Math.sin(shinAngle);
         const thighBack = Math.atan2(kneePosZ - dz, hipY - kneePosY);
 
-        leg.foot.setLocalPosition(leg.side * FOOT_SPACING, footLift[i], footZ[i]);
+        leg.foot.setLocalPosition(leg.side * (FOOT_SPACING + 0.16 * suitSpread), footLift[i], footZ[i]);
         leg.ankle.setLocalEulerAngles(shinAngle * 180 / Math.PI, 0, 0);
         leg.knee.setLocalPosition(0, kneePosY - footLift[i], kneePosZ);
         leg.knee.setLocalEulerAngles(-thighBack * 180 / Math.PI, 0, 0);
@@ -1011,7 +1048,8 @@ export function updateSkierModel(
 
     // Keep the head level and looking ahead, a little into the turn
     headTurn = approach(headTurn, onSnow ? steering * 10 - upperTwist * 0.4 : 0, 4, dt);
-    neck.setLocalEulerAngles(-current.spine * 0.85 - idle * 0.8, headTurn, 0);
+    // (lying forward in the wingsuit: the head lifts to look ahead)
+    neck.setLocalEulerAngles(-current.spine * 0.85 - idle * 0.8 - suitTilt * 0.55, headTurn, 0);
 
     // ---------- ARMS AND POLES ----------
     grabAmount = approach(grabAmount, player.grabbing ? 1 : 0, 14, dt);
@@ -1182,4 +1220,32 @@ export function pelvisJoint(): pc.Entity {
 export function handPoint(side: number, out: pc.Vec3): pc.Vec3 {
     const arm = arms.find(a => a.side === side)!;
     return out.copy(arm.pole.getPosition());
+}
+
+// ---------- THE WINGSUIT'S FABRIC (wingsuit.ts) ----------
+// Where the fabric wings are sewn on, in the world: 'wrist', 'shoulder',
+// 'hip', 'knee' and 'ankle' (side +1 = left)
+const pointLocal = new pc.Vec3();
+export function bodyPoint(what: 'wrist' | 'shoulder' | 'hip' | 'knee' | 'ankle', side: number, out: pc.Vec3): pc.Vec3 {
+    const arm = arms.find(a => a.side === side)!;
+    const leg = legs.find(l => l.side === side)!;
+    switch (what) {
+        case 'wrist': return out.copy(arm.pole.getPosition());
+        case 'shoulder':
+            // (the armpit: a little below and inside the shoulder joint)
+            pointLocal.set(-side * 0.03, -0.09, 0);
+            return arm.shoulder.getWorldTransform().transformPoint(pointLocal, out);
+        case 'hip':
+            pointLocal.set(side * 0.12, -0.02, 0);
+            return pelvis.getWorldTransform().transformPoint(pointLocal, out);
+        case 'knee': return out.copy(leg.knee.getPosition());
+        default:
+            pointLocal.set(0, 0.05, 0);
+            return leg.ankle.getWorldTransform().transformPoint(pointLocal, out);
+    }
+}
+
+// The way the skier's back faces, in the world (the fabric billows that way)
+export function backDirection(out: pc.Vec3): pc.Vec3 {
+    return skier.getWorldTransform().transformVector(pc.Vec3.BACK, out).normalize();
 }

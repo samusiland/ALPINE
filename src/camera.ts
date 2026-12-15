@@ -37,6 +37,7 @@ let speedAmount = 0;            // 0 = stopped, 1 = full speed
 let showcaseAmount = 0;         // 0 = chase view, 1 = menu view
 let rideAmount = 0;             // 0 = chase view, 1 = chairlift view
 let flyAmount = 0;              // 0 = chase view, 1 = pulled back to show the wing
+let suitAmount = 0;             // 0 = chase view, 1 = pulled back behind the wingsuit
 let footAmount = 0;             // 0 = chase view, 1 = closer, at walking height
 let heliAmount = 0;             // 0 = chase view, 1 = well back, to see the whole helicopter
 let snapNextFrame = true;
@@ -106,8 +107,11 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     // In the helicopter: well back and above, the whole machine in view
     heliAmount = approach(heliAmount, player.inHeli ? 1 : 0, 2, dt === 0 ? 1 : dt);
     const heli = easeInOut(heliAmount);
-    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly - 3.3 * foot + 15 * heli) * settings.cameraDistance;
-    const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly - 1.1 * foot + 3.5 * heli) * settings.cameraDistance;
+    // In the wingsuit: further back, to see the flight and the ground coming
+    suitAmount = approach(suitAmount, player.wingsuit ? 1 : 0, 1.5, dt === 0 ? 1 : dt);
+    const suit = easeInOut(suitAmount);
+    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly + 4 * suit - 3.3 * foot + 15 * heli) * settings.cameraDistance;
+    const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly + 1.0 * suit - 1.1 * foot + 3.5 * heli) * settings.cameraDistance;
 
     const x = player.x - forwardX * distance;
     const z = player.z - forwardZ * distance;

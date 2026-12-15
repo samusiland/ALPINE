@@ -504,7 +504,7 @@ export class ResortRaces {
             this.time += dt;
             this.splitTimer -= dt;
             // out of the race?
-            if (player.riding || player.onCarpet || player.towed >= 0 || player.onFoot || player.gliding) return this.abandon('RACE ABANDONED');
+            if (player.riding || player.onCarpet || player.towed >= 0 || player.onFoot || player.gliding || player.wingsuit) return this.abandon('RACE ABANDONED');
             const before = this.progress, lateralBefore = this.lateral;
             this.track(race);
             if (Math.abs(this.lateral) > OFF_COURSE + (race.halves[this.segment] ?? 0)) return this.abandon('OFF COURSE: DID NOT FINISH');
