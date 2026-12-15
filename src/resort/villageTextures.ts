@@ -29,6 +29,7 @@ export interface FacadeTextures {
     normal: Record<FacadeStyle, pc.Texture>;      // the wall's relief (stones, logs, deep windows)
     gloss: Record<FacadeStyle, pc.Texture>;       // shiny glass, matte walls
     glow: pc.Texture;                 // the shop windows' light (black elsewhere)
+    lit: Record<FacadeStyle, pc.Texture>;         // windows lit from inside at night (black elsewhere)
 }
 
 // Same picture every time the game starts
@@ -70,6 +71,11 @@ const rgb = (r: number, g: number, b: number, a = 1) => `rgba(${r | 0}, ${g | 0}
 // Elsewhere the relief comes from the brightness of the picture itself.
 let relief: CanvasRenderingContext2D | null = null;
 let shine: CanvasRenderingContext2D | null = null;
+// ...and at night, which windows are lit from inside (about half: the
+// rest are empty rooms or have the shutters closed). Its own random
+// numbers, so the wall pictures stay the same.
+let lit: CanvasRenderingContext2D | null = null;
+const litRandom = seeded(991);
 const GLASS_SHINE = 'rgb(235, 235, 235)';
 const M = TILE / 3;                    // pixels per metre (across)
 const MV = TILE / 2.9;                 // pixels per metre (up)
@@ -247,11 +253,31 @@ function weather(ctx: CanvasRenderingContext2D, width: number, random: () => num
 
 // ---------- WINDOWS AND DOORS ----------
 
+// A window lit from inside at night: warm lamplight, brighter towards
+// the lamp, often behind a thin curtain (some rooms are dark)
+function paintLitWindow(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+    if (litRandom() < 0.45) return;
+    const k = 0.55 + litRandom() * 0.45;                 // how bright
+    const warm = litRandom();
+    const r = 255 * k, g = (170 + warm * 50) * k, b = (95 + warm * 55) * k;
+    const lamp = ctx.createRadialGradient(x + w * (0.3 + litRandom() * 0.4), y + h * 0.65, 1, x + w / 2, y + h / 2, Math.max(w, h) * 0.8);
+    lamp.addColorStop(0, rgb(r, g, b));
+    lamp.addColorStop(1, rgb(r * 0.45, g * 0.4, b * 0.35));
+    ctx.fillStyle = lamp;
+    ctx.fillRect(x, y, w, h);
+    // a curtain: soft folds
+    if (litRandom() < 0.5) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+        for (let fx = x + 3; fx < x + w; fx += 7) ctx.fillRect(fx, y, 3, h);
+    }
+}
+
 // Glass: the sky reflected at the top, darker room behind, sometimes a
 // curtain or a lamp inside
 function paintGlass(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, random: () => number) {
     if (relief) { relief.fillStyle = rgb(10, 10, 10); relief.fillRect(x, y, w, h); }
     if (shine) { shine.fillStyle = GLASS_SHINE; shine.fillRect(x, y, w, h); }
+    if (lit) paintLitWindow(lit, x, y, w, h);
     // (darker than before: the real sky is reflected in it now)
     const glass = ctx.createLinearGradient(x, y, x + w * 0.3, y + h);
     glass.addColorStop(0, rgb(70, 82, 98));
@@ -504,6 +530,8 @@ function shopFacade(random: () => number) {
             relief.fillRect(x0, top, w, h);
         }
         if (shine) { shine.fillStyle = GLASS_SHINE; shine.fillRect(x0, top, w, h); }
+        // (shops stay lit in the evening)
+        if (lit) { lit.fillStyle = rgb(255, 205, 140); lit.fillRect(x0, top, w, h); }
     }
     return { c, glow: glow.c };
 }
@@ -563,6 +591,7 @@ export function createFacadeTextures(): FacadeTextures {
     const diffuse = {} as Record<FacadeStyle, pc.Texture>;
     const normal = {} as Record<FacadeStyle, pc.Texture>;
     const gloss = {} as Record<FacadeStyle, pc.Texture>;
+    const litTextures = {} as Record<FacadeStyle, pc.Texture>;
     let glow: pc.Texture | null = null;
     const painters: [FacadeStyle, () => HTMLCanvasElement][] = [
         ['shop', () => { const shop = shopFacade(random); glow = toTexture(shop.glow, 'Shop light'); return shop.c; }],
@@ -574,18 +603,23 @@ export function createFacadeTextures(): FacadeTextures {
         ['church', () => churchFacade(random)]
     ];
     for (const [style, paint] of painters) {
-        const r = canvas(TILE * FACADE_BAYS, TILE), g = canvas(TILE * FACADE_BAYS, TILE);
+        const r = canvas(TILE * FACADE_BAYS, TILE), g = canvas(TILE * FACADE_BAYS, TILE), l = canvas(TILE * FACADE_BAYS, TILE);
+        l.ctx.fillStyle = 'black';
+        l.ctx.fillRect(0, 0, l.c.width, TILE);
+        // (no lights in barns and haylofts)
+        lit = style === 'barn' || style === 'church' ? null : l.ctx;
         g.ctx.fillStyle = rgb(WALL_SHINE[style], WALL_SHINE[style], WALL_SHINE[style]);
         g.ctx.fillRect(0, 0, g.c.width, TILE);
         relief = r.ctx;
         shine = g.ctx;
         const picture = paint();
-        relief = shine = null;
+        relief = shine = lit = null;
+        litTextures[style] = toTexture(l.c, `Wall ${style} lit`);
         diffuse[style] = toTexture(picture, `Wall ${style}`);
         normal[style] = toNormalTexture(picture, r.c, RELIEF[style], `Wall ${style} relief`);
         gloss[style] = toTexture(g.c, `Wall ${style} gloss`);
     }
-    return { diffuse, normal, gloss, glow: glow! };
+    return { diffuse, normal, gloss, glow: glow!, lit: litTextures };
 }
 
 // The relief as a normal map: where the relief picture was painted it

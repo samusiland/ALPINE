@@ -38,6 +38,9 @@ import { ResortJobs } from './resortJobs.ts';
 import { SunShadows, KEY_MINUTES } from './sunShadows.ts';
 import { Daylight } from './daylight.ts';
 import { slopeCrowd } from './liftHours.ts';
+import { updateLampLights } from './nightLights.ts';
+import { Snowcats } from './snowcats.ts';
+import { resetSkiTracks } from '../effects/skiTracks';
 import { clockTotal, sunDirection } from '../dayClock';
 import { setDaylight } from '../weather';
 import * as pc from 'playcanvas';
@@ -74,6 +77,8 @@ export function createResortWorld(slug: string): World {
     let border: ResortBorder;
     let jobs: ResortJobs;
     let daylight: Daylight;
+    let snowcats: Snowcats;
+    let groomedDay = 0;
     let villageName = 'The';
 
     return {
@@ -207,6 +212,8 @@ export function createResortWorld(slug: string): World {
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot());
             restaurants = new ResortRestaurants(ground, village.places);
             border = new ResortBorder(ground);
+            snowcats = new Snowcats(ground, macro, skiers.pisteLines);
+            groomedDay = groomingDay();
         },
 
         // (the lifts run first: they move you while you ride them)
@@ -219,6 +226,15 @@ export function createResortWorld(slug: string): World {
             terrain.update(cameraEntity.getPosition());
             forest.update(cameraEntity.getPosition());
             markers.update(cameraEntity.getPosition());
+            updateLampLights(dt, cameraEntity.getPosition());
+            snowcats.update(dt, cameraEntity.getPosition());
+            // a new morning: the pistes were groomed in the night, the
+            // old tracks are gone (fresh corduroy)
+            const day = groomingDay();
+            if (day !== groomedDay) {
+                groomedDay = day;
+                resetSkiTracks();
+            }
         },
 
         // (after the player has moved, so a hit is checked where you are now)
@@ -254,7 +270,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { daylight, ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { daylight, snowcats, ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }
@@ -319,4 +335,9 @@ function pointSun([x, y, z]: [number, number, number]) {
     const q = new pc.Quat();
     if (length > 1e-6) q.setFromAxisAngle(axis.mulScalar(1 / length), Math.acos(to.y) * 180 / Math.PI);
     sun.setRotation(q);
+}
+
+// Which morning it is (a new one at 6:30, when the groomers are done)
+function groomingDay(): number {
+    return Math.floor((clockTotal() - (6 * 60 + 30)) / 1440);
 }

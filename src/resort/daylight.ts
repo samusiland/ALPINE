@@ -3,6 +3,7 @@ import { app, sun } from '../engine';
 import { SkyPainter, setSky, type SkyLook, type RGB } from '../sky';
 import { advanceClock, clockJumps, clockMinutes, clockTotal, formatClock, sunAt, sunDirection } from '../dayClock';
 import { showClock } from '../hud';
+import { setNightLights } from './nightLights.ts';
 import { hazeScale, type WeatherLook } from '../weather';
 import type { SunShadows } from './sunShadows.ts';
 
@@ -89,6 +90,8 @@ export class Daylight {
         const warm = 1 - smoothstep(3, 22, e);              // low sun: golden
         const day = smoothstep(-8, 6, e);                    // the sky's brightness
         this.night = 1 - smoothstep(-12, -1, e);
+        // the village's lights come on around sunset (nightLights.ts)
+        setNightLights(1 - smoothstep(-3, 5, e));
         const clear = look.sky.overcast > 0.5 ? 0 : 1;       // (no golden hour under thick cloud)
 
         // ----- the light: the sun, or after dusk the moon -----

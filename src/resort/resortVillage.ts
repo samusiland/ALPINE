@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
+import { glowsAtNight } from './nightLights.ts';
 import { addObstacle } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
 import { insidePolygon } from './osm.ts';
@@ -227,7 +228,12 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
             if (style === 'shop') {
                 m.emissiveMap = textures.glow;
                 m.emissive = new pc.Color(1, 1, 1);
-                m.emissiveIntensity = 0.55;
+                glowsAtNight(m, 0.55, 1.5);
+            } else if (style !== 'barn' && style !== 'church') {
+                // windows lit from inside after dark (nightLights.ts)
+                m.emissiveMap = textures.lit[style];
+                m.emissive = new pc.Color(1, 1, 1);
+                glowsAtNight(m, 0, 1.3);
             }
         });
     }
@@ -244,7 +250,7 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
         m.diffuseMap = signs.texture;
         m.emissiveMap = signs.glow;
         m.emissive = new pc.Color(1, 1, 1);
-        m.emissiveIntensity = 0.6;
+        glowsAtNight(m, 0.6, 1.2);
         m.gloss = 0.35;
     });
 

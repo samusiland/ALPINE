@@ -1,4 +1,5 @@
 import * as pc from 'playcanvas';
+import { glowsAtNight, setLampPositions } from './nightLights.ts';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { findTreeCollision } from '../world/obstacles';
@@ -186,6 +187,10 @@ export class VillageStreets {
         plain.update();
         const lanternGlass = glowMaterial(new pc.Color(1, 0.78, 0.45), 1.6);
         const fairyGlow = glowMaterial(new pc.Color(1, 0.86, 0.6), 2.2);
+        // (by day the lanterns are off, the Christmas lights dim; after
+        // dark both shine: nightLights.ts)
+        glowsAtNight(lanternGlass, 0.12, 3.2);
+        glowsAtNight(fairyGlow, 0.5, 2.8);
 
         // Groups of pieces, each drawn together
         const groups = new Map<string, { road: MeshBuilder; asphalt: MeshBuilder; banks: MeshBuilder; metal: MeshBuilder; lantern: MeshBuilder; fairy: MeshBuilder }>();
@@ -383,6 +388,8 @@ export class VillageStreets {
             add(g.lantern, lanternGlass, false, 'Lanterns');
             add(g.fairy, fairyGlow, false, 'Fairy lights');
         }
+        // their light on the snow after dark (the glass is 3.6 m up)
+        setLampPositions(lamps.map(([x, z]) => [x, height(x, z) + 3.55, z]));
         console.log(`ALPINE: ${streets.length} streets, ${lamps.length} street lamps`);
     }
 }
