@@ -100,7 +100,7 @@ export function createRockTextures(): RockTextures {
             const tone = 0.82 + 0.25 * slab.nearest.tone + 0.12 * frac.nearest.tone
                 + 0.25 * (grain[i] - 0.5) + 0.2 * (rough[i] - 0.5) + 0.06 * (layers - 0.5);
             const rust = Math.max(0, slab.nearest.warm - 0.7) * 2 + Math.max(0, stain[i] - 0.6) * 1.2;
-            const shadow = 1 - bigCrack * 0.18 - fineCrack * 0.08;
+            const shadow = 1 - bigCrack * 0.07 - fineCrack * 0.04;
             const c = i * 4;
             color[c] = (110 + 22 * rust) * tone * shadow;
             color[c + 1] = (110 + 8 * rust) * tone * shadow;

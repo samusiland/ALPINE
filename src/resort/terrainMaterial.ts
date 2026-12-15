@@ -91,15 +91,21 @@ void getAlbedo() {
 
     // Rock colour: the texture (stored brighter, squared back to real
     // values), weathered darker in places and on the sheerest cliffs
-    vec3 rockColor = rockNear.rgb * (0.55 + 0.9 * rockFar.rgb) * (0.6 + 0.8 * rockVast.a);
+    // (high faces seen from far away: the smaller patterns would only
+    // be a speckle there, so they even out and the big shapes show)
+    float faceFar = smoothstep(1800.0, 5500.0, tDistance) * smoothstep(2900.0, 3300.0, vPositionW.y);
+    float farA = mix(rockFar.a, 0.5, faceFar), vastA = mix(rockVast.a, 0.5, faceFar * 0.7);
+    vec3 rockColor = rockNear.rgb * (0.7 + 0.6 * farA) * (0.6 + 0.8 * vastA);
     rockColor *= rockColor * 0.6;
     rockColor *= mix(1.0, 0.55, macro.g * macroStrength);
     rockColor *= mix(1.0, 0.65, smoothstep(0.55, 0.15, n.y));
+    // high up (the Matterhorn's gneiss) the rock is a warm brown-grey
+    rockColor *= mix(vec3(1.0), vec3(1.06, 0.97, 0.86) * 0.85, smoothstep(3000.0, 3600.0, vPositionW.y));
 
     // Snow dusting: on rock that isn't too steep, snow lies in the
     // cracks and on the ledges (the low spots of the rock's bumps)
     float ledge = smoothstep(0.35, 0.8, n.y);
-    float dusting = ledge * smoothstep(0.62, 0.3, rockFar.a * 0.6 + rockVast.a * 0.4 + (1.0 - ledge) * 0.25);
+    float dusting = ledge * smoothstep(0.62, 0.3, farA * 0.6 + vastA * 0.4 + (1.0 - ledge) * 0.25);
     rockColor = mix(rockColor, snow * 0.92, dusting * 0.85);
 
     // High, steep faces (the Matterhorn's above all): the rock is in
@@ -107,11 +113,15 @@ void getAlbedo() {
     // streaks running down the gullies. (Far away, where a band would
     // be thinner than a pixel, it becomes an even grey-white mix)
     float steepRock = smoothstep(0.8, 0.4, n.y) * smoothstep(0.08, 0.3, n.y) * smoothstep(2500.0, 3100.0, vPositionW.y);
-    float strata = vPositionW.y / 26.0 + rockVast.a * 2.5 + rockFar.a * 0.8;
+    float strata = (vPositionW.y + vPositionW.x * 0.06 - vPositionW.z * 0.03) / 26.0 + rockVast.a * 0.7 + rockFar.a * 0.6;
     float bandWidth = fwidth(strata);
     float band = smoothstep(0.84 - bandWidth, 0.84 + bandWidth, fract(strata));
-    band = mix(band, 0.16, smoothstep(0.15, 0.5, bandWidth));
+    band = mix(band, 0.1, smoothstep(0.1, 0.3, bandWidth));
     float gully = smoothstep(0.55, 0.75, rockVast.a) * 0.6;
+    // (the Matterhorn's own carved gullies, from the vertex green: their
+    // snow streaks are what shape the face from far away)
+    float faceSnow = 1.0 - vVertexColor.g;
+    gully = max(gully * (1.0 - smoothstep(0.0, 0.2, faceSnow) * 0.6), smoothstep(0.1, 0.75, faceSnow + (farA - 0.5) * 0.35));
     rockColor = mix(rockColor, snow * 0.88, clamp(band + gully * (1.0 - band), 0.0, 1.0) * steepRock * 0.85);
 
     dAlbedo = material_diffuse.rgb * mix(snow, rockColor, tRock);
@@ -163,12 +173,18 @@ void getNormal() {
     vec3 nx = texture2D(rockNormalMap, p.zy).xyz * 2.0 - 1.0;
     vec3 ny = texture2D(rockNormalMap, p.xz).xyz * 2.0 - 1.0;
     vec3 nz = texture2D(rockNormalMap, p.xy).xyz * 2.0 - 1.0;
+    // (and much bigger blocks on top, at another size and turned, so
+    // the rock isn't one even pattern of same-sized plates)
+    vec3 q = vPositionW / 37.0 + vec3(0.37, 0.11, 0.73);
+    nx.xy += (texture2D(rockNormalMap, q.yz).yx * 2.0 - 1.0) * 0.8;
+    ny.xy += (texture2D(rockNormalMap, q.zx).yx * 2.0 - 1.0) * 0.8;
+    nz.xy += (texture2D(rockNormalMap, q.yx).yx * 2.0 - 1.0) * 0.8;
     vec3 rockN = normalize(
         vec3(nx.xy + base.zy, abs(nx.z) * base.x).zyx * tBlend.x +
         vec3(ny.xy + base.xz, abs(ny.z) * base.y).xzy * tBlend.y +
         vec3(nz.xy + base.xy, abs(nz.z) * base.z) * tBlend.z);
     // (the blocks' bumps fade out far away, where they'd only shimmer)
-    rockN = normalize(mix(rockN, base, smoothstep(150.0, 900.0, tDistance)));
+    rockN = normalize(mix(rockN, base, smoothstep(250.0, 1400.0, tDistance)));
 
     dNormalW = normalize(mix(snowN, rockN, tRock));
 }

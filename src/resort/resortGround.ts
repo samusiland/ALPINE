@@ -108,11 +108,14 @@ export class ResortGround {
     private readonly terrain: LoadedGrid;
     private readonly groomedMask: Float32Array;               // per terrain grid point, 0..1
     private readonly noise = new SimplexNoise(2026);
+    // where snow lies in the Matterhorn's gullies (grid points, 0..1)
+    private faceSnowGrid: { c0: number; r0: number; w: number; rows: number; data: Float32Array } | null = null;
 
     constructor(resort: LoadedResort) {
         this.resort = resort;
         this.terrain = resort.terrain;
         this.sharpenPeak('Matterhorn');
+        this.carvePeak('Matterhorn', 4478);
 
         const seen = new Set<string>();
         for (const piste of resort.pistes) {
@@ -174,13 +177,109 @@ export class ResortGround {
                 blur[r * w + c] = sum / n;
             }
         }
+        // (sharpened from a lightly smoothed copy: the satellite data's
+        // small noise isn't made bigger, which would speckle the faces)
+        const light = new Float32Array(w * rows);
+        for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
+            let sum = 0, n = 0;
+            for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+                const rr = r + j, cc = c + k;
+                if (rr >= 0 && rr < rows && cc >= 0 && cc < w) { sum += h[(rr + rA) * W + cc + cA] * (j === 0 && k === 0 ? 2 : 1); n += j === 0 && k === 0 ? 2 : 1; }
+            }
+            light[r * w + c] = sum / n;
+        }
         for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
             const d = Math.hypot(c + cA - c0, r + rA - r0) * g.spacing;
             const strength = AMOUNT * (1 - smoothStep((d - RADIUS * 0.55) / (RADIUS * 0.45)));
             if (strength <= 0) continue;
             const i = (r + rA) * W + c + cA;
-            h[i] += (h[i] - blur[r * w + c]) * strength;
+            h[i] += (light[r * w + c] - blur[r * w + c]) * strength;
         }
+    }
+
+    // The satellite heights are too smooth to show what makes a real
+    // rock face: gullies (couloirs) cut down the faces with ribs of rock
+    // between them. This carves them into the steep upper faces of one
+    // peak (the rock layers' ledges are drawn by the shader), and sets the
+    // summit at its real height.
+    private carvePeak(name: string, summit: number) {
+        const peak = this.resort.peaks?.find(p => p.name === name);
+        if (!peak) return;
+        const g = this.terrain, W = g.columns, H = g.rows, h = g.heights;
+        const RADIUS = 1600;
+        const [px, pz] = peak.point;
+        const c0 = Math.round((px - g.minX) / g.spacing), r0 = Math.round((pz - g.minZ) / g.spacing);
+        const reach = Math.ceil(RADIUS / g.spacing);
+        const cA = Math.max(1, c0 - reach), cB = Math.min(W - 2, c0 + reach);
+        const rA = Math.max(1, r0 - reach), rB = Math.min(H - 2, r0 + reach);
+        if (cB - cA < 3 || rB - rA < 3) return;
+        const step01 = (a: number, b: number, v: number) => smoothStep((v - a) / (b - a));
+        // The height data puts this summit too high (and sharpening adds
+        // more): squeeze the upper part down so the top is at its real
+        // height, smoothly, from FROM up (the shape stays the same)
+        let top = -Infinity;
+        for (let r = rA; r <= rB; r++) for (let c = cA; c <= cB; c++) top = Math.max(top, h[r * W + c]);
+        const FROM = 3900;
+        if (top > summit) {
+            const excess = top - summit;
+            for (let r = rA; r <= rB; r++) for (let c = cA; c <= cB; c++) {
+                const i = r * W + c;
+                if (h[i] > FROM) h[i] -= excess * step01(FROM, top, h[i]);
+            }
+        }
+        const src = h.slice();
+        const snowGrid = { c0: cA, r0: rA, w: cB - cA + 1, rows: rB - rA + 1, data: new Float32Array((cB - cA + 1) * (rB - rA + 1)) };
+        this.faceSnowGrid = snowGrid;
+        // gullies run straight down from the summit: a ridged pattern
+        // around the peak, stretched along the way down
+        const gullies = (angle: number, d: number) => {
+            // (measured as an angle, so each gully keeps its line all the
+            // way down, fanning out a little lower down like real ones)
+            const across = angle * 700;
+            const a = this.noise.noise(across / 140, d / 700);
+            const b = this.noise.noise(across / 60 + 40, d / 350 + 17);
+            return (Math.abs(a) * 2 - 1) * 0.7 + (Math.abs(b) * 2 - 1) * 0.3;     // -1 in a gully, up to +1 on a rib
+        };
+        for (let r = rA; r <= rB; r++) for (let c = cA; c <= cB; c++) {
+            const x = g.minX + c * g.spacing, z = g.minZ + r * g.spacing;
+            const d = Math.hypot(x - px, z - pz);
+            if (d > RADIUS) continue;
+            const i = r * W + c;
+            const here = src[i];
+            const gx = (src[i + 1] - src[i - 1]) / (2 * g.spacing), gz = (src[i + W] - src[i - W]) / (2 * g.spacing);
+            const slope = Math.hypot(gx, gz);
+            const k = step01(0.55, 1.0, slope) * step01(2950, 3350, here) * (1 - step01(RADIUS * 0.6, RADIUS, d));
+            let add = 0;
+            if (k > 0) {
+                // the angle around the peak, wobbling so gullies wander a bit
+                const angle = Math.atan2(z - pz, x - px) + this.noise.noise(d / 500, 5.5) * 0.03;
+                // blend the pattern across the seam behind the peak (angle = ±pi)
+                const w = 0.5 * step01(2.7, Math.PI, Math.abs(angle));
+                const other = angle - Math.sign(angle) * 2 * Math.PI;
+                const groove = (1 - w) * gullies(angle, d) + w * gullies(other, d);
+                // deeper gullies lower down, where they've had more to carve
+                add += groove * k * (6 + 6 * step01(100, 900, d));
+                // snow collects in the gullies and streaks down them; the
+                // shady north face (height rising to the south) holds more
+                const north = step01(-0.2, 0.6, gz / (slope || 1));
+                const streak = step01(-0.15, -0.65, groove) * (0.75 + 0.25 * this.noise.noise(x / 70, z / 70));
+                snowGrid.data[(r - rA) * snowGrid.w + c - cA] = Math.min(1, streak * (0.8 + 0.4 * north) + 0.25 * north * (1 - streak)) * k;
+            }
+            h[i] = here + add;
+        }
+    }
+
+    // How much snow lies on a high rock face here, in its gullies (0..1)
+    faceSnow(x: number, z: number): number {
+        const s = this.faceSnowGrid;
+        if (!s) return 0;
+        const g = this.terrain;
+        const fc = (x - g.minX) / g.spacing - s.c0, fr = (z - g.minZ) / g.spacing - s.r0;
+        const c = Math.floor(fc), r = Math.floor(fr);
+        if (c < 0 || r < 0 || c >= s.w - 1 || r >= s.rows - 1) return 0;
+        const tx = fc - c, tz = fr - r, d = s.data, i = r * s.w + c;
+        const top = d[i] + (d[i + 1] - d[i]) * tx, bottom = d[i + s.w] + (d[i + s.w + 1] - d[i + s.w]) * tx;
+        return top + (bottom - top) * tz;
     }
 
     // ---------- SPATIAL INDEX ----------

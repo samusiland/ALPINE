@@ -54,11 +54,16 @@ export class ResortTerrain {
     private frame = 0;
     private readonly shown = new Set<TerrainNode>();   // squares to draw this frame
     private inUse = 0;              // built squares used this frame
+    // The Matterhorn is looked at from everywhere: its squares keep their
+    // detail from much farther away, so its ridges and gullies stay sharp
+    private readonly focus: { x: number; z: number; radius: number } | null;
 
     constructor(ground: ResortGround, macro: MacroMaps, rock: RockTextures) {
         this.ground = ground;
         this.material = createTerrainMaterial(macro, rock);
         app.root.addChild(this.root);
+        const peak = ground.resort.peaks?.find(p => p.name === 'Matterhorn');
+        this.focus = peak ? { x: peak.point[0], z: peak.point[1], radius: 1800 } : null;
         const g = ground.resort.terrain;
         const width = (g.columns - 1) * g.spacing, depth = (g.rows - 1) * g.spacing;
         for (let z = 0; z < depth; z += ROOT_SIZE) {
@@ -134,7 +139,14 @@ export class ResortTerrain {
         const dx = Math.max(node.x0 - camera.x, 0, camera.x - (node.x0 + node.size));
         const dz = Math.max(node.z0 - camera.z, 0, camera.z - (node.z0 + node.size));
         const dy = Math.max(0, Math.abs(camera.y - node.height) - node.size * 0.3);
-        return Math.hypot(dx, dz, dy);
+        const distance = Math.hypot(dx, dz, dy);
+        const f = this.focus;
+        if (f) {
+            const fx = Math.max(node.x0 - f.x, 0, f.x - (node.x0 + node.size));
+            const fz = Math.max(node.z0 - f.z, 0, f.z - (node.z0 + node.size));
+            if (Math.hypot(fx, fz) < f.radius) return distance / 2;
+        }
+        return distance;
     }
 
     private visit(node: TerrainNode, camera: pc.Vec3) {
@@ -249,8 +261,10 @@ export class ResortTerrain {
                 const vx = tx === 1 ? 0 : -tz, vz = tx === 1 ? 1 : tx;
                 tangents[v * 4 + 3] = bx * vx + bz * vz >= 0 ? 1 : -1;
 
-                // (rock comes from the macro rock map)
-                colors[v * 4] = colors[v * 4 + 1] = colors[v * 4 + 2] = 255;
+                // (rock comes from the macro rock map; green: less = snow
+                // streaks in the gullies of a high rock face)
+                colors[v * 4] = colors[v * 4 + 2] = 255;
+                colors[v * 4 + 1] = Math.round(255 * (1 - ground.faceSnow(x, z)));
                 colors[v * 4 + 3] = Math.round(groomed * 255);
             }
         }
