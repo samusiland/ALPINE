@@ -39,6 +39,9 @@ import { snapCamera } from '../camera';
 import type { PlayerInput } from '../input';
 import type { ResortGround } from './resortGround.ts';
 import type { Lift } from './types.ts';
+import { inItaly } from './border.ts';
+import { buyInternational, hasInternational, INTERNATIONAL_PRICE } from '../liftPass';
+import { formatChf } from '../career';
 
 // ---------- MEASUREMENTS ----------
 
@@ -938,6 +941,7 @@ export class ResortLifts {
     private mover = -1;             // which chair/bar you are on
     private waiting = false;        // at the loading spot, waiting for it
     private boardWasPressed = false;
+    private readonly italian = new Map<LiftLine, boolean>();
     private hint = '';
     private skipPhase: 'none' | 'out' | 'black' | 'in' = 'none';
     private skipTimer = 0;
@@ -1439,7 +1443,7 @@ export class ResortLifts {
     }
 
     // Gliding through the gates onto a carpet?
-    private enterCarpet(): boolean {
+    private enterCarpet(pressed: boolean): boolean {
         for (const access of this.accesses) {
             const line = access.line;
             if (Math.abs(player.x - line.bx) > 40 || Math.abs(player.z - line.bz) > 40) continue;
@@ -1447,6 +1451,7 @@ export class ResortLifts {
             const onCarpet = here.along > access.carpetStart - 0.2 && here.along < access.carpetEnd &&
                 here.out > access.loadOut - CARPET_WIDTH / 2 - 0.2 && here.out < access.gateOut - 0.1;
             if (onCarpet && player.crashTimer <= 0) {
+                if (!this.passOk(line, pressed)) return true;
                 player.onCarpet = true;
                 player.speed = 0;
                 player.carvingLean = 0;
@@ -1554,7 +1559,7 @@ export class ResortLifts {
             }
             if (!player.airborne && !player.riding && player.towed < 0 && !player.onCarpet && !player.onFoot) {
                 this.slideAlongNets();
-                if (this.enterCarpet()) return;
+                if (this.enterCarpet(pressed)) return;
             }
             this.offerRide(pressed);
             return;
@@ -1611,7 +1616,7 @@ export class ResortLifts {
             const here = this.toStation(line, player.x, player.z);
             const wall = this.stationWidth(line) / 2;
             if (Math.abs(here.along - line.loadAt) < DOOR_HALF + 0.6 && here.out > wall - 1.5 && here.out < wall + 1.2) {
-                this.board(line);
+                if (this.passOk(line, pressed)) this.board(line);
                 return;
             }
         }
@@ -1625,6 +1630,11 @@ export class ResortLifts {
             this.setHint(`PUT YOUR SKIS ON (F) TO TAKE THE ${gates.line.name}`);
             return;
         }
+        // an Italian lift without the international pass: buy it first
+        if (best && canBoard && this.needsPass(best)) {
+            if (this.passOk(best, pressed) && pressed) this.board(best);
+            return;
+        }
         if (gates && (!best || best === gates.line)) {
             this.setHint(`${gates.line.name}: SKI THROUGH THE GATES ONTO THE MOVING CARPET`);
         } else if (best) {
@@ -1633,6 +1643,36 @@ export class ResortLifts {
             this.setHint('');
         }
         if (best && canBoard && pressed) this.board(best);
+    }
+
+    // ---------- THE LIFT PASS ----------
+    // Zermatt's lifts are on your pass; the ones in Italy (Breuil-Cervinia,
+    // Valtournenche: where you get on, south of the border) need the
+    // international extension (see liftPass.ts)
+
+    private needsPass(line: LiftLine): boolean {
+        let italian = this.italian.get(line);
+        if (italian === undefined) {
+            italian = inItaly(line.bx, line.bz);
+            this.italian.set(line, italian);
+        }
+        return italian && !hasInternational();
+    }
+
+    // Can you ride it? If not, how to (E buys the day's pass)
+    private passOk(line: LiftLine, pressed: boolean): boolean {
+        if (!this.needsPass(line)) return true;
+        if (pressed) {
+            const problem = buyInternational();
+            if (!problem) {
+                showTrick(`INTERNATIONAL PASS · ${formatChf(INTERNATIONAL_PRICE)} · VALID ALL DAY`, 3);
+                this.setHint('');
+                return true;
+            }
+            showTrick(problem, 3);
+        }
+        this.setHint(`${line.name} · AN ITALIAN LIFT: YOUR ZERMATT PASS DOESN'T COVER IT · PRESS E TO BUY THE INTERNATIONAL DAY PASS (${formatChf(INTERNATIONAL_PRICE)})`);
+        return false;
     }
 
     private board(line: LiftLine, chair = -1) {

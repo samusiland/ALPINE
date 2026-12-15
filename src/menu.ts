@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
 import { career, careerPageHtml, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
+import { passHtml } from './liftPass';
 import { flag } from './nations';
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
@@ -499,7 +500,7 @@ let menuElement: HTMLDivElement | null = null;
 
 function showPage(menu: HTMLDivElement, page: Page, message = '') {
     menuPage = page;
-    if (page === 'career') menu.querySelector('.career-page')!.innerHTML = careerPageHtml(gearSummaryHtml() + propertiesSummaryHtml() + restaurantsSummaryHtml());
+    if (page === 'career') menu.querySelector('.career-page')!.innerHTML = careerPageHtml(passHtml() + gearSummaryHtml() + propertiesSummaryHtml() + restaurantsSummaryHtml());
     if (page === 'profile') menu.querySelector('.profile-page')!.innerHTML = profilePageHtml();
     if (page === 'shop') menu.querySelector('.shop-page')!.innerHTML = shopPageHtml(shopName, message);
     if (page === 'property') menu.querySelector('.property-page')!.innerHTML = propertyPageHtml(propertyId, message);

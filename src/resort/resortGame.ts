@@ -31,6 +31,8 @@ import { ResortHeli } from './resortHeli.ts';
 import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
 import { ResortRestaurants } from './resortRestaurants.ts';
+import { ResortBorder } from './resortBorder.ts';
+import { initBorder } from './border.ts';
 import { ResortTaxis } from './resortTaxis.ts';
 import { ResortJobs } from './resortJobs.ts';
 
@@ -63,6 +65,7 @@ export function createResortWorld(slug: string): World {
     let avalanche: ResortAvalanche;
     let parks: ResortParks;
     let restaurants: ResortRestaurants;
+    let border: ResortBorder;
     let jobs: ResortJobs;
     let villageName = 'The';
 
@@ -74,6 +77,7 @@ export function createResortWorld(slug: string): World {
             // (the real snowparks: groomed areas on the piste map)
             addParkPistes(resort.slug, resort.origin, resort.pistes);
             ground = new ResortGround(resort);
+            initBorder(resort.origin);
             villageName = resort.name.split(/\s[–-]\s/)[0];
             ground.register();
             // The village: its streets and the trodden snow between its
@@ -186,6 +190,7 @@ export function createResortWorld(slug: string): World {
             map.setJob(() => jobs.mapTarget() ?? heli.mapTarget());
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot());
             restaurants = new ResortRestaurants(ground, village.places);
+            border = new ResortBorder(ground);
         },
 
         // (the lifts run first: they move you while you ride them)
@@ -207,6 +212,7 @@ export function createResortWorld(slug: string): World {
             races.update(dt);
             shops.update(races.active);
             restaurants.update(races.active);
+            border.update(dt);
             properties.update(dt, races.active);
             people.update(dt, cameraEntity.getPosition());
             // (your taxi first: it tells the traffic where your taxi goes)
@@ -225,7 +231,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

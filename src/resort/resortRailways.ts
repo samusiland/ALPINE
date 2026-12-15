@@ -1,3 +1,6 @@
+import { inItaly } from './border.ts';
+import { buyInternational, hasInternational, INTERNATIONAL_PRICE } from '../liftPass';
+import { formatChf } from '../career';
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
@@ -1039,6 +1042,17 @@ export class ResortRailways {
         const last = railway.stops.length - 1;
         const to = stop === last ? railway.stops[0] : railway.stops[last];
         const canBoard = player.crashTimer <= 0 && player.speed < 8;
+        // (a funicular in Italy: on the international pass, as the lifts there)
+        const here = railway.stops[stop];
+        if (railway.kind === 'funicular' && canBoard && inItaly(here.x, here.z) && !hasInternational()) {
+            const problem = pressed ? buyInternational() : 'not yet';
+            if (problem === '') showTrick(`INTERNATIONAL PASS · ${formatChf(INTERNATIONAL_PRICE)} · VALID ALL DAY`, 3);
+            else {
+                if (pressed) showTrick(problem, 3);
+                this.setHint(`${railway.name} · IN ITALY: YOUR ZERMATT PASS DOESN'T COVER IT · PRESS E TO BUY THE INTERNATIONAL DAY PASS (${formatChf(INTERNATIONAL_PRICE)})`);
+                return;
+            }
+        }
         this.setHint(canBoard
             ? `PRESS E TO TAKE THE ${railway.name} TO ${to.name.toUpperCase()}`
             : `SLOW DOWN TO TAKE THE ${railway.name}`);

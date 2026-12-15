@@ -18,25 +18,43 @@ import { trackMaterial } from '../materials';
 //   deep powder  -> deeper, darker trenches
 //
 // Old track fades out gradually at the far end.
+//
+// What makes them look real: a small texture holds a cross-section of
+// each kind of track (the carved groove with its shadowed wall and bright
+// lip, the skid's fine scrape lines, the powder trench with its banks),
+// so the edges are soft and shaded instead of a flat painted stripe, and
+// it varies a little along the way, as real snow does. A carve gets
+// wider and deeper the harder you're on edge.
 // --------------------------------------------------
 
-const POINTS_PER_TRACK = 1600;      // track points kept per ski
+const POINTS_PER_TRACK = 2400;      // track points kept per ski (about 700 m)
 const POINT_SPACING = 0.3;          // metres between track points
 const SKI_OFFSET = 0.12;            // each ski's distance from the skier's centre
 const TAIL_OFFSET = 0.8;            // the track starts at the ski tails, this far behind the boots
 const LIFT = 0.025;                 // how far above the snow (avoids flickering)
 const FADE_POINTS = 250;            // the oldest points fade out over this many
 
-// Appearance of each kind of track: half-width (m), colour (0-255), opacity
-const CARVE = { halfWidth: 0.025, color: [150, 168, 196], alpha: 0.75 };
-const SKID = { halfWidth: 0.16, color: [212, 222, 236], alpha: 0.5 };
-const HOCKEY = { halfWidth: 0.6, color: [205, 216, 232], alpha: 0.6 };
+// Appearance of each kind of track: half-width (m), colour (0-255; the
+// texture's shading goes on top), opacity, and which cross-section
+// (see trackTexture: 0 groove, 1 scrape, 2 trench)
+interface Look { halfWidth: number; color: number[]; alpha: number; profile: number }
+const CARVE: Look = { halfWidth: 0.04, color: [160, 178, 208], alpha: 0.95, profile: 0 };
+const SKID: Look = { halfWidth: 0.17, color: [226, 233, 244], alpha: 0.6, profile: 1 };
+const HOCKEY: Look = { halfWidth: 0.6, color: [222, 230, 242], alpha: 0.7, profile: 1 };
 // deep powder: feet together, both skis plough ONE wide blue-shadowed furrow
-const POWDER = { halfWidth: 0.2, color: [128, 150, 188], alpha: 0.78 };
+const POWDER: Look = { halfWidth: 0.24, color: [170, 188, 222], alpha: 0.9, profile: 2 };
 const POWDER_SKI_OFFSET = 0.05;
 // on rock: the edges scratch thin pale lines; falling leaves a scuffed smear
-const ROCK_SCRATCH = { halfWidth: 0.012, color: [196, 190, 182], alpha: 0.5 };
-const ROCK_SMEAR = { halfWidth: 0.32, color: [150, 144, 136], alpha: 0.28 };
+const ROCK_SCRATCH: Look = { halfWidth: 0.012, color: [196, 190, 182], alpha: 0.5, profile: 0 };
+const ROCK_SMEAR: Look = { halfWidth: 0.32, color: [150, 144, 136], alpha: 0.28, profile: 1 };
+
+// The texture: PROFILES cross-sections side by side (across the track),
+// and REPEAT metres of track from top to bottom (along it)
+const PROFILES = 4;
+const PROFILE_PIXELS = 64, PAD = 5;
+const TEXTURE_HEIGHT = 256;
+const REPEAT = 6;
+const CARVE_WIDEST = 2.2;           // a carve at full lean is this much wider
 
 const SKIS = 2;
 const VERTEX_COUNT = SKIS * POINTS_PER_TRACK * 2;
@@ -44,10 +62,13 @@ const VERTEX_COUNT = SKIS * POINTS_PER_TRACK * 2;
 // Stored data for every track point (left and right edge of the ribbon)
 const edgePositions = new Float32Array(VERTEX_COUNT * 3);
 const pointColors = new Float32Array(SKIS * POINTS_PER_TRACK * 4);   // r, g, b, alpha
+const pointUv = new Float32Array(SKIS * POINTS_PER_TRACK * 2);       // profile, metres along
 
 // Arrays sent to the graphics card each frame
 const positions = new Float32Array(VERTEX_COUNT * 3);
 const colors = new Uint8Array(VERTEX_COUNT * 4);
+const uvs = new Float32Array(VERTEX_COUNT * 2);
+let travelled = 0;                    // metres of track laid (for the texture along it)
 
 let mesh: pc.Mesh;
 let head = 0;                         // newest point (same for both skis)
@@ -84,9 +105,15 @@ export function createSkiTracks() {
     mesh.setPositions(positions);
     mesh.setNormals(normals);
     mesh.setColors32(colors);
+    mesh.setUvs(0, uvs);
     mesh.setIndices(indices);
     mesh.update();
 
+    const texture = trackTexture();
+    trackMaterial.diffuseMap = texture;
+    trackMaterial.opacityMap = texture;
+    trackMaterial.opacityMapChannel = 'a';
+    trackMaterial.update();
     const meshInstance = new pc.MeshInstance(mesh, trackMaterial);
     meshInstance.cull = false;        // the tracks can be anywhere: always draw them
 
@@ -108,13 +135,15 @@ function writePoint(
     ski: number, slot: number,
     x: number, z: number,
     sideX: number, sideZ: number,
-    look: { halfWidth: number; color: number[]; alpha: number },
+    look: Look,
     alpha: number
 ) {
+    // (a carve: wider the harder you're on edge)
+    const halfWidth = look === CARVE ? look.halfWidth * (1 + (CARVE_WIDEST - 1) * Math.min(1, Math.abs(player.carvingLean) / 35)) : look.halfWidth;
     for (let side = 0; side < 2; side++) {
         const sign = side === 0 ? -1 : 1;
-        const ex = x + sideX * look.halfWidth * sign;
-        const ez = z + sideZ * look.halfWidth * sign;
+        const ex = x + sideX * halfWidth * sign;
+        const ez = z + sideZ * halfWidth * sign;
         const v = vertexIndex(ski, slot, side) * 3;
 
         edgePositions[v] = ex;
@@ -127,6 +156,9 @@ function writePoint(
     pointColors[c + 1] = look.color[1];
     pointColors[c + 2] = look.color[2];
     pointColors[c + 3] = alpha;
+    const u = (ski * POINTS_PER_TRACK + slot) * 2;
+    pointUv[u] = look.profile;
+    pointUv[u + 1] = travelled;
 }
 
 // Copies a point into another slot, invisible (used to break the ribbon)
@@ -208,6 +240,7 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
             }
             head = nextSlot(head);
             pointCount = Math.min(POINTS_PER_TRACK, pointCount + 1);
+            travelled = (travelled + distance) % 10000;
 
             for (let s = 0; s < SKIS; s++) {
                 const sx = trackX + rightX * skiOffset * (s === 0 ? -1 : 1);
@@ -251,6 +284,8 @@ function uploadTracks() {
 
             const c = (ski * POINTS_PER_TRACK + point) * 4;
             const alpha = pointColors[c + 3] * fade * 255;
+            const t = (ski * POINTS_PER_TRACK + point) * 2;
+            const profile = pointUv[t], along = pointUv[t + 1] / REPEAT;
 
             for (let side = 0; side < 2; side++) {
                 const v = vertexIndex(ski, point, side);
@@ -262,6 +297,9 @@ function uploadTracks() {
                 colors[v * 4 + 1] = pointColors[c + 1];
                 colors[v * 4 + 2] = pointColors[c + 2];
                 colors[v * 4 + 3] = alpha;
+                // across: this kind's cross-section, edge to edge
+                uvs[v * 2] = (profile * PROFILE_PIXELS + PAD + side * (PROFILE_PIXELS - 2 * PAD)) / (PROFILES * PROFILE_PIXELS);
+                uvs[v * 2 + 1] = along;
             }
         }
     }
@@ -287,5 +325,67 @@ function uploadTracks() {
 
     mesh.setPositions(positions);
     mesh.setColors32(colors);
+    mesh.setUvs(0, uvs);
     mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+}
+
+// ---------- THE TEXTURE ----------
+// Brightness (the shading of the snow's shape) and opacity across each
+// kind of track, with a little irregularity along it:
+//   0 GROOVE  a carved edge: a narrow cut, its far wall in shadow, the
+//             snow it pushed up a bright lip beside it
+//   1 SCRAPE  a skid: a smooth band of fine lines along the way you slid,
+//             fading out at the sides
+//   2 TRENCH  powder: a deep furrow, dark in the bottom, with bright
+//             banks of thrown-up snow at the edges
+function trackTexture(): pc.Texture {
+    const width = PROFILES * PROFILE_PIXELS, height = TEXTURE_HEIGHT;
+    const data = new Uint8Array(width * height * 4);
+    // smooth random numbers (repeating) for the irregularity
+    const noise = (n: number, period: number, seed: number) => {
+        const i = Math.floor(n), f = n - i, s = f * f * (3 - 2 * f);
+        const h = (k: number) => { const x = Math.sin(((k % period + period) % period) * 127.1 + seed * 311.7) * 43758.5453; return x - Math.floor(x); };
+        return h(i) + (h(i + 1) - h(i)) * s;
+    };
+    const lines = Array.from({ length: PROFILE_PIXELS }, (_, i) => noise(i * 0.9, PROFILE_PIXELS, 7));
+    for (let y = 0; y < height; y++) {
+        const along = y / height;
+        // (wobbles along the track: a few per repeat, and fine grain)
+        const slow = noise(along * 6, 6, 1), grain = noise(along * 90, 90, 2);
+        for (let x = 0; x < width; x++) {
+            const profile = Math.floor(x / PROFILE_PIXELS);
+            const t = Math.max(0, Math.min(1, (x % PROFILE_PIXELS - PAD) / (PROFILE_PIXELS - 2 * PAD)));   // 0..1 across
+            const d = Math.abs(t - 0.5) * 2;                                // 0 middle .. 1 edge
+            let light = 1, alpha = 0;
+            if (profile === 0) {
+                // groove: dark cut a little off-centre, shadow wall, lip
+                const cut = Math.exp(-(((t - 0.45) / 0.16) ** 2));
+                const lip = Math.exp(-(((t - 0.78) / 0.12) ** 2));
+                light = 1 - 0.5 * cut + 0.22 * lip;
+                alpha = Math.max(cut, lip * 0.7) * (0.85 + 0.15 * slow);
+            } else if (profile === 1) {
+                // scrape: fine lines along, soft sides
+                light = 0.92 + 0.1 * lines[x % PROFILE_PIXELS] + 0.04 * grain;
+                alpha = (1 - d ** 3) * (0.7 + 0.3 * slow) * (0.8 + 0.2 * lines[(x * 7) % PROFILE_PIXELS]);
+            } else if (profile === 2) {
+                // trench: shadowed bottom, walls, bright banks
+                const bottom = 1 - d * d;
+                const bank = Math.exp(-(((d - 0.85) / 0.14) ** 2));
+                light = 0.62 + 0.25 * d + 0.35 * bank - 0.05 * grain;
+                alpha = Math.min(1, bottom * 0.95 + bank * 0.8) * (0.9 + 0.1 * slow);
+            }
+            const i = (y * width + x) * 4;
+            const v = Math.max(0, Math.min(255, Math.round(light * 230)));
+            data[i] = data[i + 1] = data[i + 2] = v;
+            data[i + 3] = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+        }
+    }
+    const texture = new pc.Texture(app.graphicsDevice, {
+        width, height, format: pc.PIXELFORMAT_RGBA8, mipmaps: true,
+        minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR,
+        addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_REPEAT, anisotropy: 8
+    });
+    texture.lock().set(data);
+    texture.unlock();
+    return texture;
 }

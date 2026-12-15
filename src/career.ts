@@ -59,6 +59,7 @@ export interface CareerSave {
     home: string;                                              // the property you start from ('' = the resort's start)
     restaurants?: string[];                                    // mountain restaurants found (see restaurants.ts)
     profile?: Profile;                                         // who you are (see the YOUR SKIER page)
+    internationalPass?: string;                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 
 // Your skier: shown on the career card, the badge and race results

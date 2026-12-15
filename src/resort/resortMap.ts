@@ -1,3 +1,4 @@
+import { borderLine } from './border.ts';
 import { player, placePlayer } from '../player';
 import { clearKeys } from '../input';
 import { snapCamera } from '../camera';
@@ -419,6 +420,7 @@ export class ResortMap {
     // its canvas (already turned and clipped by the mini map)
     drawLinesAround(target: HTMLCanvasElement, centerX: number, centerZ: number, scale: number) {
         this.drawInto(target, centerX, centerZ, scale, () => {
+            this.drawBorder();
             this.drawPistes();
             this.drawLifts();
             this.drawTaxis(1.4);
@@ -462,6 +464,7 @@ export class ResortMap {
         // the painted mountains
         this.drawMountains();
         this.drawTownPlan();
+        this.drawBorder();
 
         this.drawPistes();
         this.drawLifts();
@@ -545,6 +548,24 @@ export class ResortMap {
             ctx.setLineDash(shape.groomed ? [] : [width(shape) * 1.6, width(shape) * 1.2]);
             ctx.stroke();
         }
+        ctx.setLineDash([]);
+    }
+
+    // The Swiss–Italian border: a dash-dot line, as on real maps
+    private drawBorder() {
+        const ctx = this.ctx;
+        const line = borderLine() as Point[];
+        if (line.length < 2) return;
+        this.pathLine(line);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 5;
+        ctx.setLineDash([]);
+        ctx.stroke();
+        this.pathLine(line);
+        ctx.strokeStyle = '#b0203a';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([12, 4, 2, 4]);
+        ctx.stroke();
         ctx.setLineDash([]);
     }
 
