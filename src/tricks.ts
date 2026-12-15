@@ -28,8 +28,10 @@ export interface AirTrick {
 // How hard the skier hits the snow (m/s straight into the slope).
 // Landing on the downslope of a jump gives a small number;
 // overshooting onto flat snow gives a big one.
+// (however big the jump, a hard landing doesn't throw you: you absorb
+// it, sketchy, and lose some speed; only landing a spin or flip wrong
+// crashes)
 const SKETCHY_IMPACT = 10;
-const CRASH_IMPACT = 15;
 
 // How far (degrees) a spin can be from a whole 180 before it goes wrong
 const SKETCHY_SPIN_ERROR = 25;
@@ -123,7 +125,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
 
     let quality: LandingQuality = 'clean';
 
-    if (spinError > CRASH_SPIN_ERROR || flipError > CRASH_FLIP_ERROR || impact > CRASH_IMPACT) {
+    if (spinError > CRASH_SPIN_ERROR || flipError > CRASH_FLIP_ERROR) {
         quality = 'crash';
     } else if (spinError > SKETCHY_SPIN_ERROR || flipError > SKETCHY_FLIP_ERROR || impact > SKETCHY_IMPACT || trick.stillGrabbing) {
         quality = 'sketchy';
@@ -158,7 +160,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
         showTrick(award(parts.join(' '), points, quality === 'sketchy'));
         careerTrick(quality === 'sketchy' ? points / 2 : points);
     } else if (quality === 'sketchy') {
-        showTrick('SKETCHY LANDING');
+        showTrick(impact > SKETCHY_IMPACT * 1.5 ? 'HARD LANDING!' : 'SKETCHY LANDING');
     }
 
     return quality;

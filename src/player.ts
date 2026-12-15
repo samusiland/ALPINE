@@ -172,6 +172,7 @@ export const player = {
     onDeck: '' as string,       // standing on a platform or stairs (world/decks.ts): which
     walkSpeed: 0,             // m/s forwards (negative = stepping back)
     walkCycle: 0,             // steps taken (for the walking animation)
+    climbing: false,          // led up a mountain on foot (resort/matterhornClimb.ts)
     gearChange: '' as '' | 'off' | 'on',    // taking the skis off / putting them on right now
     gearProgress: 0           // 0..1 through that (the skier stands still meanwhile)
 };
@@ -217,7 +218,17 @@ const SKIS_ON_TIME = 2.0;
 export const SKIS_OFF_SWAP = 0.55;     // share of the way: stepped out, skis picked up
 export const SKIS_ON_SWAP = 0.5;       // ...skis set down on the snow, stepping in
 
+// Something else can lead the way on foot (the Matterhorn's guided
+// climb: resort/matterhornClimb.ts): it moves the walker instead of the
+// keys doing it. null = walk freely
+let walkLeader: ((dt: number, input: PlayerInput) => void) | null = null;
+export function setWalkLeader(leader: ((dt: number, input: PlayerInput) => void) | null) {
+    walkLeader = leader;
+    player.climbing = !!leader;
+}
+
 function walkStep(dt: number, input: PlayerInput) {
+    if (walkLeader) { walkLeader(dt, input); return; }
     const turn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
     player.heading += turn * WALK_TURN * dt;
     player.heading = ((player.heading % 360) + 540) % 360 - 180;

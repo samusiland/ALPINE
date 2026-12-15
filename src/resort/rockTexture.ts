@@ -4,7 +4,7 @@ import { seededRandom, layeredNoise, makeTexture, heightToNormalMap } from '../s
 // --------------------------------------------------
 // ROCK
 // Alpine rock (the Matterhorn is gneiss) is layered and breaks along
-// cracks into big, uneven slabs, which are broken again by finer
+// cracks into big, uneven slabs (wider than tall, along the layers), which are broken again by finer
 // fractures. This makes a square picture of that (9 m of rock), which
 // repeats without seams:
 //   - big slabs: the picture is split into cells around scattered points
@@ -80,8 +80,9 @@ export function createRockTextures(): RockTextures {
             // wandering crack lines: look the cells up at a wobbled spot
             const u = (x / SIZE + (warpA[i] - 0.5) * 0.12 + 1) % 1;
             const v = (y / SIZE + (warpB[i] - 0.5) * 0.12 + 1) % 1;
-            const slab = nearestCells(slabs, SLABS, u, v);
-            const frac = nearestCells(fractures, FRACTURES, (u + 0.37) % 1, v);
+            // (the rock is bedded in layers: blocks wider than they are tall)
+            const slab = nearestCells(slabs, SLABS, u, (v * 2) % 1);
+            const frac = nearestCells(fractures, FRACTURES, (u + 0.37) % 1, (v * 2 + 0.21) % 1);
 
             const bigCrack = Math.max(0, 1 - slab.edge / 0.035) * (0.5 + rough[i]);
             const fineCrack = Math.max(0, 1 - frac.edge / 0.03) * 0.35 * grain[i];
@@ -97,7 +98,7 @@ export function createRockTextures(): RockTextures {
 
             // grey gneiss: each slab a little different, some rusty, a
             // faint banding, darker cracks
-            const tone = 0.82 + 0.25 * slab.nearest.tone + 0.12 * frac.nearest.tone
+            const tone = 0.74 + 0.4 * slab.nearest.tone + 0.16 * frac.nearest.tone
                 + 0.25 * (grain[i] - 0.5) + 0.2 * (rough[i] - 0.5) + 0.06 * (layers - 0.5);
             const rust = Math.max(0, slab.nearest.warm - 0.7) * 2 + Math.max(0, stain[i] - 0.6) * 1.2;
             const shadow = 1 - bigCrack * 0.07 - fineCrack * 0.04;

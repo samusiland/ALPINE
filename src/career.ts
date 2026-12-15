@@ -59,6 +59,7 @@ export interface CareerSave {
     home: string;                                              // the property you start from ('' = the resort's start)
     restaurants?: string[];                                    // mountain restaurants found (see restaurants.ts)
     profile?: Profile;                                         // who you are (see the YOUR SKIER page)
+    matterhorn?: number;                                       // times on top of the Matterhorn (see resort/matterhornClimb.ts)
     internationalPass?: string;                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 

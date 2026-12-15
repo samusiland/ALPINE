@@ -152,6 +152,14 @@ export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train'
 
 type Control = [key: string, what: string];
 
+const CLIMB_CONTROLS: Control[] = [
+    ['W', 'CLIMB (FOLLOW YOUR GUIDE)'],
+    ['SHIFT', 'HOLD TO CLIMB FASTER'],
+    ['ENTER', 'SKIP AHEAD (NEXT LANDMARK)'],
+    ['A D', 'LOOK AROUND (ON TOP)'],
+    ['X', 'TURN BACK']
+];
+
 const ALWAYS: Control[] = [
     ['M', 'PISTE MAP'],
     ['J', 'JOBS'],
@@ -255,7 +263,7 @@ export function setRideControls(kind: RideKind, name = '') {
 }
 
 // Every frame: skiing, flying under the wing, or carried by a ride?
-export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride') {
+export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'climb') {
     const key = mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode;
     if (key === shownControls) return;
     shownControls = key;
@@ -263,11 +271,13 @@ export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride') {
         : mode === 'fly' ? [...FLY_CONTROLS, ...ALWAYS]
         : mode === 'suit' ? [...SUIT_CONTROLS, ...ALWAYS]
         : mode === 'walk' ? [...WALK_CONTROLS, ...ALWAYS]
+        : mode === 'climb' ? CLIMB_CONTROLS
         : [...SKI_CONTROLS, ...ALWAYS];
     const title = mode === 'ride' ? `<div class="controls-title">${rideTitle || RIDE_NAMES[rideKind]}</div>`
         : mode === 'fly' ? '<div class="controls-title">SPEED FLYING</div>'
         : mode === 'suit' ? '<div class="controls-title">WINGSUIT</div>'
-        : mode === 'walk' ? '<div class="controls-title">ON FOOT</div>' : '';
+        : mode === 'walk' ? '<div class="controls-title">ON FOOT</div>'
+        : mode === 'climb' ? '<div class="controls-title">THE HÖRNLI RIDGE</div>' : '';
     controlsDisplay.innerHTML = title + list.map(([k, what]) => `${k} &nbsp; ${what}`).join('<br>');
     // a short fade so the change is noticed, not a jump
     controlsDisplay.classList.remove('controls-change');
