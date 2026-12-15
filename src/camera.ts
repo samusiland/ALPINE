@@ -33,6 +33,8 @@ const SHOWCASE_SMOOTHING = 3;   // how quickly it moves to/from the menu view
 let yaw = 0;                    // camera direction in degrees (0 = downhill)
 let focusY = 0;                 // smoothed skier height
 let cameraY = 0;                // smoothed camera height
+let lastBodyY = 0;              // (flying: the heights last frame)
+let lastWantedY = 0;
 let speedAmount = 0;            // 0 = stopped, 1 = full speed
 let showcaseAmount = 0;         // 0 = chase view, 1 = menu view
 let rideAmount = 0;             // 0 = chase view, 1 = chairlift view
@@ -83,6 +85,8 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         yaw = player.heading;
         focusY = bodyY;
         cameraY = bodyY + BASE_HEIGHT;
+        lastBodyY = bodyY;
+        lastWantedY = cameraY;
         speedAmount = Math.min(1, player.speed / FULL_SPEED);
         rideAmount = player.riding && !player.inTaxi ? 1 : 0;
         snapNextFrame = false;
@@ -90,7 +94,14 @@ export function updateCamera(dt: number, menuOpen: boolean) {
 
     // ---------- CHASE VIEW ----------
     yaw += angleDifference(yaw, player.heading) * Math.min(1, TURN_SMOOTHING * dt);
-    focusY = approach(focusY, bodyY, HEIGHT_SMOOTHING, dt);
+    // Flying (wingsuit, wing) the skier falls fast and steadily: chasing
+    // the height would leave a lag that wobbles with the frame rate (the
+    // skier shakes on screen). So follow it exactly, and only smooth out
+    // sudden changes (the gap to it fades away).
+    const flying = player.wingsuit || player.gliding;
+    if (flying && dt > 0) focusY = bodyY + (focusY - lastBodyY) * Math.exp(-HEIGHT_SMOOTHING * dt);
+    else focusY = approach(focusY, bodyY, HEIGHT_SMOOTHING, dt);
+    lastBodyY = bodyY;
     speedAmount = approach(speedAmount, Math.min(1, player.speed / FULL_SPEED), 2, dt);
 
     const yawRadians = yaw * Math.PI / 180;
@@ -118,7 +129,10 @@ export function updateCamera(dt: number, menuOpen: boolean) {
 
     // Stay above the snow behind the skier (it's uphill, so it can be high)
     const wantedY = Math.max(focusY + height, surfaceHeight(x, z) + MIN_CLEARANCE);
-    cameraY = dt === 0 ? wantedY : approach(cameraY, wantedY, HEIGHT_SMOOTHING, dt);
+    if (dt === 0) cameraY = wantedY;
+    else if (flying) cameraY = wantedY + (cameraY - lastWantedY) * Math.exp(-HEIGHT_SMOOTHING * dt);
+    else cameraY = approach(cameraY, wantedY, HEIGHT_SMOOTHING, dt);
+    lastWantedY = wantedY;
     cameraY = Math.max(cameraY, surfaceHeight(x, z) + MIN_CLEARANCE);
 
     chasePosition.set(x, cameraY, z);

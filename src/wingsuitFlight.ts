@@ -46,6 +46,7 @@ export const suitFlight = { time: 0, distance: 0, startY: 0, top: 0 };
 
 export function spreadWingsuit(p: FlyingPlayer) {
     p.wingsuit = true;
+    p.skisOnBack = true;        // (no skiing in a wingsuit: they go on the back)
     p.suitOpen = 0;
     p.suitBank = 0;
     p.suitPitch = 0;

@@ -523,6 +523,12 @@ function gearFootLift(side: number): number {
 const CARRY_POSITION = new pc.Vec3();
 const CARRY_ANGLES = new pc.Vec3();
 function carriedPlacement(out: pc.Entity) {
+    // (the wingsuit: strapped flat on the back, tips up)
+    if (onBack) {
+        out.setLocalPosition(0, 0.06, -0.19);
+        out.setLocalEulerAngles(-90, 0, 0);
+        return;
+    }
     const shoulder = [-SHOULDER_WIDTH - 0.03, SHOULDER_HEIGHT + 0.08, -0.05, 24, 0, -8];
     // (upright in the world: undo the forward lean of the back it hangs from)
     const upright = [-0.06, -0.12, 0.36, -88 - current.spine, 0, 0];
@@ -822,7 +828,14 @@ function updateCrash(dt: number): { roll: number; spin: number } {
 export function updateSkierPosition() {
     // (raised a little where the drawn snow is higher than the real
     // surface, so the skis never disappear into it)
-    skier.setPosition(player.x, player.y + drawnLift(player.x, player.z), player.z);
+    skier.setPosition(player.x, player.y + lift(), player.z);
+}
+
+// Raised to the drawn snow, near it (high in the air it doesn't matter, and
+// following the drawn ground far below made a flying skier shake)
+function lift(): number {
+    const near = player.airborne ? Math.max(0, 1 - player.heightAboveGround / 3) : 1;
+    return near > 0 ? drawnLift(player.x, player.z) * near : 0;
 }
 
 function approach(value: number, target: number, rate: number, dt: number): number {
@@ -837,6 +850,7 @@ export function updateSkierModel(
     hockeyStopping: boolean
 ) {
     carrySkis(player.onFoot);
+    backSkis(player.skisOnBack);
     if (carried) carriedPlacement(carried);
     const crash = crashPose();
     const fallen = updateCrash(dt);
@@ -878,7 +892,7 @@ export function updateSkierModel(
         + SINK_TURNING * Math.abs(steering) * powderFloat);
     powderSink = approach(powderSink, sinkTarget, sinkTarget > powderSink ? 3 : 5, dt);
 
-    skier.setPosition(player.x + flipOffset.x, player.y + drawnLift(player.x, player.z) + flipOffset.y - powderSink, player.z + flipOffset.z);
+    skier.setPosition(player.x + flipOffset.x, player.y + lift() + flipOffset.y - powderSink, player.z + flipOffset.z);
 
     // Lean into turns (smoothed so it doesn't snap)
     const leanSpeedFactor = Math.min(player.speed / 14, 1.5);
@@ -1146,21 +1160,30 @@ let carried: pc.Entity | null = null;
 let inCabin = false;           // skis in the cabin's rack
 let polesFlying = false;       // poles away under the speed-flying wing
 let walking = false;           // skis carried on the shoulder
+let onBack = false;            // skis strapped on the back (the wingsuit)
 
 // Shows each thing in exactly one place: skis on the feet, on the
 // shoulder, or (in a cabin) nowhere
 function showGear() {
     skiParts ??= skier.find(node => SKI_PARTS.includes(node.name)) as pc.Entity[];
     poleParts ??= skier.find(node => POLE_PARTS.includes(node.name)) as pc.Entity[];
-    const skisOn = !inCabin && !walking;
+    const skisOn = !inCabin && !walking && !onBack;
     for (const part of skiParts) part.enabled = skisOn;
     for (const part of poleParts) part.enabled = skisOn && !polesFlying;
-    if (carried) carried.enabled = walking && !inCabin;
+    if (carried) carried.enabled = (walking || onBack) && !inCabin;
 }
 
 export function stowSkis(off: boolean) {
     if (off === inCabin) return;
     inCabin = off;
+    showGear();
+}
+
+// The wingsuit: skis and poles strapped on the back
+export function backSkis(on: boolean) {
+    if (on === onBack) return;
+    onBack = on;
+    carried ??= buildCarriedSkis();
     showGear();
 }
 

@@ -163,6 +163,7 @@ export const player = {
     suitOpen: 0,              // 0 = arms in .. 1 = fully spread
     suitBank: 0,              // degrees banked (+ = turning left)
     suitPitch: 0,             // -1 flare (S) .. +1 dive (W)
+    skisOnBack: false,        // skis strapped on the back (from the wingsuit until you land)
 
     // On foot (F: skis off, carried on the shoulder)
     onFoot: false,
@@ -306,6 +307,7 @@ export function resetPlayer() {
     player.suitOpen = 0;
     player.suitBank = 0;
     player.suitPitch = 0;
+    player.skisOnBack = false;
     player.onFoot = !!start.onFoot;
     player.walkSpeed = 0;
     player.gearChange = '';
@@ -387,11 +389,27 @@ function land(groundY: number, frame: PlayerFrame) {
     } else if (quality === 'sketchy') {
         player.speed *= 0.75;
     }
+    // Skis on the back (the wingsuit, then the parachute): you land on
+    // your feet, running out the last of the speed; F puts the skis on.
+    // (a crash: they were torn off the back, and you lie on the snow with
+    // them, as after any fall)
+    let onFeet = false;
+    if (player.skisOnBack) {
+        player.skisOnBack = false;
+        if (quality !== 'crash') {
+            player.onFoot = true;
+            player.walkSpeed = Math.min(player.speed, 4);
+            player.speed = player.walkSpeed;
+            player.landedRotation = 0;
+            onFeet = true;
+        }
+    }
     if (wasFlying && quality !== 'crash' && flight.time > 1.5) {
         const dropped = Math.max(0, flight.startY - groundY);
         showTrick(`FLIGHT  ${Math.round(flight.distance)} M  ·  ${flight.time.toFixed(1)} S  ·  ${Math.round(dropped)} M DOWN`, 3.5);
         if (flight.distance > 100) careerFlight();
     }
+    if (onFeet) showTrick('LANDED ON YOUR FEET · F TO PUT YOUR SKIS ON', 3.5);
 
     frame.landedThisFrame = true;
 }

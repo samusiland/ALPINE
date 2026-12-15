@@ -9,20 +9,25 @@ import { jacketMaterial } from './materials';
 //
 // Three fabric wings, sewn onto the suit:
 //   - an arm wing on each side, from the wrist along the arm to the
-//     armpit and down the body to the hip; its back edge curves in
+//     armpit and down the body to the thigh; its back edge curves in
 //   - a leg wing between the legs, from the crotch down to the ankles
 // Air rams in through intakes and inflates them, so in flight they
 // billow out towards the back; they fold away when the arms come in.
-// They're one mesh, reshaped every frame from where the joints are.
+// They're one mesh, reshaped every frame from where the joints are. Like
+// a real suit they're bold (to be seen from far away): the jacket's
+// colour, a pale stripe along the back edges and a dark leading edge.
 // --------------------------------------------------
 
 const N = 8;                    // grid steps across each wing
-const BILLOW = 0.07;            // metres the fabric puffs out in flight
-const TRAILING_CURVE = 0.22;    // how far the back edges curve in (share)
+const BILLOW = 0.1;             // metres the fabric puffs out in flight
+const TRAILING_CURVE = 0.12;    // how far the back edges curve in (share)
+const DOWN_THE_LEG = 0.4;       // the arm wings reach this far from the hip to the knee
+const STRIPE: [number, number, number] = [235, 238, 240];
+const EDGE: [number, number, number] = [25, 27, 32];
 
 const v = () => new pc.Vec3();
 const wrist = [v(), v()], shoulder = [v(), v()], hip = [v(), v()], knee = [v(), v()], ankle = [v(), v()];
-const back = v(), tmp = v(), a = v(), b = v(), crotch = v();
+const back = v(), tmp = v(), a = v(), b = v(), crotch = v(), thigh = [v(), v()];
 
 class Suit {
     private readonly mesh: pc.Mesh;
@@ -30,6 +35,8 @@ class Suit {
     private readonly material: pc.StandardMaterial;
     private readonly positions: number[] = [];
     private readonly count: number;
+    private readonly colors: Uint8ClampedArray;
+    private colorFor = '';
 
     constructor() {
         // three (N+1)×(N+1) grids
@@ -51,14 +58,18 @@ class Suit {
         this.mesh.clear(true, false);
         this.mesh.setPositions(this.positions);
         this.mesh.setNormals(this.positions.map((_, i) => (i % 3 === 1 ? 1 : 0)));
+        this.colors = new Uint8ClampedArray(this.count * 4).fill(255);
+        this.mesh.setColors32(this.colors);
         this.mesh.setIndices(indices);
         this.mesh.update();
 
-        // Suit fabric: a matte nylon in the jacket's colour, a shade darker
+        // Suit fabric: a nylon with a soft sheen (the colours are painted
+        // per point: see paint())
         this.material = new pc.StandardMaterial();
-        this.material.diffuse = new pc.Color(0.3, 0.3, 0.3);
-        this.material.specular = new pc.Color(0.12, 0.12, 0.12);
-        this.material.gloss = 0.4;
+        this.material.diffuse = new pc.Color(1, 1, 1);
+        this.material.diffuseVertexColor = true;
+        this.material.specular = new pc.Color(0.18, 0.18, 0.18);
+        this.material.gloss = 0.5;
         this.material.cull = pc.CULLFACE_NONE;
         this.material.twoSidedLighting = true;
         this.material.update();
@@ -80,9 +91,10 @@ class Suit {
 
         // the jacket's colour (it changes with the outfit)
         const c = jacketMaterial.diffuse;
-        if (Math.abs(this.material.diffuse.r - c.r * 0.7) > 0.002 || Math.abs(this.material.diffuse.g - c.g * 0.7) > 0.002 || Math.abs(this.material.diffuse.b - c.b * 0.7) > 0.002) {
-            this.material.diffuse.set(c.r * 0.7, c.g * 0.7, c.b * 0.7);
-            this.material.update();
+        const key = `${c.r.toFixed(3)},${c.g.toFixed(3)},${c.b.toFixed(3)}`;
+        if (key !== this.colorFor) {
+            this.colorFor = key;
+            this.paint([c.r * 255, c.g * 255, c.b * 255]);
         }
 
         for (const [k, side] of [[0, 1], [1, -1]]) {
@@ -91,6 +103,7 @@ class Suit {
             bodyPoint('hip', side, hip[k]);
             bodyPoint('knee', side, knee[k]);
             bodyPoint('ankle', side, ankle[k]);
+            thigh[k].lerp(hip[k], knee[k], DOWN_THE_LEG);
         }
         backDirection(back);
         crotch.lerp(hip[0], hip[1], 0.5);
@@ -113,7 +126,7 @@ class Suit {
                 for (let j = 0; j <= N; j++) {
                     const s = j / N;                     // 0 along the arm .. 1 along the back edge
                     a.lerp(wrist[k], shoulder[k], t);    // on the arm
-                    b.lerp(wrist[k], hip[k], t);         // on the back edge
+                    b.lerp(wrist[k], thigh[k], t);       // on the back edge
                     // (the back edge pulled in towards the armpit)
                     tmp.lerp(b, shoulder[k], TRAILING_CURVE * Math.sin(Math.PI * t));
                     a.lerp(a, tmp, s);
@@ -144,6 +157,27 @@ class Suit {
         this.mesh.setPositions(P);
         this.mesh.setNormals(this.normals());
         this.mesh.update();
+    }
+
+    // The colours: each wing in the suit's colour, a pale stripe along its
+    // back edge and a dark leading edge (the arm)
+    private paint(main: [number, number, number]) {
+        const C = this.colors;
+        const set = (i: number, rgb: [number, number, number]) => {
+            C[i * 4] = rgb[0]; C[i * 4 + 1] = rgb[1]; C[i * 4 + 2] = rgb[2]; C[i * 4 + 3] = 255;
+        };
+        for (let w = 0; w < 3; w++) {
+            for (let i = 0; i <= N; i++) {
+                for (let j = 0; j <= N; j++) {
+                    const at = w * (N + 1) * (N + 1) + i * (N + 1) + j;
+                    // arm wings: j = N is the back edge, j = 0 the arm; leg wing: i = N the bottom edge
+                    const backEdge = w < 2 ? j >= N - 1 : i >= N - 1;
+                    const leading = w < 2 && j === 0;
+                    set(at, backEdge ? STRIPE : leading ? EDGE : main);
+                }
+            }
+        }
+        this.mesh.setColors32(C);
     }
 
     // Smooth normals from the grids
