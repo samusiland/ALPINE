@@ -74,7 +74,7 @@ const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spi
 const FLIP_RATE = 380;            // degrees per second while flipping (W/S in the air)
 const AIR_SETTLE_MIN = 90;        // deg/s: slowest the skier straightens out after letting go of A/D or W/S
 const SKIER_RADIUS = 0.35;        // for bumping into trees
-export const CRASH_DURATION = 1.8; // seconds on the ground after a crash
+export const CRASH_DURATION = 2.3; // seconds from falling to standing again after a crash
 
 // Where a rail/box is across the slope at a given z
 function featureX(feature: GroundFeature, z: number): number {

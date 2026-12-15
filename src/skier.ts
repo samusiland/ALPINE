@@ -627,9 +627,24 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
     pose.thighBack += player.landingCompression * 220;
     pose.ankle += player.landingCompression * 80;
 
-    // Lying in the snow after a crash: arms flung out
+    // A crash: losing balance, down on the snow, getting up (see crashState)
     if (player.crashTimer > 0) {
-        pose = { ...pose, armOut: 60, armForward: 10, elbow: 20, poleAngle: 60 };
+        const c = crashState();
+        if (c.phase === 'falling') {
+            // knees buckle, arms fly up and out to catch the fall
+            const f = c.fall;
+            pose = { ankle: 12 + 20 * f, thighBack: 20 + 40 * f, spine: 18 - 26 * f, armForward: 40 + 50 * f, armOut: 40 + 45 * f, elbow: 25, poleAngle: 40 + 30 * f };
+        } else if (c.phase === 'down') {
+            // on the hip, knees bent, sliding: arms out, poles trailing
+            const wobble = Math.sin(performance.now() / 110) * Math.min(1, player.speed / 6) * 10;
+            pose = { ankle: 28, thighBack: 58, spine: 22 + wobble * 0.5, armForward: 35 + wobble, armOut: 78 - wobble, elbow: 35, poleAngle: 75 };
+        } else {
+            // getting up: knees under the body, the uphill hand pushing off
+            // the snow, then standing up straight
+            const u = c.up;
+            const crouch = Math.sin(Math.min(1, u * 1.25) * Math.PI);
+            pose = { ankle: 10 + 26 * crouch, thighBack: 12 + 80 * crouch, spine: 12 + 48 * crouch, armForward: 30 - 45 * crouch, armOut: 18 + 22 * crouch, elbow: 15 + 15 * (1 - crouch), poleAngle: 15 + 30 * crouch };
+        }
     }
 
     // Sliding a rail or box: low and balanced, arms out
@@ -718,15 +733,68 @@ const SINK_STANDING = 0.04;
 const SINK_FLOATING = 0;
 const SINK_TURNING = 0.02;
 
-// 0 = standing, 1 = lying in the snow (falls quickly, gets up at the end)
+// ---------- A CRASH ----------
+// Losing balance (the knees go, arms fly up), falling onto the hip
+// (speeding up as you go, a little bounce as you hit the snow), sliding
+// and turning on the snow while you're still moving, then getting up:
+// knees under you, a push off the snow with the uphill hand, standing.
+// Skiers fall to the side: into the turn when on edge, otherwise
+// towards the slope above them.
+const FALL_TIME = 0.42;             // seconds from losing balance to the snow
+const GET_UP_TIME = 0.95;           // seconds to get back up
+const FALL_ROLL = 84;               // degrees: lying on the hip
+const HIP_LOCAL = new pc.Vec3(0, 0.95, 0);   // where the body tips over (the hips)
+const HIP_RESTING = 0.24;           // the hips' height lying on the snow
+const hipTurned = new pc.Vec3();
+
+let crashSide = 1;                  // which way: +1 = to the right (roll's sign)
+let crashWas = 0;                   // (to see a new crash start)
+let crashSpin = 0;                  // degrees the body has turned on the snow
+let crashSpinRate = 0;
+
+function crashState(): { phase: 'falling' | 'down' | 'up'; fall: number; up: number; down: number } {
+    const t = CRASH_DURATION - player.crashTimer;
+    const fall = Math.min(1, t / FALL_TIME);
+    const up = Math.max(0, Math.min(1, 1 - player.crashTimer / GET_UP_TIME));
+    const phase = fall < 1 ? 'falling' : up > 0 ? 'up' : 'down';
+    // (falling speeds up, like anything dropping; getting up eases in and out)
+    const dropped = fall * fall;
+    const standing = up * up * (3 - 2 * up);
+    return { phase, fall, up, down: Math.min(dropped, 1 - standing) };
+}
+
+// 0 = standing, 1 = lying in the snow
 function crashPose(): number {
-    if (player.crashTimer <= 0) return 0;
+    return player.crashTimer > 0 ? crashState().down : 0;
+}
 
-    const timeSinceCrash = CRASH_DURATION - player.crashTimer;
-    const falling = Math.min(1, timeSinceCrash / 0.25);
-    const gettingUp = Math.min(1, player.crashTimer / 0.4);
-
-    return Math.min(falling, gettingUp);
+// Called every frame: which way a new crash falls, the bounce, the spin
+function updateCrash(dt: number): { roll: number; spin: number } {
+    if (player.crashTimer > crashWas + 0.05) {
+        // a new crash: into the turn, or towards the uphill side
+        const h = player.heading * Math.PI / 180;
+        const uphillLeft = slopeAlong(player.x, player.z, Math.cos(h), -Math.sin(h)) > 0;
+        crashSide = Math.abs(player.carvingLean) > 8 ? Math.sign(player.carvingLean) : uphillLeft ? -1 : 1;
+        crashSpinRate = (Math.random() < 0.5 ? -1 : 1) * Math.min(160, player.speed * 14);
+    }
+    crashWas = player.crashTimer;
+    if (player.crashTimer <= 0) {
+        crashSpin = approach(crashSpin, 0, 6, dt);
+        return { roll: 0, spin: crashSpin };
+    }
+    const c = crashState();
+    // the bounce: just after hitting the snow
+    const t = CRASH_DURATION - player.crashTimer;
+    const sinceHit = t - FALL_TIME;
+    const bounce = sinceHit > 0 && sinceHit < 0.35 ? Math.sin(sinceHit / 0.35 * Math.PI) * 9 * Math.exp(-sinceHit * 4) : 0;
+    // turning round on the snow while still sliding, slowing with you
+    if (c.phase !== 'up') {
+        crashSpinRate *= Math.exp(-2.5 * dt);
+        crashSpin += crashSpinRate * Math.min(1, player.speed / 4) * dt * c.down;
+    } else {
+        crashSpin = approach(crashSpin, 0, 3, dt);
+    }
+    return { roll: crashSide * (FALL_ROLL * c.down - bounce), spin: crashSpin };
 }
 
 export function updateSkierPosition() {
@@ -749,6 +817,7 @@ export function updateSkierModel(
     carrySkis(player.onFoot);
     if (carried) carriedPlacement(carried);
     const crash = crashPose();
+    const fallen = updateCrash(dt);
     const onSnow = !player.airborne && !player.riding;
 
     // ---------- WHOLE BODY ----------
@@ -772,7 +841,7 @@ export function updateSkierModel(
         + SINK_TURNING * Math.abs(steering) * powderFloat);
     powderSink = approach(powderSink, sinkTarget, sinkTarget > powderSink ? 3 : 5, dt);
 
-    skier.setPosition(player.x + flipOffset.x, player.y + drawnLift(player.x, player.z) + crash * 0.12 + flipOffset.y - powderSink, player.z + flipOffset.z);
+    skier.setPosition(player.x + flipOffset.x, player.y + drawnLift(player.x, player.z) + flipOffset.y - powderSink, player.z + flipOffset.z);
 
     // Lean into turns (smoothed so it doesn't snap)
     const leanSpeedFactor = Math.min(player.speed / 14, 1.5);
@@ -790,13 +859,29 @@ export function updateSkierModel(
 
     // (under the wing the body swings out with the bank)
     flyRoll = approach(flyRoll, player.gliding ? -player.glideBank * 0.9 : 0, 4, dt);
-    const roll = onSnow ? player.carvingLean + crash * 80 : flyRoll;
+    const roll = onSnow ? player.carvingLean * (1 - crash) + fallen.roll : flyRoll;
 
-    yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation + slideStance, 0);
+    yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation + slideStance + fallen.spin, 0);
     pitchRotation.setFromEulerAngles(slopePitch, 0, 0);
     rollRotation.setFromEulerAngles(0, 0, roll);
     rotation.mul2(yawRotation, flipRotation).mul(pitchRotation).mul(rollRotation);
     skier.setRotation(rotation);
+
+    // Fallen: the body tips over around the hips (not the feet), so the
+    // hip comes down onto the snow and the body lies ON the slope, the
+    // skis swinging out to the other side
+    if (crash > 0) {
+        rotation.transformVector(HIP_LOCAL, hipTurned);
+        const h = player.heading * Math.PI / 180;
+        // (the snow rises or falls under the upper body, lying to that side)
+        const sideX = -crashSide * Math.cos(h), sideZ = crashSide * Math.sin(h);
+        const rise = Math.max(0, slopeAlong(player.x, player.z, sideX, sideZ)) * 0.75;
+        const p = skier.getPosition();
+        skier.setPosition(
+            p.x - hipTurned.x * crash,
+            p.y + (HIP_LOCAL.y - hipTurned.y + (HIP_RESTING - HIP_LOCAL.y) + rise) * crash,
+            p.z - hipTurned.z * crash);
+    }
 
     // ---------- POSE ----------
     approachPose(chooseTargetPose(steering, braking, hockeyStopping, dt), dt);

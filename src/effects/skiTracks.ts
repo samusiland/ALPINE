@@ -7,15 +7,21 @@ import { trackMaterial } from '../materials';
 // --------------------------------------------------
 // SKI TRACKS
 //
-// Each ski leaves a "ribbon": a long thin strip of triangles lying on the
-// snow. Both ribbons live in ONE mesh that is updated every frame, so the
+// Each ski leaves "ribbons": long thin strips of triangles lying on the
+// snow. All of them live in ONE mesh that is updated every frame, so the
 // tracks cost a single draw call however long they are.
 //
 // The look depends on what the skis are doing:
 //   carving      -> two thin, crisp grooves
 //   skidding     -> a wider scraped band (braking, sliding turns)
 //   hockey stop  -> a broad sideways scrape
-//   deep powder  -> deeper, darker trenches
+//   deep powder  -> two deep trenches side by side, one per ski
+//
+// Each ski draws three LAYERS on top of each other: the carved groove,
+// the skid's scrape and the powder trench. Only the one that fits is
+// seen, but they fade into each other over a metre or two (skiing from
+// the piste into powder the grooves sink into trenches, rather than
+// changing on the spot).
 //
 // Old track fades out gradually at the far end.
 //
@@ -27,26 +33,30 @@ import { trackMaterial } from '../materials';
 // wider and deeper the harder you're on edge.
 // --------------------------------------------------
 
-const POINTS_PER_TRACK = 2400;      // track points kept per ski (about 700 m)
+const POINTS_PER_TRACK = 2400;      // track points kept per ribbon (about 700 m)
 const POINT_SPACING = 0.3;          // metres between track points
-const SKI_OFFSET = 0.12;            // each ski's distance from the skier's centre
 const TAIL_OFFSET = 0.8;            // the track starts at the ski tails, this far behind the boots
 const LIFT = 0.025;                 // how far above the snow (avoids flickering)
 const FADE_POINTS = 250;            // the oldest points fade out over this many
 
 // Appearance of each kind of track: half-width (m), colour (0-255; the
-// texture's shading goes on top), opacity, and which cross-section
-// (see trackTexture: 0 groove, 1 scrape, 2 trench)
-interface Look { halfWidth: number; color: number[]; alpha: number; profile: number }
-const CARVE: Look = { halfWidth: 0.04, color: [160, 178, 208], alpha: 0.95, profile: 0 };
-const SKID: Look = { halfWidth: 0.17, color: [226, 233, 244], alpha: 0.6, profile: 1 };
-const HOCKEY: Look = { halfWidth: 0.6, color: [222, 230, 242], alpha: 0.7, profile: 1 };
-// deep powder: feet together, both skis plough ONE wide blue-shadowed furrow
-const POWDER: Look = { halfWidth: 0.24, color: [170, 188, 222], alpha: 0.9, profile: 2 };
-const POWDER_SKI_OFFSET = 0.05;
+// texture's shading goes on top), opacity, each ski's distance from the
+// skier's middle, and which cross-section (see trackTexture: 0 groove,
+// 1 scrape, 2 trench)
+interface Look { halfWidth: number; color: number[]; alpha: number; offset: number; profile: number }
+const CARVE: Look = { halfWidth: 0.04, color: [160, 178, 208], alpha: 0.95, offset: 0.12, profile: 0 };
+const SKID: Look = { halfWidth: 0.17, color: [226, 233, 244], alpha: 0.6, offset: 0.12, profile: 1 };
+const HOCKEY: Look = { halfWidth: 0.6, color: [222, 230, 242], alpha: 0.7, offset: 0.1, profile: 1 };
+// deep powder: a trench for each ski, close together (feet together in
+// powder), a thin ridge of snow left between them
+const POWDER: Look = { halfWidth: 0.115, color: [170, 188, 222], alpha: 0.9, offset: 0.12, profile: 2 };
 // on rock: the edges scratch thin pale lines; falling leaves a scuffed smear
-const ROCK_SCRATCH: Look = { halfWidth: 0.012, color: [196, 190, 182], alpha: 0.5, profile: 0 };
-const ROCK_SMEAR: Look = { halfWidth: 0.32, color: [150, 144, 136], alpha: 0.28, profile: 1 };
+const ROCK_SCRATCH: Look = { halfWidth: 0.012, color: [196, 190, 182], alpha: 0.5, offset: 0.12, profile: 0 };
+const ROCK_SMEAR: Look = { halfWidth: 0.32, color: [150, 144, 136], alpha: 0.28, offset: 0.12, profile: 1 };
+
+// How quickly the layers fade into each other (metres skied)
+const GROOVE_BLEND = 1.0, SCRAPE_BLEND = 0.5, TRENCH_BLEND = 2.5;
+const BLEND_METRES = [GROOVE_BLEND, SCRAPE_BLEND, TRENCH_BLEND];
 
 // The texture: PROFILES cross-sections side by side (across the track),
 // and REPEAT metres of track from top to bottom (along it)
@@ -57,12 +67,14 @@ const REPEAT = 6;
 const CARVE_WIDEST = 2.2;           // a carve at full lean is this much wider
 
 const SKIS = 2;
-const VERTEX_COUNT = SKIS * POINTS_PER_TRACK * 2;
+const LAYERS = 3;                   // groove, scrape, trench
+const RIBBONS = SKIS * LAYERS;      // ribbon = layer * SKIS + ski
+const VERTEX_COUNT = RIBBONS * POINTS_PER_TRACK * 2;
 
 // Stored data for every track point (left and right edge of the ribbon)
 const edgePositions = new Float32Array(VERTEX_COUNT * 3);
-const pointColors = new Float32Array(SKIS * POINTS_PER_TRACK * 4);   // r, g, b, alpha
-const pointUv = new Float32Array(SKIS * POINTS_PER_TRACK * 2);       // profile, metres along
+const pointColors = new Float32Array(RIBBONS * POINTS_PER_TRACK * 4);   // r, g, b, alpha
+const pointUv = new Float32Array(RIBBONS * POINTS_PER_TRACK * 2);       // profile, metres along
 
 // Arrays sent to the graphics card each frame
 const positions = new Float32Array(VERTEX_COUNT * 3);
@@ -71,27 +83,29 @@ const uvs = new Float32Array(VERTEX_COUNT * 2);
 let travelled = 0;                    // metres of track laid (for the texture along it)
 
 let mesh: pc.Mesh;
-let head = 0;                         // newest point (same for both skis)
+let head = 0;                         // newest point (the same for every ribbon)
 let pointCount = 0;
 let breakPending = true;              // start a fresh track (after a jump or restart)
-const lastPoint = [new pc.Vec3(), new pc.Vec3()];
+const lastCentre = new pc.Vec3();     // where the last point was laid
+const weights = [1, 0, 0];            // how much of each layer shows now
+const lastPosition = new pc.Vec3();   // (for the blending: how far you moved)
 
-function vertexIndex(ski: number, point: number, side: number): number {
-    return (ski * POINTS_PER_TRACK + point) * 2 + side;
+function vertexIndex(ribbon: number, point: number, side: number): number {
+    return (ribbon * POINTS_PER_TRACK + point) * 2 + side;
 }
 
 export function createSkiTracks() {
     // The triangles never change: each point connects to the next one
-    const indices = new Uint32Array(SKIS * POINTS_PER_TRACK * 6);
+    const indices = new Uint32Array(RIBBONS * POINTS_PER_TRACK * 6);
     let k = 0;
 
-    for (let ski = 0; ski < SKIS; ski++) {
+    for (let ribbon = 0; ribbon < RIBBONS; ribbon++) {
         for (let point = 0; point < POINTS_PER_TRACK; point++) {
             const next = (point + 1) % POINTS_PER_TRACK;
-            const a = vertexIndex(ski, point, 0);
-            const b = vertexIndex(ski, point, 1);
-            const c = vertexIndex(ski, next, 0);
-            const d = vertexIndex(ski, next, 1);
+            const a = vertexIndex(ribbon, point, 0);
+            const b = vertexIndex(ribbon, point, 1);
+            const c = vertexIndex(ribbon, next, 0);
+            const d = vertexIndex(ribbon, next, 1);
 
             indices[k++] = a; indices[k++] = b; indices[k++] = c;
             indices[k++] = c; indices[k++] = b; indices[k++] = d;
@@ -130,9 +144,9 @@ export function resetSkiTracks() {
     breakPending = true;
 }
 
-// Stores one point of one ski's track
+// Stores one point of one ribbon
 function writePoint(
-    ski: number, slot: number,
+    ribbon: number, slot: number,
     x: number, z: number,
     sideX: number, sideZ: number,
     look: Look,
@@ -144,48 +158,53 @@ function writePoint(
         const sign = side === 0 ? -1 : 1;
         const ex = x + sideX * halfWidth * sign;
         const ez = z + sideZ * halfWidth * sign;
-        const v = vertexIndex(ski, slot, side) * 3;
+        const v = vertexIndex(ribbon, slot, side) * 3;
 
         edgePositions[v] = ex;
         edgePositions[v + 1] = groundHeight(ex, ez) + LIFT;
         edgePositions[v + 2] = ez;
     }
 
-    const c = (ski * POINTS_PER_TRACK + slot) * 4;
+    const c = (ribbon * POINTS_PER_TRACK + slot) * 4;
     pointColors[c] = look.color[0];
     pointColors[c + 1] = look.color[1];
     pointColors[c + 2] = look.color[2];
     pointColors[c + 3] = alpha;
-    const u = (ski * POINTS_PER_TRACK + slot) * 2;
+    const u = (ribbon * POINTS_PER_TRACK + slot) * 2;
     pointUv[u] = look.profile;
     pointUv[u + 1] = travelled;
 }
 
 // Copies a point into another slot, invisible (used to break the ribbon)
-function copyPointInvisible(ski: number, from: number, to: number) {
+function copyPointInvisible(ribbon: number, from: number, to: number) {
     for (let side = 0; side < 2; side++) {
-        const a = vertexIndex(ski, from, side) * 3;
-        const b = vertexIndex(ski, to, side) * 3;
+        const a = vertexIndex(ribbon, from, side) * 3;
+        const b = vertexIndex(ribbon, to, side) * 3;
         edgePositions[b] = edgePositions[a];
         edgePositions[b + 1] = edgePositions[a + 1];
         edgePositions[b + 2] = edgePositions[a + 2];
     }
-    pointColors[(ski * POINTS_PER_TRACK + to) * 4 + 3] = 0;
+    pointColors[(ribbon * POINTS_PER_TRACK + to) * 4 + 3] = 0;
 }
 
 function nextSlot(slot: number): number {
     return (slot + 1) % POINTS_PER_TRACK;
 }
 
-// How the track should look right now.
-// Turning carves the same thin lines as skiing straight;
-// only braking scrapes the snow.
-function currentLook(braking: boolean, hockeyStopping: boolean) {
-    if (player.onRock > 0.5) return player.crashTimer > 0 ? ROCK_SMEAR : ROCK_SCRATCH;
-    if (hockeyStopping) return HOCKEY;
-    if (braking) return SKID;
-
-    return offPisteAmount(player.x, player.z) > 0.5 ? POWDER : CARVE;
+// Which look each layer has now, and how much of each there should be
+// (turning carves the same thin lines as skiing straight; only braking
+// scrapes the snow; in powder the skis cut trenches)
+function layerLooks(braking: boolean, hockeyStopping: boolean): { looks: Look[]; targets: number[] } {
+    const rock = player.onRock > 0.5;
+    const groove = rock ? ROCK_SCRATCH : CARVE;
+    const scrape = rock ? ROCK_SMEAR : hockeyStopping ? HOCKEY : SKID;
+    // (deep snow fades in across the piste's edge)
+    const off = offPisteAmount(player.x, player.z);
+    const powder = rock ? 0 : Math.max(0, Math.min(1, (off - 0.25) / 0.5));
+    // (braking in deep powder still leaves trenches, not a scrape)
+    const scraping = rock ? (player.crashTimer > 0 ? 1 : 0) : hockeyStopping ? 1 : braking ? 1 - powder : 0;
+    const trench = scraping >= 1 ? 0 : powder;
+    return { looks: [groove, scrape, POWDER], targets: [Math.max(0, 1 - scraping - trench), scraping, trench] };
 }
 
 export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
@@ -201,70 +220,59 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
     const rightX = forwardZ;
     const rightZ = -forwardX;
 
-    const look = currentLook(braking, hockeyStopping);
-
-    // In a hockey stop both skis scrape one wide band
-    const skiOffset = hockeyStopping ? 0.1 : look === POWDER ? POWDER_SKI_OFFSET : SKI_OFFSET;
+    // the layers fade towards what they should be, over a metre or two
+    const { looks, targets } = layerLooks(braking, hockeyStopping);
+    const moved = breakPending ? 99 : Math.hypot(player.x - lastPosition.x, player.z - lastPosition.z);
+    lastPosition.set(player.x, 0, player.z);
+    for (let layer = 0; layer < LAYERS; layer++) {
+        weights[layer] += (targets[layer] - weights[layer]) * (1 - Math.exp(-moved / BLEND_METRES[layer]));
+    }
 
     // The track begins behind the skis (at the tails), never on top of them
     const trackX = player.x - forwardX * TAIL_OFFSET;
     const trackZ = player.z - forwardZ * TAIL_OFFSET;
 
-    for (let ski = 0; ski < SKIS; ski++) {
-        const sign = ski === 0 ? -1 : 1;
-        const x = trackX + rightX * skiOffset * sign;
-        const z = trackZ + rightZ * skiOffset * sign;
-
-        if (breakPending) {
-            if (pointCount > 0) {
-                // Hide the join between the old track and the new one
-                const afterOld = nextSlot(head);
-                copyPointInvisible(ski, head, afterOld);
-                if (ski === SKIS - 1) head = afterOld;
-            }
-            lastPoint[ski].set(x, 0, z);
-            continue;
-        }
-
-        const distance = Math.hypot(x - lastPoint[ski].x, z - lastPoint[ski].z);
-
-        // Keep the newest point glued to the skis so the track reaches them
-        writePoint(ski, head, x, z, rightX, rightZ, look, look.alpha);
-
-        if (distance >= POINT_SPACING && ski === SKIS - 1) {
-            // Both skis move together: commit a new point for both
-            for (let s = 0; s < SKIS; s++) {
-                const sx = trackX + rightX * skiOffset * (s === 0 ? -1 : 1);
-                const sz = trackZ + rightZ * skiOffset * (s === 0 ? -1 : 1);
-                lastPoint[s].set(sx, 0, sz);
-            }
-            head = nextSlot(head);
-            pointCount = Math.min(POINTS_PER_TRACK, pointCount + 1);
-            travelled = (travelled + distance) % 10000;
-
-            for (let s = 0; s < SKIS; s++) {
-                const sx = trackX + rightX * skiOffset * (s === 0 ? -1 : 1);
-                const sz = trackZ + rightZ * skiOffset * (s === 0 ? -1 : 1);
-                writePoint(s, head, sx, sz, rightX, rightZ, look, look.alpha);
+    const writeAll = (slot: number, visible: boolean) => {
+        for (let layer = 0; layer < LAYERS; layer++) {
+            const look = looks[layer];
+            for (let ski = 0; ski < SKIS; ski++) {
+                const sign = ski === 0 ? -1 : 1;
+                writePoint(layer * SKIS + ski, slot,
+                    trackX + rightX * look.offset * sign, trackZ + rightZ * look.offset * sign,
+                    rightX, rightZ, look, visible ? look.alpha * weights[layer] : 0);
             }
         }
-    }
+    };
 
     if (breakPending) {
+        if (pointCount > 0) {
+            // Hide the join between the old track and the new one
+            const afterOld = nextSlot(head);
+            for (let ribbon = 0; ribbon < RIBBONS; ribbon++) copyPointInvisible(ribbon, head, afterOld);
+            head = afterOld;
+        }
         // Two points at the landing spot: an invisible one that closes the
         // gap (so nothing is drawn across the jump), then the first real
         // point of the new track, which follows the skis from here on.
-        for (const alpha of [0, look.alpha]) {
+        for (const visible of [false, true]) {
             head = nextSlot(head);
             pointCount = Math.min(POINTS_PER_TRACK, pointCount + 1);
-            for (let ski = 0; ski < SKIS; ski++) {
-                const sign = ski === 0 ? -1 : 1;
-                writePoint(ski, head,
-                    trackX + rightX * skiOffset * sign, trackZ + rightZ * skiOffset * sign,
-                    rightX, rightZ, look, alpha);
-            }
+            writeAll(head, visible);
         }
+        lastCentre.set(trackX, 0, trackZ);
         breakPending = false;
+    } else {
+        const distance = Math.hypot(trackX - lastCentre.x, trackZ - lastCentre.z);
+        // Keep the newest point glued to the skis so the track reaches them
+        writeAll(head, true);
+        if (distance >= POINT_SPACING) {
+            // far enough: that point stays, and a new one follows the skis
+            lastCentre.set(trackX, 0, trackZ);
+            head = nextSlot(head);
+            pointCount = Math.min(POINTS_PER_TRACK, pointCount + 1);
+            travelled = (travelled + distance) % 10000;
+            writeAll(head, true);
+        }
     }
 
     uploadTracks();
@@ -276,19 +284,19 @@ function uploadTracks() {
     // the ribbon doesn't connect the newest point to the oldest.
     const oldest = nextSlot(head);
 
-    for (let ski = 0; ski < SKIS; ski++) {
+    for (let ribbon = 0; ribbon < RIBBONS; ribbon++) {
         for (let point = 0; point < POINTS_PER_TRACK; point++) {
             const age = (head - point + POINTS_PER_TRACK) % POINTS_PER_TRACK;
             const fromEnd = POINTS_PER_TRACK - 1 - age;
             const fade = point === oldest ? 0 : Math.min(1, fromEnd / FADE_POINTS);
 
-            const c = (ski * POINTS_PER_TRACK + point) * 4;
+            const c = (ribbon * POINTS_PER_TRACK + point) * 4;
             const alpha = pointColors[c + 3] * fade * 255;
-            const t = (ski * POINTS_PER_TRACK + point) * 2;
+            const t = (ribbon * POINTS_PER_TRACK + point) * 2;
             const profile = pointUv[t], along = pointUv[t + 1] / REPEAT;
 
             for (let side = 0; side < 2; side++) {
-                const v = vertexIndex(ski, point, side);
+                const v = vertexIndex(ribbon, point, side);
                 positions[v * 3] = edgePositions[v * 3];
                 positions[v * 3 + 1] = edgePositions[v * 3 + 1];
                 positions[v * 3 + 2] = edgePositions[v * 3 + 2];
@@ -311,15 +319,15 @@ function uploadTracks() {
     // to wherever the oldest slot is (before the ring fills up, that's
     // the world origin near the start of the run).
     const afterOldest = nextSlot(oldest);
-    for (let ski = 0; ski < SKIS; ski++) {
+    for (let ribbon = 0; ribbon < RIBBONS; ribbon++) {
         for (let side = 0; side < 2; side++) {
-            const from = vertexIndex(ski, head, side) * 3;
-            const to = vertexIndex(ski, oldest, side) * 3;
+            const from = vertexIndex(ribbon, head, side) * 3;
+            const to = vertexIndex(ribbon, oldest, side) * 3;
             positions[to] = positions[from];
             positions[to + 1] = positions[from + 1];
             positions[to + 2] = positions[from + 2];
-            colors[vertexIndex(ski, oldest, side) * 4 + 3] = 0;
-            colors[vertexIndex(ski, afterOldest, side) * 4 + 3] = 0;
+            colors[vertexIndex(ribbon, oldest, side) * 4 + 3] = 0;
+            colors[vertexIndex(ribbon, afterOldest, side) * 4 + 3] = 0;
         }
     }
 
