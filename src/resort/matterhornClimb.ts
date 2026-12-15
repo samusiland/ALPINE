@@ -607,6 +607,6 @@ export class MatterhornClimb {
 
     // For the map: the meeting point (Schwarzsee)
     meetingPoint(): { x: number; z: number } | null {
-        return this.meet ? { x: this.meet.x, z: this.meet.z } : null;
+        return this.meet && this.phase === 'idle' ? { x: this.meet.x, z: this.meet.z } : null;
     }
 }

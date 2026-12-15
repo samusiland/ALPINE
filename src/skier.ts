@@ -990,18 +990,21 @@ export function updateSkierModel(
     const footLift = legs.map(leg => -leg.side * FOOT_SPACING * edgeTan);
 
     // Walking: each foot steps forward in turn and lifts while it swings
-    walkAmount = approach(walkAmount, player.onFoot && !player.riding ? Math.min(1, player.speed / 0.6) : 0, 6, dt);
+    walkAmount = approach(walkAmount, (player.onFoot || player.skinning) && !player.riding ? Math.min(1, player.speed / 0.6) : 0, 6, dt);
+    // (on skins the skis slide forward on the snow, a long step each,
+    // instead of lifting)
+    const skins = player.skinning;
     // Jogging is not fast walking: longer strides that land under the
     // body and push off behind, the heel kicking up behind early in the
     // swing, and a bounce (a moment with both feet off the snow), so the
     // body is lowest as each foot lands and highest in between
     const jog = jogAmount();
-    const stepLength = Math.min(0.34 + 0.03 * jog, 0.12 + player.speed * 0.09) * walkAmount;
+    const stepLength = (skins ? Math.min(0.42, 0.2 + player.speed * 0.1) : Math.min(0.34 + 0.03 * jog, 0.12 + player.speed * 0.09)) * walkAmount;
     const phase = player.walkCycle * Math.PI * 2;
     const footZ = legs.map(leg => stepLength * Math.sin(phase + (leg.side > 0 ? 0 : Math.PI)) - 0.04 * jog * walkAmount);
     legs.forEach((leg, i) => {
         const swing = phase + (leg.side > 0 ? 0 : Math.PI) + 0.7 * jog;
-        footLift[i] += Math.max(0, Math.cos(swing)) * (0.09 + 0.13 * jog) * walkAmount;
+        footLift[i] += Math.max(0, Math.cos(swing)) * (skins ? 0.012 : 0.09 + 0.13 * jog) * walkAmount;
         if (player.gearChange) footLift[i] += gearFootLift(leg.side);
     });
     hipY -= jog * walkAmount * 0.03 * (1 - Math.cos(2 * phase)) / 2;     // (lowest as a foot lands in front)
@@ -1113,6 +1116,14 @@ export function updateSkierModel(
             armForward = 8; elbow = 20;
         } else if (hands === 'ski') {
             // (back to the normal skiing arms)
+        } else if (player.skinning && !player.riding) {
+            // Skinning: the arms swing with the opposite foot, each pole
+            // planted beside the boot and pushed back past the hip
+            const swing = Math.sin(player.walkCycle * Math.PI * 2 + (arm.side > 0 ? Math.PI : 0));
+            armForward = 14 + 24 * swing * walkAmount;
+            elbow = 22 + 10 * walkAmount;
+            armOut = 8;
+            poleAngle = 18 - 14 * swing * walkAmount;
         } else if (player.onFoot && !player.riding) {
         // On foot: the right hand holds the skis on the shoulder, the
         // left arm swings with the steps

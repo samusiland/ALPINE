@@ -76,6 +76,7 @@ export class ResortMap {
     private properties: ResortProperties | null = null;
     private taxis: () => MapTaxi[] = () => [];
     private jobTarget: () => { x: number; z: number } | null = () => null;
+    private guidePoint: () => { x: number; z: number } | null = () => null;
     private dragging = false;
     private dragMoved = 0;
     private lastPointer = [0, 0];
@@ -99,6 +100,7 @@ export class ResortMap {
                     <div><span class="legend-property"></span>PROPERTY</div>
                     <div><span class="legend-taxi"></span>TAXI</div>
                     <div><span class="legend-job"></span>YOUR JOB (J) · HELICOPTER (H)</div>
+                    <div><span class="legend-guide"></span>MATTERHORN GUIDE</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
                 <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
@@ -137,6 +139,11 @@ export class ResortMap {
     // Where your job says to go (a pin)
     setJob(target: () => { x: number; z: number } | null) {
         this.jobTarget = target;
+    }
+
+    // Where the Matterhorn guide waits (Schwarzsee)
+    setGuide(point: () => { x: number; z: number } | null) {
+        this.guidePoint = point;
     }
 
     isOpen(): boolean {
@@ -429,6 +436,7 @@ export class ResortMap {
             this.drawPistes();
             this.drawLifts();
             this.drawTaxis(1.4);
+            this.drawGuide(1.3);
             this.drawJob(1.3);
         });
     }
@@ -480,6 +488,7 @@ export class ResortMap {
         this.drawRaces();
         this.drawProperties();
         this.drawTaxis();
+        this.drawGuide();
         this.drawJob();
         this.drawPlayer();
         this.drawHover();
@@ -869,6 +878,35 @@ export class ResortMap {
 
     // Your job's target: a gold pin with a pulse (pinned to the rim of
     // the mini map when it's further away than the mini map shows)
+    // The mountain guide: a red figure-dot with GUIDE beside it
+    private drawGuide(size = 1) {
+        const point = this.guidePoint();
+        if (!point) return;
+        const [sx, sy] = this.toScreen(point.x, point.z);
+        if (sx < -20 || sy < -20 || sx > this.canvas.width + 20 || sy > this.canvas.height + 20) return;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.scale(size, size);
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#d8262c';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        // (no label on the turning mini-map: it would come out mirrored)
+        if (size > 1) { ctx.restore(); return; }
+        ctx.font = 'bold 11px Arial, Helvetica, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(20, 20, 20, 0.85)';
+        ctx.strokeText('GUIDE', 10, 0);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('GUIDE', 10, 0);
+        ctx.restore();
+    }
+
     private drawJob(size = 1) {
         const target = this.jobTarget();
         if (!target) return;

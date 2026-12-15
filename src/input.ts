@@ -37,6 +37,7 @@ export interface PlayerInput {
     glide: boolean;         // open (or let go of) the speed-flying wing in the air
     feet: boolean;          // take the skis off (walk) or put them back on
     wingsuit: boolean;      // spread the wingsuit (high in the air) or jump out of the helicopter
+    skins: boolean;         // climbing skins on (to walk uphill on the skis) or off
 }
 
 export function readInput(): PlayerInput {
@@ -51,6 +52,7 @@ export function readInput(): PlayerInput {
         grab: !!keys['shift'],
         glide: !!keys['g'],
         feet: !!keys['f'],
-        wingsuit: !!keys['v']
+        wingsuit: !!keys['v'],
+        skins: !!keys['k']
     };
 }

@@ -114,7 +114,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     flyAmount = approach(flyAmount, player.gliding ? player.wingOpen : 0, 1.5, dt === 0 ? 1 : dt);
     const fly = easeInOut(flyAmount);
     // On foot: closer and lower, like walking behind someone
-    footAmount = approach(footAmount, player.onFoot ? 1 : 0, 2, dt === 0 ? 1 : dt);
+    footAmount = approach(footAmount, player.onFoot || player.skinning ? 1 : 0, 2, dt === 0 ? 1 : dt);
     const foot = easeInOut(footAmount);
     // In the helicopter: well back and above, the whole machine in view
     heliAmount = approach(heliAmount, player.inHeli ? 1 : 0, 2, dt === 0 ? 1 : dt);

@@ -173,6 +173,7 @@ export const player = {
     walkSpeed: 0,             // m/s forwards (negative = stepping back)
     walkCycle: 0,             // steps taken (for the walking animation)
     climbing: false,          // led up a mountain on foot (resort/matterhornClimb.ts)
+    skinning: false,          // climbing skins on the skis: walking uphill on them (K)
     gearChange: '' as '' | 'off' | 'on',    // taking the skis off / putting them on right now
     gearProgress: 0           // 0..1 through that (the skier stands still meanwhile)
 };
@@ -211,6 +212,15 @@ function strideLength(speed: number) {
 }
 const WALKER_RADIUS = 0.3;
 
+// Ski touring (K: climbing skins on): the skins grip, so you can walk
+// straight up a slope on the skis, sliding them forward a step at a
+// time. Steeper than about 35° the skins slip: you zig-zag up across
+// the slope instead, as real ski tourers do. Downhill they brake.
+const SKIN_SPEED = 2.0;           // m/s on the flat (a brisk touring pace, sped up)
+const SKIN_PUSH = 3.0;            // pushing hard (SHIFT)
+const MAX_SKIN_SLOPE = 0.85;      // rise per metre (~40°)
+let skinSteepWarned = 0;
+
 // Taking the skis off / putting them on takes a moment (seconds), and the
 // skis change places part-way through (see the animation in skier.ts)
 const SKIS_OFF_TIME = 1.8;
@@ -234,16 +244,32 @@ function walkStep(dt: number, input: PlayerInput) {
     player.heading = ((player.heading % 360) + 540) % 360 - 180;
 
     const forward = (input.accelerate ? 1 : 0) - (input.brake ? 1 : 0);
-    let target = forward > 0 ? (input.grab ? RUN_SPEED : WALK_SPEED) : forward < 0 ? -BACK_SPEED : 0;
-    // wading through powder (not in the village: its lanes are trodden down)
+    const skins = player.skinning;
+    let target = skins
+        ? (forward > 0 ? (input.grab ? SKIN_PUSH : SKIN_SPEED) : forward < 0 ? -BACK_SPEED * 0.6 : 0)
+        : (forward > 0 ? (input.grab ? RUN_SPEED : WALK_SPEED) : forward < 0 ? -BACK_SPEED : 0);
+    // wading through powder (not in the village: its lanes are trodden
+    // down; on skis you stay on top of it, nearly)
     const nearHouse = findTreeCollision(player.x, player.z, 12)?.name === 'house';
-    if (!nearHouse) target *= 1 - 0.45 * offPisteAmount(player.x, player.z);
+    if (!nearHouse) target *= 1 - (skins ? 0.12 : 0.45) * offPisteAmount(player.x, player.z);
     target *= 1 + 0.15 * energy();          // (fed at a mountain restaurant: a quicker walk)
 
     const h = player.heading * Math.PI / 180;
     const dirX = Math.sin(h) * Math.sign(target || 1), dirZ = Math.cos(h) * Math.sign(target || 1);
-    const slope = slopeAlong(player.x, player.z, dirX, dirZ);
-    if (slope > 0) target *= Math.max(0, 1 - slope / MAX_WALK_SLOPE);
+    // (on skins: the hill's slope over a few metres, not every little bump)
+    const slope = skins
+        ? (surfaceHeight(player.x + dirX * 2, player.z + dirZ * 2) - surfaceHeight(player.x - dirX * 2, player.z - dirZ * 2)) / 4
+        : slopeAlong(player.x, player.z, dirX, dirZ);
+    if (skins) {
+        // the skins grip up to ~35°; steeper, they slip: zig-zag
+        if (slope > 0) target *= Math.max(0, 1 - Math.pow(slope / MAX_SKIN_SLOPE, 4));
+        if (slope > MAX_SKIN_SLOPE * 0.95 && forward > 0) {
+            skinSteepWarned -= dt;
+            if (skinSteepWarned <= 0) { showTrick('TOO STEEP FOR THE SKINS: ZIG-ZAG UP ACROSS THE SLOPE', 2); skinSteepWarned = 3; }
+        }
+        // going down with skins on: they brake, a slow glide
+        if (slope < 0 && forward > 0) target *= 1 + Math.min(0.6, -slope * 1.5);
+    } else if (slope > 0) target *= Math.max(0, 1 - slope / MAX_WALK_SLOPE);
 
     player.walkSpeed += (target - player.walkSpeed) * Math.min(1, dt * 6);
     let x = player.x + Math.sin(h) * player.walkSpeed * dt;
@@ -272,7 +298,7 @@ function walkStep(dt: number, input: PlayerInput) {
     player.groundVerticalSpeed = dt > 0 ? (y - player.y) / dt : 0;
     player.x = x; player.z = z; player.y = y;
     player.speed = Math.abs(player.walkSpeed);
-    player.walkCycle += player.walkSpeed * dt / strideLength(Math.abs(player.walkSpeed));
+    player.walkCycle += player.walkSpeed * dt / (skins ? 1.5 + 0.2 * Math.abs(player.walkSpeed) : strideLength(Math.abs(player.walkSpeed)));
 }
 
 const climbable = (t: TreeTrunk) => t.name === 'THE PLATFORM' || t.name === 'THE STAIRS';
@@ -336,6 +362,7 @@ export function resetPlayer() {
     player.suitBank = 0;
     player.suitPitch = 0;
     player.skisOnBack = false;
+    player.skinning = false;
     player.onFoot = !!start.onFoot;
     player.walkSpeed = 0;
     player.gearChange = '';
@@ -354,6 +381,7 @@ let glideBrake = 0;
 // Flip keys held down since before take-off (ignored until released)
 let frontFlipLocked = false;
 let backFlipLocked = false;
+let skinsWasPressed = false;
 
 // ---------- LANDING ----------
 function land(groundY: number, frame: PlayerFrame) {
@@ -983,7 +1011,31 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
             showTrick('STOP FIRST TO TAKE YOUR SKIS OFF', 1.4);
         }
     }
-    if (player.onFoot) {
+    // K: climbing skins on (ski touring: walk uphill on the skis) or off
+    const skinsPressed = input.skins && !skinsWasPressed;
+    skinsWasPressed = input.skins;
+    if (skinsPressed && !crashed) {
+        if (player.onFoot) showTrick('PUT YOUR SKIS ON FIRST (F), THEN THE SKINS (K)', 1.6);
+        else if (player.airborne || player.gliding || player.wingsuit || player.sliding >= 0) { /* (not in the air) */ }
+        else if (player.skinning) {
+            player.skinning = false;
+            player.walkSpeed = 0;
+            player.speed = 0;
+            showTrick('SKINS OFF  ·  READY TO SKI DOWN', 1.8);
+        } else if (player.speed < 3) {
+            player.skinning = true;
+            player.walkSpeed = 0;
+            player.speed = 0;
+            player.heading += player.landedRotation;
+            player.landedRotation = 0;
+            player.carvingLean = 0;
+            player.jumpCharge = 0;
+            showTrick('SKINS ON  ·  HOLD W TO WALK UPHILL ON YOUR SKIS', 2.2);
+        } else showTrick('STOP FIRST TO PUT THE SKINS ON', 1.4);
+    }
+    if (player.skinning && (player.airborne || player.onFoot || player.gliding || player.wingsuit)) player.skinning = false;
+
+    if (player.onFoot || player.skinning) {
         walkStep(dt, input);
         player.crashTimer = Math.max(0, player.crashTimer - dt);
         return frame;

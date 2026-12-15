@@ -60,6 +60,7 @@ export interface CareerSave {
     restaurants?: string[];                                    // mountain restaurants found (see restaurants.ts)
     profile?: Profile;                                         // who you are (see the YOUR SKIER page)
     matterhorn?: number;                                       // times on top of the Matterhorn (see resort/matterhornClimb.ts)
+    tours?: string[];                                          // ski tours done (see resort/skiTours.ts)
     internationalPass?: string;                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 

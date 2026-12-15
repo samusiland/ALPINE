@@ -1453,6 +1453,15 @@ body.piste-map-open .now-playing {
     margin-right: 12px;
 }
 
+.legend-guide {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2px solid #ffffff;
+    background: #d8262c;
+    margin-right: 12px;
+}
+
 /* ---------- JOBS: what to do now, at the top of the screen ---------- */
 
 .job-hud {
