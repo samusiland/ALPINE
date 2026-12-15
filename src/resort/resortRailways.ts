@@ -498,19 +498,36 @@ function buildTrack(b: MeshBuilder, track: Track, from: number, to: number, grou
     }
 }
 
-// A platform with a shelter and a blue station sign
-function buildPlatform(b: MeshBuilder, track: Track, stop: Stop, signs: pc.Entity[]) {
+// A platform with a shelter and a blue station sign: a solid concrete
+// block (walls all round, down into the ground) with stairs at the back
+function buildPlatform(b: MeshBuilder, track: Track, stop: Stop, signs: pc.Entity[], ground: ResortGround) {
     const centre = Math.round(stop.at / STEP);
     const from = Math.max(0, centre - 5), to = Math.min(track.xs.length - 1, centre + 5);
     const side = (i: number, out: number, up: number): Vec3Tuple => {
         const f = track.frame(i);
         return [track.xs[i] + f.lx * out * stop.side, track.ys[i] + up, track.zs[i] + f.lz * out * stop.side];
     };
-    // the slab (top and front edge)
-    b.addSurface(to - from, 1, (r, c) => side(from + r, c ? 5.6 : 2.0, 0.55), { color: () => CONCRETE, facing: [0, 1, 0] });
-    b.addSurface(to - from, 1, (r, c) => side(from + r, 2.0, c ? 0.55 : -0.6), { color: () => CONCRETE });
-    // shelter: posts and a roof in the middle
+    const TOP = 0.55, FRONT = 2.0, BACK = 5.6;
+    // (the walls go down below the ground wherever it's lower)
+    const bottom = (i: number, out: number): Vec3Tuple => {
+        const p = side(i, out, TOP);
+        return [p[0], Math.min(track.ys[i] - 0.6, ground.drawnHeight(p[0], p[2]) - 0.5), p[2]];
+    };
     const f = track.frame(centre);
+    const outward: Vec3Tuple = [f.lx * stop.side, 0, f.lz * stop.side];
+    const ahead: Vec3Tuple = [f.dx, 0, f.dz];
+    const back: Vec3Tuple = [-f.dx, 0, -f.dz];
+    // top, the front (to the track), the back, and the two ends
+    b.addSurface(to - from, 1, (r, c) => side(from + r, c ? BACK : FRONT, TOP), { color: () => CONCRETE, facing: [0, 1, 0] });
+    b.addSurface(to - from, 1, (r, c) => c ? side(from + r, FRONT, TOP) : bottom(from + r, FRONT), { color: () => CONCRETE, facing: [-outward[0], 0, -outward[2]] });
+    b.addSurface(to - from, 1, (r, c) => c ? side(from + r, BACK, TOP) : bottom(from + r, BACK), { color: () => CONCRETE, facing: outward });
+    for (const [i, facing] of [[from, back], [to, ahead]] as [number, Vec3Tuple][]) {
+        b.addSurface(1, 1, (r, c) => {
+            const out = r ? BACK : FRONT;
+            return c ? side(i, out, TOP) : bottom(i, out);
+        }, { color: () => CONCRETE, facing });
+    }
+    // shelter: posts and a roof in the middle
     const heading = Math.atan2(f.dx, f.dz) * 180 / Math.PI;
     const mid = side(centre, 4.4, 0.55);
     placed(b, mid[0], mid[1], mid[2], heading, () => {
@@ -525,6 +542,24 @@ function buildPlatform(b: MeshBuilder, track: Track, stop: Stop, signs: pc.Entit
         for (const x of [-0.9, 0.9]) b.addRoundedBox([x, 1.2, 0], [0.08, 2.4, 0.08], 0.2, STEEL);
     });
     signs.push(makeSign(stop.name, end[0], end[1] + 2.25, end[2], heading + 90, 2.2, 0.5));
+    // stairs where they're shortest: off the back of the platform, or off
+    // either end beside the track
+    const pick: { best: { x: number; z: number; top: number; dirX: number; dirZ: number; steps: { along: number; y: number; foot: number }[] } | null } = { best: null };
+    const tryStairs = (x: number, z: number, top: number, dirX: number, dirZ: number) => {
+        const steps = planStairs(x, z, top, dirX, dirZ, ground);
+        if (steps && steps.length >= 2 && (!pick.best || steps.length < pick.best.steps.length)) pick.best = { x, z, top, dirX, dirZ, steps };
+    };
+    for (let i = from + 1; i < to; i++) {
+        if (Math.abs(i - centre) <= 1) continue;            // (not behind the shelter)
+        const p = side(i, BACK, TOP), fi = track.frame(i);
+        tryStairs(p[0], p[2], p[1], fi.lx * stop.side, fi.lz * stop.side);
+    }
+    for (const [i, sign] of [[from, -1], [to, 1]]) {
+        const p = side(i, (FRONT + BACK) / 2, TOP), fi = track.frame(i);
+        tryStairs(p[0], p[2], p[1], fi.dx * sign, fi.dz * sign);
+    }
+    const stairs = pick.best;
+    if (stairs) buildStairs(b, stairs.x, stairs.z, stairs.top, stairs.dirX, stairs.dirZ, stairs.steps);
     // solid: you can't ski over the platform or through the shelter
     // (circles every 2 m along it, covering 1.9 to 5.7 m out from the track)
     for (let i = from; i <= to; i++) {
@@ -534,6 +569,53 @@ function buildPlatform(b: MeshBuilder, track: Track, stop: Stop, signs: pc.Entit
             addObstacle(a[0] + (z[0] - a[0]) * half, a[2] + (z[2] - a[2]) * half, 1.9, 'THE PLATFORM');
         }
     }
+}
+
+// Concrete steps down from a platform to the ground, with a handrail
+// each side. `x, z`: the top of the stairs, `dirX, dirZ`: the way down
+const RISE = 0.17, TREAD = 0.3, STAIR_WIDTH = 2.4, MOST_STEPS = 45;
+
+// The steps from a top edge going one way (null: the ground is never reached)
+function planStairs(x: number, z: number, top: number, dirX: number, dirZ: number, ground: ResortGround) {
+    const steps: { along: number; y: number; foot: number }[] = [];
+    for (let k = 1; k <= MOST_STEPS; k++) {
+        const along = TREAD * (k - 0.5);
+        const foot = ground.drawnHeight(x + dirX * along, z + dirZ * along);
+        const y = top - RISE * k;
+        if (y <= foot + 0.05) return steps;
+        steps.push({ along, y, foot });
+    }
+    return null;
+}
+
+function buildStairs(b: MeshBuilder, x: number, z: number, top: number, dirX: number, dirZ: number,
+    steps: { along: number; y: number; foot: number }[]) {
+    const heading = Math.atan2(dirX, dirZ) * 180 / Math.PI;
+    // (in the stairs' frame: z down the stairs, y up from the top)
+    placed(b, x, top, z, heading, () => {
+        for (const step of steps) {
+            const low = step.foot - top - 0.4, high = step.y - top;
+            b.addRoundedBox([0, (low + high) / 2, step.along], [STAIR_WIDTH, high - low, TREAD + 0.02], 0.02, CONCRETE);
+        }
+        // handrails: posts at the top and bottom, a rail between
+        const last = steps[steps.length - 1];
+        const z1 = last.along, y1 = last.y - top;
+        for (const side of [-STAIR_WIDTH / 2 + 0.08, STAIR_WIDTH / 2 - 0.08]) {
+            b.addBeam([side, 0, 0.05], [side, 0.95, 0.05], 0.035, STEEL, 6);
+            b.addBeam([side, y1, z1], [side, y1 + 0.95, z1], 0.035, STEEL, 6);
+            b.addBeam([side, 0.95, 0.05], [side, y1 + 0.95, z1], 0.03, STEEL, 6);
+        }
+    });
+    // solid, like the platform
+    const length = last(steps).along;
+    for (let d = 0.6; d < length + 0.6; d += 1.1) {
+        const a = Math.min(d, length);
+        addObstacle(x + dirX * a, z + dirZ * a, 1.2, 'THE STAIRS');
+    }
+}
+
+function last<T>(list: T[]): T {
+    return list[list.length - 1];
 }
 
 // A station sign standing up at a point, facing `yaw` (degrees)
@@ -774,7 +856,7 @@ export class ResortRailways {
                 const to = Math.min(track.xs.length - 1, from + 25);
                 buildTrack(cellAt(track.xs[from], track.zs[from]), track, from, to, ground);
             }
-            for (const stop of railway.stops) buildPlatform(cellAt(stop.x, stop.z), track, stop, this.signs);
+            for (const stop of railway.stops) buildPlatform(cellAt(stop.x, stop.z), track, stop, this.signs, ground);
         }
 
         // funiculars
