@@ -24,7 +24,7 @@
 
 import { player, type PlayerFrame } from './player';
 import { settings } from './settings';
-import { offPisteAmount } from './world/ground';
+import { offPisteAmount, noSnowAt } from './world/ground';
 import { findTreeCollision } from './world/obstacles';
 import { sunAt, clockMinutes } from './dayClock';
 
@@ -476,6 +476,37 @@ function skateStep(side: number, powder: number) {
     polePlant(side, powder);
 }
 
+// A footstep (walking with the skis off). What it sounds like depends on
+// what's underfoot:
+//   - packed piste snow: a short, firm crunch
+//   - powder: a soft, deep "whumpf" as the boot sinks in
+//   - very cold snow (high up, at night): it squeaks
+//   - no snow (a platform, a road, a station): the hard knock of a ski
+//     boot on concrete
+function footstep(side: number, loud: number, powder: number, cold: number, hard: boolean) {
+    const pan = side * 0.15;
+    if (hard) {
+        thump(0.22 * loud, 140, 0.08, 0, pan);
+        burst({ volume: 0.12 * loud, seconds: 0.035, frequency: 1700, type: 'bandpass', q: 2.5, pan, attack: 0.002 });
+        burst({ volume: 0.05 * loud, seconds: 0.05, frequency: 3200, type: 'bandpass', q: 3, pan, delay: 0.04 });
+        return;
+    }
+    // the boot landing: a soft thud, deeper in powder
+    thump(0.16 * loud * (1 + powder), 90 - 30 * powder, 0.12 + 0.1 * powder, 0, pan);
+    // the snow giving way: a crunch (a quick run of crystal clicks) that
+    // gets softer and longer in powder
+    burst({
+        volume: 0.2 * loud, seconds: 0.12 + 0.18 * powder, attack: 0.01 + 0.03 * powder,
+        frequency: 1900 - 1300 * powder, sweepTo: 900 - 500 * powder, type: 'bandpass', q: 1.1, pan
+    });
+    for (let i = 0; i < 10; i++) grain(0.07 * loud * (1 - 0.6 * powder), powder, pan + random(-0.15, 0.15), random(0, 0.11));
+    if (powder > 0.3) burst({ volume: 0.14 * loud * powder, seconds: 0.35, frequency: 320, brown: true, attack: 0.04, pan });
+    // the squeak of cold, dry snow
+    if (cold > 0) {
+        burst({ volume: 0.07 * loud * cold, seconds: 0.09, attack: 0.02, frequency: random(1900, 2600), sweepTo: random(1500, 2100), type: 'bandpass', q: 9, pan, delay: 0.03 });
+    }
+}
+
 // Passing close to a tree: a "vvoom" that drops in pitch as it goes by
 function treeWhoosh(side: number, strength: number) {
     burst({
@@ -513,6 +544,8 @@ let skateSide = 1;
 let creakClock = 3;
 let lastTree: object | null = null;
 let treeCooldown = 0;
+
+let lastFootstep = 0;
 
 // Each wind "gust" wanders on its own, so left and right differ a little
 const gusts = [0, 0, 0];
@@ -681,6 +714,19 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     } else {
         skateClock = 0.45;   // the first step comes quickly
     }
+
+    // Footsteps: a foot lands at the front of each stride (skier.ts),
+    // a quarter of the way through each step
+    const step = Math.floor((player.walkCycle - 0.25) * 2);
+    if (player.onFoot && !player.riding && !player.airborne && step !== lastFootstep && Math.abs(player.walkSpeed) > 0.25) {
+        const loud = Math.min(1.3, 0.55 + Math.abs(player.walkSpeed) / 5);     // (running: heavier steps)
+        const hard = !!player.onDeck || !!noSnowAt(player.x, player.z);
+        const deep = hard ? 0 : offPisteAmount(player.x, player.z);
+        const night = sunAt(clockMinutes()).elevation < 0 ? 1 : 0;
+        const cold = clamp((player.y - 2600) / 800, 0, 1) * 0.6 + night * 0.4;
+        footstep(step % 2 ? 1 : -1, loud, deep, cold * (1 - deep), hard);
+    }
+    lastFootstep = step;
 
     // Trees whooshing past close by, on the side they pass
     treeCooldown -= dt;

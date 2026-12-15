@@ -188,6 +188,7 @@ class Track {
             if (last && sp.a <= last.z + 1) last.z = Math.max(last.z, sp.z); else joined.push({ ...sp });
         }
         const ys = this.ys as Float32Array;
+        const ramp = new Uint8Array(count);         // (climbing to an underpass: an embankment, not stilts)
         for (const { a, z } of joined) {
             const length = z - a + 1;
             const nearStop = stops.some(at => at / STEP > a - RAMP - STOP_CLEAR && at / STEP < z + RAMP + STOP_CLEAR);
@@ -199,6 +200,7 @@ class Track {
             }
             // up over the piste on ramps (smoothly: no kinks for the train)
             for (let k = a - RAMP; k <= z + RAMP; k++) {
+                ramp[k] = 1;
                 const d = k < a ? a - k : k > z ? k - z : 0;
                 const t = 1 - d / RAMP;
                 const rise = UNDERPASS_HEIGHT * t * t * (3 - 2 * t);
@@ -215,9 +217,13 @@ class Track {
         }
         ys.set(evened);
         for (let i = 0; i < count; i++) {
-            if (this.ys[i] - TRACK_HEIGHT - this.snow[i] > BRIDGE_ABOVE) {
+            // an underpass: a short bridge just over the piste, on solid
+            // walls; the ramps up to it are embankments
+            const over = this.opening[i] || (i > 0 && this.opening[i - 1]) || (i < count - 1 && this.opening[i + 1]);
+            if (over || (!ramp[i] && this.ys[i] - TRACK_HEIGHT - this.snow[i] > BRIDGE_ABOVE)) {
                 // (and one more each side, so it starts on solid ground)
-                for (let k = Math.max(0, i - 1); k <= Math.min(count - 1, i + 1); k++) this.bridge[k] = 1;
+                const from = over ? i : Math.max(0, i - 1), to = over ? i : Math.min(count - 1, i + 1);
+                for (let k = from; k <= to; k++) this.bridge[k] = 1;
             }
         }
     }
@@ -249,7 +255,7 @@ class Track {
                     if (s < 0 || s > 1 || t < 0 || t > 1) continue;
                     const slant = Math.abs(den) / (Math.hypot(ex, ez) * Math.hypot(fx, fz));       // sin of the angle
                     const half = shape.halves[k] ?? shape.half;
-                    const reach = Math.min(6, (half + 3) / Math.max(slant, 0.5) / STEP);      // (at most ~50 m clear under the bridge)
+                    const reach = Math.min(3.5, (half + 2) / Math.max(slant, 0.6) / STEP);    // (at most ~30 m clear under the bridge)
                     out.push({ at: i - 1 + t, reach: Math.max(2, reach) });
                 }
             }
@@ -518,10 +524,28 @@ function buildTrack(b: MeshBuilder, track: Track, from: number, to: number, grou
         }
         // the deck under the ballast
         b.addSurface(z - a, 1, (r, c) => side(a + r, c ? 1.8 : -1.8, -TRACK_HEIGHT - 0.12), { color: () => CONCRETE });
+        // over a piste (an underpass): solid concrete walls at both ends,
+        // as wide as the track bed, down into the ground
+        const underpass = track.opening.subarray(a, z + 1).some(v => v);
+        if (underpass) {
+            for (const i of [a, z]) {
+                const top = side(i, 0, -TRACK_HEIGHT - 0.1);
+                const bottom = ground.surfaceHeight(top[0], top[2]) - 1.5;
+                const f = track.frame(i);
+                placed(b, top[0], top[1], top[2], Math.atan2(f.dx, f.dz) * 180 / Math.PI, () => {
+                    b.addRoundedBox([0, (bottom - top[1]) / 2, 0], [4.6, top[1] - bottom, 1.4], 0.04, CONCRETE);
+                    b.addRoundedBox([0, -0.75, 0], [4.9, 0.3, 1.6], 0.1, CONCRETE);             // (a cap where the deck sits)
+                });
+                for (const out of [-1.6, 0, 1.6]) {
+                    const p = side(i, out, 0);
+                    addObstacle(p[0], p[2], 0.9, 'THE BRIDGE');
+                }
+            }
+        }
         for (let i = a; i <= z; i++) {
             if ((i - a) % 3 !== 0 && i !== z) continue;
             const top = side(i, 0, -TRACK_HEIGHT - 0.9);
-            if (track.opening[i]) continue;          // (the piste passes under: no piers in its way)
+            if (track.opening[i] || underpass) continue;          // (the piste passes under: no piers in its way)
             const bottom = ground.surfaceHeight(top[0], top[2]) - 1;
             b.addBeam([top[0], bottom, top[2]], top, 0.75, CONCRETE, 10);
             addObstacle(top[0], top[2], 0.8, 'THE BRIDGE');
