@@ -6,6 +6,7 @@ import { MeshBuilder } from './meshBuilder';
 import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
 import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
 import { pathAngle } from './wingsuitFlight';
+import { powderDepth } from './weatherCycle';
 import { BONE, bindPositions, buildPants, buildJacket, buildSleeves } from './skierClothes';
 import type { BindMeasurements } from './skierClothes';
 import {
@@ -888,7 +889,7 @@ export function updateSkierModel(
 
     const powder = onSnow && player.onRock < 0.5 ? offPisteAmount(player.x, player.z) : 0;
     powderFloat = approach(powderFloat, 1 - Math.exp(-player.speed / 6), 2, dt);
-    const sinkTarget = powder * (SINK_FLOATING + (SINK_STANDING - SINK_FLOATING) * (1 - powderFloat)
+    const sinkTarget = powder * powderDepth() * (SINK_FLOATING + (SINK_STANDING - SINK_FLOATING) * (1 - powderFloat)
         + SINK_TURNING * Math.abs(steering) * powderFloat);
     powderSink = approach(powderSink, sinkTarget, sinkTarget > powderSink ? 3 : 5, dt);
 

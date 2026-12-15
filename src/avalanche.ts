@@ -1,11 +1,13 @@
 import { career, formatChf, spend } from './career';
 import { settings } from './settings';
+import { freshSnow } from './weatherCycle';
 
 // --------------------------------------------------
 // AVALANCHE DANGER (see resort/resortAvalanche.ts for the slides)
-// Every day has a danger level on the European scale, as the avalanche
-// bulletin gives it: 1 LOW ... 5 VERY HIGH. Fresh snow raises it: it's
-// higher while it snows, highest in a blizzard. The higher it is, the
+// A danger level on the European scale, as the avalanche bulletin gives
+// it: 1 LOW ... 5 VERY HIGH. Fresh snow raises it (weatherCycle.ts): a
+// level for every ~15 cm that hasn't settled yet, one more in a storm.
+// It comes down again over a couple of days as the snow settles. The higher it is, the
 // more likely a steep powder slope breaks away under you.
 //
 // The avalanche kit (transceiver, shovel and probe) doesn't stop a
@@ -15,19 +17,17 @@ import { settings } from './settings';
 
 export const DANGER_NAMES = ['', 'LOW', 'MODERATE', 'CONSIDERABLE', 'HIGH', 'VERY HIGH'];
 const DANGER_COLORS = ['', '#9bd25b', '#f6e548', '#f39c33', '#e53c2f', '#a3141b'];
-const BASE: Record<string, number> = { clear: 2, cloudy: 2, snowing: 3, blizzard: 4 };
 
 export const KIT_ID = 'avalanche-kit';
 export const KIT_PRICE = 390;
 export const RESCUE_PRICE = 2500;       // the rescue helicopter, without a kit
 
-// Today's level: the weather's, and one higher on some days (a day's
-// bulletin doesn't change while you play)
+// The level now: from the fresh snow and the weather
 export function avalancheDanger(): number {
-    const now = new Date();
-    const day = now.getFullYear() * 400 + now.getMonth() * 32 + now.getDate();
-    const extra = ((day * 2654435761) >>> 0) % 3 === 0 ? 1 : 0;
-    return Math.min(5, (BASE[settings.weather] ?? 2) + extra);
+    const fresh = freshSnow();
+    const w = settings.weather;
+    const level = 1 + (fresh >= 3 || w !== 'clear' ? 1 : 0) + (fresh >= 15 ? 1 : 0) + (fresh >= 40 ? 1 : 0) + (w === 'blizzard' ? 1 : 0);
+    return Math.max(1, Math.min(5, level));
 }
 
 export function dangerLabel(level = avalancheDanger()): string {

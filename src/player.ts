@@ -24,6 +24,7 @@ import { wingsuitStep, spreadWingsuit, suitFlight, LOWEST_SPREAD } from './wings
 import { careerFlight } from './career';
 import { gear, waxFriction } from './equipment';
 import { energy } from './restaurants';
+import { powderDepth } from './weatherCycle';
 
 // --------------------------------------------------
 // PLAYER MOVEMENT PHYSICS
@@ -702,7 +703,9 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // Gravity pulls you down the slope, snow friction holds you back
         let acceleration = -GRAVITY * slope / slopeLength;
         const powder = offPisteAmount(player.x, player.z);
-        const sinking = Math.exp(-player.speed / POWDER_FLOAT_SPEED);   // 1 standing .. 0 flying along
+        // (after fresh snow the powder is deeper: you need more speed to float, it ploughs harder)
+        const depth = powderDepth();
+        const sinking = Math.exp(-player.speed / (POWDER_FLOAT_SPEED * Math.sqrt(depth)));   // 1 standing .. 0 flying along
         // (your skis' base and wax make the groomed snow faster; deep snow is deep snow)
         const friction = SNOW_FRICTION * gear.friction * waxFriction() + powder * (DEEP_SNOW_FRICTION_FAST + (DEEP_SNOW_FRICTION_SLOW - DEEP_SNOW_FRICTION_FAST) * sinking);
         acceleration -= friction * GRAVITY / slopeLength;
@@ -716,7 +719,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
         // Air resistance grows with speed squared
         const airDrag = player.tucking ? AIR_DRAG_TUCK * gear.tuckDrag : AIR_DRAG_UPRIGHT * gear.uprightDrag;
-        acceleration -= (airDrag + POWDER_PLOUGH * powder) * player.speed * player.speed;
+        acceleration -= (airDrag + POWDER_PLOUGH * depth * powder) * player.speed * player.speed;
 
         // Carving: a clean turn (skis on edge, not braking, roughly
         // downhill) pumps speed; skidding sideways scrubs it off

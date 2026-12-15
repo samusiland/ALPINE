@@ -128,14 +128,36 @@ export function hazeScale(): number {
     return fogScale;
 }
 
+// Between two weathers (0 = a, 1 = b): every number, colour and setting
+// on its way from one to the other (the haze thickens evenly)
+export function mixWeather(a: WeatherLook, b: WeatherLook, t: number): WeatherLook {
+    const mix = (x: unknown, y: unknown): unknown => {
+        if (typeof x === 'number' && typeof y === 'number') return x + (y - x) * t;
+        if (Array.isArray(x) && Array.isArray(y)) return x.map((v, i) => mix(v, y[i]));
+        if (x && y && typeof x === 'object' && typeof y === 'object') {
+            const out: Record<string, unknown> = {};
+            for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
+                const xv = (x as Record<string, unknown>)[k], yv = (y as Record<string, unknown>)[k];
+                out[k] = xv === undefined ? yv : yv === undefined ? xv : mix(xv, yv);
+            }
+            return out;
+        }
+        return t < 0.5 ? x : y;
+    };
+    const out = mix(a, b) as WeatherLook;
+    out.fogDensity = a.fogDensity * Math.pow(b.fogDensity / a.fogDensity, t);
+    out.snow = { ...out.snow, flakes: Math.round(out.snow.flakes) };
+    return out;
+}
+
 // Changes everything to the weather in `settings.weather`
 export function applyWeather() {
     if (settings.weather === current) return;
     current = settings.weather;
     const look = LOOKS[current] ?? LOOKS.clear;
     if (daylight) {
+        // (the daylight fades from one weather to the next, snowfall too)
         daylight(look);
-        setSnowfall(look.snow);
         return;
     }
 

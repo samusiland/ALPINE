@@ -13,7 +13,9 @@ import { sun } from './engine';
 import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
 import type { Outfit, ShadowQuality, Weather } from './settings';
-import { WEATHERS, applyWeather } from './weather';
+import { applyWeather } from './weather';
+import { forecast, weatherName, freshSnow } from './weatherCycle';
+import { dangerLabel } from './avalanche';
 import { setClock, formatClock, type TimeSpeed } from './dayClock';
 import { worldName } from './world/ground';
 import { isKeyForPisteMap } from './pisteMap';
@@ -246,14 +248,6 @@ function buildMenu(): HTMLDivElement {
     menu.id = 'menu';
     menu.className = 'menu';
 
-    const weatherCards = WEATHERS.map(weather => `
-        <button class="weather-card weather-${weather.id}" data-weather="${weather.id}">
-            <span class="weather-icon">${WEATHER_ICONS[weather.id]}</span>
-            <span class="weather-name">${weather.name}</span>
-            <span class="weather-description">${weather.description}</span>
-        </button>
-    `).join('');
-
     const outfitRows = OUTFIT_OPTIONS.map(option => `
         <div class="menu-row">
             <div class="menu-label">${option.label}</div>
@@ -282,7 +276,7 @@ function buildMenu(): HTMLDivElement {
 
             <div class="menu-section">
                 <div class="menu-heading">WEATHER</div>
-                <div class="weather-grid">${weatherCards}</div>
+                <div class="weather-report"></div>
             </div>
 
             <div class="menu-section">
@@ -458,9 +452,19 @@ function refreshMenu(menu: HTMLDivElement) {
     const who = me.name.trim() ? `${flag(me.nation)} ${me.name.trim().toUpperCase()} · ` : '';
     menu.querySelector('.career-button-text')!.textContent = `${who}LV ${level.level} · ${level.title.toUpperCase()}   ${formatChf(career.chf)}`;
 
-    menu.querySelectorAll<HTMLButtonElement>('.weather-card').forEach(card => {
-        card.classList.toggle('selected', card.dataset.weather === settings.weather);
-    });
+    // the weather report (it changes by itself: weatherCycle.ts)
+    const report = forecast();
+    const later = report.changes.length
+        ? report.changes.map(c => `${weatherName(c.weather)} from ${c.at}`).join(' · ')
+        : 'No change in the next hours';
+    const fresh = Math.round(freshSnow());
+    menu.querySelector('.weather-report')!.innerHTML = `
+        <div class="weather-report-sky weather-${report.now}"><span class="weather-icon">${WEATHER_ICONS[report.now]}</span></div>
+        <div class="weather-report-text">
+            <div class="weather-name">${weatherName(report.now).toUpperCase()}</div>
+            <div class="weather-description">Forecast: ${later}</div>
+            <div class="weather-description">Fresh snow: ${fresh > 0 ? `${fresh} cm` : 'none'} · Avalanche danger ${dangerLabel()}</div>
+        </div>`;
 
     // Little dots showing the current outfit on the main page
     menu.querySelector('.outfit-preview')!.innerHTML = OUTFIT_OPTIONS.map(option =>
@@ -621,11 +625,6 @@ export function initMenu(onRestart: () => void) {
         }
         if (action === 'next-song') nextSong();
 
-        const weatherCard = target.closest<HTMLElement>('.weather-card');
-        if (weatherCard) {
-            settings.weather = weatherCard.dataset.weather as Weather;
-            settingsChanged(menu);
-        }
         if (action === 'restart') {
             restartHandler();
             setMenuOpen(menu, false);

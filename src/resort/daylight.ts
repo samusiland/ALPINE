@@ -4,7 +4,8 @@ import { SkyPainter, setSky, type SkyLook, type RGB } from '../sky';
 import { advanceClock, clockJumps, clockMinutes, clockTotal, formatClock, sunAt, sunDirection } from '../dayClock';
 import { showClock } from '../hud';
 import { setNightLights } from './nightLights.ts';
-import { hazeScale, type WeatherLook } from '../weather';
+import { hazeScale, mixWeather, type WeatherLook } from '../weather';
+import { setSnowfall } from '../effects/snowfall';
 import type { SunShadows } from './sunShadows.ts';
 
 // --------------------------------------------------
@@ -29,6 +30,7 @@ const LOW_GLOW: RGB = [1.0, 0.52, 0.24];        // and the glow round it
 const NIGHT_SKY = { zenith: [0.005, 0.008, 0.017] as RGB, horizon: [0.022, 0.028, 0.042] as RGB, ground: [0.03, 0.033, 0.042] as RGB };
 const NIGHT_FOG: RGB = [0.02, 0.025, 0.038];
 
+const BLEND_MINUTES = 25;       // game minutes for one weather to turn into the next
 const REPAINT_DEGREES = 1.5;    // repaint the sky when the sun has moved this far
 const PAINT_BUDGET_MS = 3;      // per frame for painting the sky
 
@@ -40,7 +42,12 @@ const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] 
 const scale = (a: RGB, k: number): RGB => [a[0] * k, a[1] * k, a[2] * k];
 
 export class Daylight {
-    private weather: WeatherLook | null = null;
+    private weather: WeatherLook | null = null;     // now (between `from` and `to` while it changes)
+    private from: WeatherLook | null = null;
+    private to: WeatherLook | null = null;
+    private blend = 1;
+    private paintedBlend = 1;
+    private lastTotal = clockTotal();
     private readonly painter = new SkyPainter();
     private paintedAt: { elevation: number; azimuth: number } | null = null;
     private readonly shadows: SunShadows;
@@ -62,17 +69,24 @@ export class Daylight {
         this.shadowStrength.setValue(1);
     }
 
-    // The weather changed (weather.ts hands its look over): the sky is
-    // painted again straight away
+    // The weather changed (weather.ts hands its look over). The first one
+    // is painted straight away; after that one weather turns into the
+    // next over a while (clouds gather, the snow sets in)
     setWeather(look: WeatherLook) {
-        this.weather = look;
-        this.paintedAt = null;
-        this.update(0);
+        if (!this.weather) {
+            this.weather = this.from = this.to = look;
+            this.blend = this.paintedBlend = 1;
+            this.paintedAt = null;
+            this.update(0);
+            return;
+        }
+        this.from = this.weather;
+        this.to = look;
+        this.blend = this.paintedBlend = 0;
     }
 
     update(dt: number) {
-        const look = this.weather;
-        if (!look) return;
+        if (!this.weather) return;
         advanceClock(dt);
         const at = clockMinutes();
         const { elevation: e, azimuth } = sunAt(at);
@@ -82,6 +96,18 @@ export class Daylight {
         const jumped = clockJumps() !== this.jumps;
         this.jumps = clockJumps();
         if (jumped) this.paintedAt = null;
+
+        // the weather turning into the next (at once after a skip ahead;
+        // with the clock stopped, still over half a minute)
+        const passed = clockTotal() - this.lastTotal;
+        this.lastTotal = clockTotal();
+        if (this.blend < 1 && this.from && this.to) {
+            this.blend = jumped ? 1 : Math.min(1, this.blend + Math.max(passed / BLEND_MINUTES, dt / 30));
+            const t = this.blend * this.blend * (3 - 2 * this.blend);
+            this.weather = this.blend >= 1 ? this.to : mixWeather(this.from, this.to, t);
+        }
+        const look = this.weather;
+        setSnowfall(look.snow);
         this.shadowBlend.setValue(this.shadows.update(clockTotal(), jumped));
         showClock(formatClock(at));
 
@@ -123,12 +149,16 @@ export class Daylight {
         const moved = !this.paintedAt || Math.abs(this.paintedAt.elevation - e) > REPAINT_DEGREES ||
             Math.abs(this.paintedAt.azimuth - azimuth) > REPAINT_DEGREES * 2;
         const sky = this.skyLook(look.sky, e, warm * clear, day);
+        // (and as the weather changes)
+        const changing = Math.abs(this.blend - this.paintedBlend) > 0.12 || (this.blend >= 1 && this.paintedBlend < 1);
         if (!this.paintedAt) {
-            // at once (the start, a new weather)
+            // at once (the start, a skip ahead)
             this.paintedAt = { elevation: e, azimuth };
+            this.paintedBlend = this.blend;
             setSky(sky);
-        } else if (moved && !this.painter.busy && !(e < -14 && this.paintedAt.elevation < -14)) {
+        } else if ((changing || (moved && !(e < -14 && this.paintedAt.elevation < -14))) && !this.painter.busy) {
             this.paintedAt = { elevation: e, azimuth };
+            this.paintedBlend = this.blend;
             const [x, y, z] = sunDirection(at);
             this.painter.start(sky, new pc.Vec3(x, y, z));
         }

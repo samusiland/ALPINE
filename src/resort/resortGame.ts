@@ -43,6 +43,10 @@ import { Snowcats } from './snowcats.ts';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { clockTotal, sunDirection } from '../dayClock';
 import { setDaylight } from '../weather';
+import { settings } from '../settings';
+import { weatherAt, updateWeatherCycle, takeOvernightSnow } from '../weatherCycle';
+import { dangerLabel } from '../avalanche';
+import { showTrick } from '../hud';
 import * as pc from 'playcanvas';
 
 // --------------------------------------------------
@@ -150,6 +154,8 @@ export function createResortWorld(slug: string): World {
                 { area: backdropLight, heightAt: wide, first: backdropLight.sun }
             ], highest, startKey);
             daylight = new Daylight(shadows);
+            // (the weather changes by itself from now on: weatherCycle.ts)
+            settings.weather = weatherAt();
             setDaylight(look => daylight.setWeather(look));
 
             const rock = createRockTextures();
@@ -219,6 +225,8 @@ export function createResortWorld(slug: string): World {
         // (the lifts run first: they move you while you ride them)
         beforePlayer(dt, input) {
             // the time of day: the sun, the sky and the mountains' shadows
+            // (the weather first: after a skip ahead the sky shows the new one at once)
+            if (updateWeatherCycle()) resetSkiTracks();
             daylight.update(dt);
             lifts.update(dt, input, cameraEntity.getPosition());
             railways.update(dt, input, cameraEntity.getPosition());
@@ -234,6 +242,9 @@ export function createResortWorld(slug: string): World {
             if (day !== groomedDay) {
                 groomedDay = day;
                 resetSkiTracks();
+                // a snowy night: a powder day
+                const cm = takeOvernightSnow();
+                if (cm >= 10) showTrick(`POWDER DAY! ${Math.round(cm)} CM OF FRESH SNOW · AVALANCHE DANGER ${dangerLabel().toUpperCase()}`, 5);
             }
         },
 

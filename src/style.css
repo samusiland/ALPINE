@@ -502,35 +502,41 @@ body {
     color: #f5bd35;
 }
 
-/* ---------- WEATHER CHOICE ---------- */
+/* ---------- WEATHER REPORT (the weather changes by itself) ---------- */
 
-.weather-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 10px;
-}
-
-.weather-card {
+.weather-report {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 0 0 12px;
+    align-items: stretch;
+    gap: 14px;
     overflow: hidden;
-    text-align: left;
-    font-family: inherit;
-    color: white;
     background: rgba(255, 255, 255, 0.06);
     border: 2px solid rgba(255, 255, 255, 0.12);
     border-radius: 8px;
-    cursor: pointer;
 }
 
-.weather-card:hover {
-    background: rgba(255, 255, 255, 0.12);
+.weather-report-sky {
+    flex: 0 0 110px;
+    display: flex;
 }
 
-.weather-card.selected {
-    border-color: #f5bd35;
+.weather-report-sky .weather-icon {
+    flex: 1;
+    height: auto;
+    min-height: 72px;
+    margin: 0;
+}
+
+.weather-report-text {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 10px 10px 10px 0;
+}
+
+.weather-report-text .weather-name,
+.weather-report-text .weather-description {
+    padding: 0;
 }
 
 /* A little sky for each weather, with its icon in front */
@@ -547,11 +553,6 @@ body {
     height: 48px;
     filter: drop-shadow(0 2px 3px rgba(10, 25, 45, 0.35));
     transition: transform 0.2s ease;
-}
-
-.weather-card:hover .weather-icon svg,
-.weather-card.selected .weather-icon svg {
-    transform: scale(1.08);
 }
 
 .weather-clear .weather-icon {
