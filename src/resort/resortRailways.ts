@@ -1,4 +1,5 @@
 import { inItaly } from './border.ts';
+import { railwayHours, isOpen, closedHint } from './liftHours.ts';
 import { buyInternational, hasInternational, INTERNATIONAL_PRICE } from '../liftPass';
 import { formatChf } from '../career';
 import * as pc from 'playcanvas';
@@ -1042,6 +1043,12 @@ export class ResortRailways {
         const last = railway.stops.length - 1;
         const to = stop === last ? railway.stops[0] : railway.stops[last];
         const canBoard = player.crashTimer <= 0 && player.speed < 8;
+        // closed (the timetable: liftHours.ts)
+        const hours = railwayHours(railway.kind);
+        if (!isOpen(hours)) {
+            this.setHint(closedHint(railway.name, hours));
+            return;
+        }
         // (a funicular in Italy: on the international pass, as the lifts there)
         const here = railway.stops[stop];
         if (railway.kind === 'funicular' && canBoard && inItaly(here.x, here.z) && !hasInternational()) {

@@ -25,6 +25,8 @@ export interface MacroMaps {
     rock: pc.Texture;
     // the area they cover: minX, minZ, 1/width, 1/depth
     area: [number, number, number, number];
+    // the sunlight that moves with the time of day (sunShadows.ts)
+    sun?: { texture: pc.Texture; place: [number, number, number, number] };
 }
 
 export function createMacroMaps(ground: ResortGround, forest: Float32Array, light: LightMap): MacroMaps {

@@ -10,7 +10,7 @@ import { settings, type Weather } from './settings';
 // the distance and the falling snow. Picked in the pause menu.
 // --------------------------------------------------
 
-interface WeatherLook {
+export interface WeatherLook {
     sky: SkyLook;
     sunIntensity: number;
     sunColor: [number, number, number];
@@ -114,11 +114,30 @@ export function createWeather() {
     applyWeather();
 }
 
+// In the resort the time of day (resort/daylight.ts) sets the sky, the
+// sun and the haze from the weather's look: it takes them over here
+let daylight: ((look: WeatherLook) => void) | null = null;
+export function setDaylight(handler: ((look: WeatherLook) => void) | null) {
+    daylight = handler;
+    current = null;
+    applyWeather();
+}
+
+// How thick the haze is now (the daylight multiplies it like this too)
+export function hazeScale(): number {
+    return fogScale;
+}
+
 // Changes everything to the weather in `settings.weather`
 export function applyWeather() {
     if (settings.weather === current) return;
     current = settings.weather;
     const look = LOOKS[current] ?? LOOKS.clear;
+    if (daylight) {
+        daylight(look);
+        setSnowfall(look.snow);
+        return;
+    }
 
     setSky(look.sky);
 

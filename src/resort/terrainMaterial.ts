@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { snowMaterial, mountainMaterial } from '../materials';
+import { snowMaterial, powderColorSparkle } from '../materials';
 import { createWindSnowNormalMap } from '../snowTextures';
 import type { MacroMaps } from './macroMaps.ts';
 import type { RockTextures } from './rockTexture.ts';
@@ -177,7 +177,7 @@ void getNormal() {
 // Snow sparkles (glossy crystals); rock is matte
 const GLOSS = `
 void getGlossiness() {
-    dGlossiness = texture2DBias({STD_GLOSS_TEXTURE_NAME}, {STD_GLOSS_TEXTURE_UV}, {STD_TEXTURE_BIAS}).{STD_GLOSS_TEXTURE_CHANNEL};
+    dGlossiness = texture2DBias({STD_DIFFUSEDETAIL_TEXTURE_NAME}, {STD_DIFFUSEDETAIL_TEXTURE_UV}, {STD_TEXTURE_BIAS}).a;
     dGlossiness = mix(dGlossiness, 0.12, tRock) + 0.0000001;
 }
 `;
@@ -202,6 +202,21 @@ float getLightDiffuse(vec3 worldNormal, vec3 viewDir, vec3 lightDirNorm) {
 }
 `;
 
+// With the time of day (sunShadows.ts): the sunlight's own map, two
+// keyframes (red, green) blended as the sun moves; at night (moonlight)
+// the strength is 0 and the far mountains' shadows don't count
+const MOVING_SUN = `
+uniform sampler2D sunShadowMap;
+uniform vec4 sunShadowArea;
+uniform float sunShadowBlend;
+uniform float sunShadowStrength;
+float getLightDiffuse(vec3 worldNormal, vec3 viewDir, vec3 lightDirNorm) {
+    vec2 keys = texture2D(sunShadowMap, (vPositionW.xz - sunShadowArea.xy) * sunShadowArea.zw).rg;
+    float seen = mix(1.0, mix(keys.r, keys.g, sunShadowBlend), sunShadowStrength);
+    return max(dot(worldNormal, -lightDirNorm), 0.0) * seen;
+}
+`;
+
 let windSnow: pc.Texture | undefined;     // (made once, shared)
 
 // `macroStrength` 1 = use the macro maps fully (the resort's terrain),
@@ -221,15 +236,14 @@ export function createTerrainMaterial(macro: MacroMaps, rock: RockTextures, macr
     material.bumpiness = 0.55;
 
     // Powder (UV set 0) in the "detail" slots
-    material.diffuseDetailMap = mountainMaterial.diffuseMap;
+    material.diffuseDetailMap = powderColorSparkle;     // (the sparkle in its alpha: see GLOSS)
     material.diffuseDetailMapUv = 0;
     material.normalDetailMap = windSnow ??= createWindSnowNormalMap();
     material.normalDetailMapUv = 0;
     material.normalDetailMapBumpiness = 0.8;
 
-    // Matte snow with sparkles
-    material.glossMap = mountainMaterial.glossMap;
-    material.glossMapUv = 0;
+    // Matte snow with sparkles (the sparkle is in the powder colour's
+    // alpha: one texture slot fewer, see GLOSS)
     material.gloss = 1;
 
     const chunks = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
@@ -237,7 +251,11 @@ export function createTerrainMaterial(macro: MacroMaps, rock: RockTextures, macr
     chunks.set('normalMapPS', NORMAL);
     chunks.set('aoPS', AO);
     chunks.set('glossPS', GLOSS);
-    chunks.set('lightDiffuseLambertPS', SUN);
+    chunks.set('lightDiffuseLambertPS', macro.sun ? MOVING_SUN : SUN);
+    if (macro.sun) {
+        material.setParameter('sunShadowMap', macro.sun.texture);
+        material.setParameter('sunShadowArea', macro.sun.place);
+    }
     // (switches the "ao" step on; our version of it ignores the colour)
     material.aoVertexColor = true;
     material.aoVertexColorChannel = 'r';
@@ -302,7 +320,11 @@ void getOpacity() {
 
 export function applyMountainLight(material: pc.StandardMaterial, macro: MacroMaps, farFoliage = false) {
     const chunks = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
-    chunks.set('lightDiffuseLambertPS', OBJECT_SUN);
+    chunks.set('lightDiffuseLambertPS', macro.sun ? MOVING_SUN : OBJECT_SUN);
+    if (macro.sun) {
+        material.setParameter('sunShadowMap', macro.sun.texture);
+        material.setParameter('sunShadowArea', macro.sun.place);
+    }
     if (farFoliage) {
         chunks.set('diffusePS', FAR_FOLIAGE);
         chunks.set('opacityPS', FAR_OPACITY);

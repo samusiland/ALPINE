@@ -127,6 +127,7 @@ export interface SnowTextureSet {
     color: pc.Texture;
     normal: pc.Texture;
     gloss: pc.Texture;      // where the snow sparkles
+    colorSparkle?: pc.Texture;  // (powder) the colour, with the sparkle in its alpha
 }
 
 // --------------------------------------------------
@@ -259,10 +260,23 @@ export function createPowderTextures(): SnowTextureSet {
     }
 
     const normals = heightToNormalMap(height, 1.6);
+    const sparkle = sparkleGloss(502, 0.25);
+    // (the mountain's ground shader has only so many texture slots: there
+    // the colour and the sparkle share one texture)
+    const both = new Uint8Array(color);
+    for (let i = 3; i < both.length; i += 4) both[i] = sparkle[i - 1];
+    const colorSparkle = new pc.Texture(app.graphicsDevice, {
+        name: 'Powder Colour + Sparkle', width: size, height: size, format: pc.PIXELFORMAT_RGBA8, mipmaps: true,
+        addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT,
+        minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, anisotropy: 16
+    });
+    colorSparkle.lock().set(both);
+    colorSparkle.unlock();
     return {
         color: makeTexture(color, 'Powder Colour'),
         normal: makeTexture(addSparkleNormals(normals, 502), 'Powder Normals'),
-        gloss: makeTexture(sparkleGloss(502, 0.25), 'Powder Sparkle')
+        gloss: makeTexture(sparkle, 'Powder Sparkle'),
+        colorSparkle
     };
 }
 

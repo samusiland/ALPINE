@@ -46,6 +46,8 @@ mountainMaterial.glossMap = powder.gloss;
 mountainMaterial.gloss = 1;
 mountainMaterial.diffuseVertexColor = true;
 mountainMaterial.update();
+// (for the resort's ground: the colour with the sparkle in its alpha)
+export const powderColorSparkle = powder.colorSparkle!;
 
 // Trees and poles: colours come from the model's vertex colours
 export const vertexColorMaterial = makeMaterial(new pc.Color(1, 1, 1), 10);

@@ -1,0 +1,169 @@
+import * as pc from 'playcanvas';
+import { app, sun } from '../engine';
+import { SkyPainter, setSky, type SkyLook, type RGB } from '../sky';
+import { advanceClock, clockJumps, clockMinutes, clockTotal, formatClock, sunAt, sunDirection } from '../dayClock';
+import { showClock } from '../hud';
+import { hazeScale, type WeatherLook } from '../weather';
+import type { SunShadows } from './sunShadows.ts';
+
+// --------------------------------------------------
+// DAY AND NIGHT
+// Every frame: the clock moves on, the sun goes where the real sun over
+// Zermatt is at that time, and the light follows it:
+//   - morning and evening: a low, warm, golden sun and long shadows;
+//     the mountains' shadows creep across the valleys (sunShadows.ts)
+//   - sunset: an orange glow on the horizon, the sky darkening
+//   - night: a deep blue sky with stars, pale moonlight on the snow
+// The weather (clear, cloudy, snowing...) still sets how bright and how
+// hazy it is; the time of day changes it from there.
+// --------------------------------------------------
+
+const MOON_AZIMUTH = 200, MOON_ELEVATION = 38;  // where the moonlight comes from (degrees)
+const MOON_LIGHT = 0.34;
+const MOON_COLOR: RGB = [0.8, 0.86, 1.0];
+const LOW_SUN: RGB = [1.0, 0.58, 0.34];         // the colour of a sun near the horizon
+const LOW_GLOW: RGB = [1.0, 0.52, 0.24];        // and the glow round it
+
+// The sky at night (clear): almost black overhead, a faint blue towards the horizon
+const NIGHT_SKY = { zenith: [0.005, 0.008, 0.017] as RGB, horizon: [0.022, 0.028, 0.042] as RGB, ground: [0.03, 0.033, 0.042] as RGB };
+const NIGHT_FOG: RGB = [0.02, 0.025, 0.038];
+
+const REPAINT_DEGREES = 1.5;    // repaint the sky when the sun has moved this far
+const PAINT_BUDGET_MS = 3;      // per frame for painting the sky
+
+const smoothstep = (a: number, b: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+};
+const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const scale = (a: RGB, k: number): RGB => [a[0] * k, a[1] * k, a[2] * k];
+
+export class Daylight {
+    private weather: WeatherLook | null = null;
+    private readonly painter = new SkyPainter();
+    private paintedAt: { elevation: number; azimuth: number } | null = null;
+    private readonly shadows: SunShadows;
+    private readonly direction = new pc.Vec3();
+    private readonly rotation = new pc.Quat();
+    private readonly axis = new pc.Vec3();
+    private readonly shadowBlend: pc.ScopeId;
+    private readonly shadowStrength: pc.ScopeId;
+    private jumps = clockJumps();
+    // how dark it is (0 day .. 1 night), for others (the crowd, lights)
+    night = 0;
+
+    constructor(shadows: SunShadows) {
+        this.shadows = shadows;
+        const scope = app.graphicsDevice.scope;
+        this.shadowBlend = scope.resolve('sunShadowBlend');
+        this.shadowStrength = scope.resolve('sunShadowStrength');
+        this.shadowBlend.setValue(0);
+        this.shadowStrength.setValue(1);
+    }
+
+    // The weather changed (weather.ts hands its look over): the sky is
+    // painted again straight away
+    setWeather(look: WeatherLook) {
+        this.weather = look;
+        this.paintedAt = null;
+        this.update(0);
+    }
+
+    update(dt: number) {
+        const look = this.weather;
+        if (!look) return;
+        advanceClock(dt);
+        const at = clockMinutes();
+        const { elevation: e, azimuth } = sunAt(at);
+
+        // the mountains' shadows (between their last two keyframes)
+        // (skipped ahead in the menu: work them out again for the new time, and repaint the sky)
+        const jumped = clockJumps() !== this.jumps;
+        this.jumps = clockJumps();
+        if (jumped) this.paintedAt = null;
+        this.shadowBlend.setValue(this.shadows.update(clockTotal(), jumped));
+        showClock(formatClock(at));
+
+        // how much of the day is left in the light
+        const sunUp = smoothstep(-1.5, 8, e) * (0.7 + 0.3 * smoothstep(5, 30, e));
+        const warm = 1 - smoothstep(3, 22, e);              // low sun: golden
+        const day = smoothstep(-8, 6, e);                    // the sky's brightness
+        this.night = 1 - smoothstep(-12, -1, e);
+        const clear = look.sky.overcast > 0.5 ? 0 : 1;       // (no golden hour under thick cloud)
+
+        // ----- the light: the sun, or after dusk the moon -----
+        const light = sun.light!;
+        const moon = e < -3;
+        if (moon) {
+            this.point(MOON_ELEVATION, MOON_AZIMUTH);
+            light.intensity = MOON_LIGHT * this.night * Math.max(0.3, look.sunIntensity / 3.2);
+            light.color = new pc.Color(...MOON_COLOR);
+            this.shadowStrength.setValue(0);              // (the moon ignores the far mountains' shadows)
+        } else {
+            const [x, y, z] = sunDirection(at);
+            this.direction.set(x, Math.max(y, 0.02), z).normalize();   // (never quite flat: the shadows stay sane)
+            this.orient(this.direction);
+            light.intensity = look.sunIntensity * sunUp;
+            light.color = new pc.Color(...mix(look.sunColor, LOW_SUN, warm * 0.85 * clear));
+            this.shadowStrength.setValue(1);
+        }
+        light.castShadows = look.shadows && light.intensity > 0.04;
+
+        // ----- the haze and the camera -----
+        const fog = mix(NIGHT_FOG, mix(look.fogColor, scale(mix(look.fogColor, LOW_SUN, 0.35), 0.8), warm * 0.6 * clear), day);
+        app.scene.fog.color = new pc.Color(...fog);
+        app.scene.fog.density = look.fogDensity * hazeScale();
+        // (the eye adapts: a darker scene is shown brighter, though night stays night)
+        app.scene.exposure = look.exposure * (1 + 2.2 * (1 - day) + 0.5 * (1 - sunUp) * day);
+
+        // ----- the sky, painted again as the sun moves -----
+        const moved = !this.paintedAt || Math.abs(this.paintedAt.elevation - e) > REPAINT_DEGREES ||
+            Math.abs(this.paintedAt.azimuth - azimuth) > REPAINT_DEGREES * 2;
+        const sky = this.skyLook(look.sky, e, warm * clear, day);
+        if (!this.paintedAt) {
+            // at once (the start, a new weather)
+            this.paintedAt = { elevation: e, azimuth };
+            setSky(sky);
+        } else if (moved && !this.painter.busy && !(e < -14 && this.paintedAt.elevation < -14)) {
+            this.paintedAt = { elevation: e, azimuth };
+            const [x, y, z] = sunDirection(at);
+            this.painter.start(sky, new pc.Vec3(x, y, z));
+        }
+        this.painter.step(PAINT_BUDGET_MS);
+    }
+
+    // The weather's sky at this time of day
+    private skyLook(base: SkyLook, e: number, golden: number, day: number): SkyLook {
+        const dusk = golden * smoothstep(-6, 0, e);     // (fades once the sun is well down)
+        const horizon = mix(base.horizon, [0.95, 0.6, 0.42], dusk * 0.45);
+        const zenith = mix(base.zenith, scale(base.zenith, 0.6), golden * 0.6);
+        const ground = mix(base.ground, [0.75, 0.6, 0.55], dusk * 0.3);
+        return {
+            ...base,
+            zenith: mix(NIGHT_SKY.zenith, zenith, day),
+            horizon: mix(NIGHT_SKY.horizon, horizon, day),
+            ground: mix(NIGHT_SKY.ground, ground, day),
+            cloudLit: scale(mix(base.cloudLit, [1.5, 1.0, 0.7], dusk * 0.6), 0.03 + 0.97 * day),
+            cloudShade: scale(base.cloudShade, 0.04 + 0.96 * day),
+            sunGlow: base.sunGlow * smoothstep(-5, 0, e),
+            glow: mix([1.0, 0.90, 0.72], LOW_GLOW, golden),
+            stars: (1 - smoothstep(-14, -5, e)) * (1 - base.overcast)
+        };
+    }
+
+    // The light shines down its own -Y: turn its +Y towards the sun
+    private orient(to: pc.Vec3) {
+        // axis = up × to, angle between them
+        this.axis.set(to.z, 0, -to.x);
+        const length = this.axis.length();
+        if (length < 1e-6) this.rotation.set(0, 0, 0, 1);
+        else this.rotation.setFromAxisAngle(this.axis.mulScalar(1 / length), Math.acos(Math.max(-1, Math.min(1, to.y))) * 180 / Math.PI);
+        sun.setRotation(this.rotation);
+    }
+
+    private point(elevation: number, azimuth: number) {
+        const e = elevation * Math.PI / 180, a = azimuth * Math.PI / 180;
+        this.direction.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
+        this.orient(this.direction);
+    }
+}

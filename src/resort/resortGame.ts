@@ -35,6 +35,12 @@ import { ResortBorder } from './resortBorder.ts';
 import { initBorder } from './border.ts';
 import { ResortTaxis } from './resortTaxis.ts';
 import { ResortJobs } from './resortJobs.ts';
+import { SunShadows, KEY_MINUTES } from './sunShadows.ts';
+import { Daylight } from './daylight.ts';
+import { slopeCrowd } from './liftHours.ts';
+import { clockTotal, sunDirection } from '../dayClock';
+import { setDaylight } from '../weather';
+import * as pc from 'playcanvas';
 
 // --------------------------------------------------
 // A REAL SKI RESORT
@@ -67,6 +73,7 @@ export function createResortWorld(slug: string): World {
     let restaurants: ResortRestaurants;
     let border: ResortBorder;
     let jobs: ResortJobs;
+    let daylight: Daylight;
     let villageName = 'The';
 
     return {
@@ -95,10 +102,10 @@ export function createResortWorld(slug: string): World {
             // thinner haze, than in the classic valley
             cameraEntity.camera!.farClip = 70000;
             cameraEntity.camera!.nearClip = 0.4;
-            // Afternoon sun from the south-west, fairly low: the slopes
-            // you ski down (mostly facing north) are lit from the side,
-            // which shows their shape (set before the sky is painted)
-            sun.setEulerAngles(62, -45, 0);
+            // The sun where it is at the game's start (dayClock.ts): the
+            // first keyframe of the mountains' shadows is worked out for it
+            const startKey = Math.floor(clockTotal() / KEY_MINUTES) * KEY_MINUTES;
+            pointSun(sunDirection(startKey % 1440));
             setWorldScale(0.33);   // (clear, dry high-altitude air)
             onProgress('Planting the forests');
             await nextFrame();
@@ -132,11 +139,20 @@ export function createResortWorld(slug: string): World {
             }, wide, highest, toSun);
             console.log(`ALPINE: light baked in ${Math.round(performance.now() - started)} ms`);
 
+            // (and from now on they move with the sun: sunShadows.ts)
+            const shadows = new SunShadows([
+                { area: terrainLight, heightAt, first: terrainLight.sun },
+                { area: backdropLight, heightAt: wide, first: backdropLight.sun }
+            ], highest, startKey);
+            daylight = new Daylight(shadows);
+            setDaylight(look => daylight.setWeather(look));
+
             const rock = createRockTextures();
             const macro = createMacroMaps(ground, forest.density, terrainLight);
+            macro.sun = shadows.map(0);
             forest.useMountainLight(macro);
             terrain = new ResortTerrain(ground, macro, rock);
-            createBackdrop(resort.backdrop, terrain.extent, backdropLight, rock);
+            createBackdrop(resort.backdrop, terrain.extent, backdropLight, rock, shadows.map(1));
             // (the lifts go first: the village leaves their stations clear)
             onProgress('Building the lifts');
             await nextFrame();
@@ -195,6 +211,8 @@ export function createResortWorld(slug: string): World {
 
         // (the lifts run first: they move you while you ride them)
         beforePlayer(dt, input) {
+            // the time of day: the sun, the sky and the mountains' shadows
+            daylight.update(dt);
             lifts.update(dt, input, cameraEntity.getPosition());
             railways.update(dt, input, cameraEntity.getPosition());
             carpets.update(dt, input);
@@ -205,6 +223,11 @@ export function createResortWorld(slug: string): World {
 
         // (after the player has moved, so a hit is checked where you are now)
         afterPlayer(dt) {
+            // (your race's piste is closed to everyone else)
+            skiers.setClosed(races.active ? (x, z) => races.onClosedCourse(x, z) : null);
+            // (busy by day, empty at night)
+            const busy = slopeCrowd();
+            skiers.setTimeOfDay(busy.crowd, busy.classes);
             skiers.update(dt);
             jobs.update(dt, races.active);
             heli.update(dt, races.active);
@@ -231,7 +254,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { daylight, ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }
@@ -286,4 +309,14 @@ function stationSquare(stops: { name: string; point: Point }[]): Point | null {
 // Lets the loading screen update before a long job
 function nextFrame(): Promise<void> {
     return new Promise(resolve => requestAnimationFrame(() => resolve()));
+}
+
+// Turns the sun light to shine from a direction (it shines down its own -Y)
+function pointSun([x, y, z]: [number, number, number]) {
+    const to = new pc.Vec3(x, Math.max(y, 0.02), z).normalize();
+    const axis = new pc.Vec3(to.z, 0, -to.x);
+    const length = axis.length();
+    const q = new pc.Quat();
+    if (length > 1e-6) q.setFromAxisAngle(axis.mulScalar(1 / length), Math.acos(to.y) * 180 / Math.PI);
+    sun.setRotation(q);
 }

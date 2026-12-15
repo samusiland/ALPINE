@@ -529,7 +529,7 @@ export class ResortSkiers {
     private readonly adultMeshes: pc.Mesh[] = [];
     private readonly kidMeshes: pc.Mesh[] = [];
     private readonly instructorMesh: pc.Mesh;
-    private crowd = -1;               // the slider step the people were made for
+    private crowd = -1;               // the crowd (adults, classes) the people were made for
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -587,9 +587,12 @@ export class ResortSkiers {
     // As many people as the menu's "Other skiers" slider asks for
     private fitCrowd() {
         const step = Math.max(0, Math.min(CROWDS.length - 1, Math.round(settings.npcs)));
-        if (step === this.crowd) return;
-        this.crowd = step;
-        const want = CROWDS[step];
+        const full = CROWDS[step];
+        // (fewer early and late, and nobody at night: see liftHours.ts)
+        const want = { adults: Math.round(full.adults * this.dayCrowd), classes: Math.round(full.classes * this.dayClasses) };
+        const key = want.adults * 1000 + want.classes;
+        if (key === this.crowd) return;
+        this.crowd = key;
         while (this.adults.length > want.adults) this.adults.pop()!.person.remove();
         while (this.adults.length < want.adults) {
             const i = this.adults.length;
@@ -633,6 +636,20 @@ export class ResortSkiers {
     }
 
     // Choose a spot on a piste some distance from the player
+    // During your race its piste is closed (see ResortRaces.onClosedCourse):
+    // nobody skis there, and anyone on it goes elsewhere
+    private closed: ((x: number, z: number) => boolean) | null = null;
+    // how many of the crowd are out now (0..1; the ski school only in its hours)
+    private dayCrowd = 1;
+    private dayClasses = 1;
+    setTimeOfDay(crowd: number, classes: number) {
+        this.dayCrowd = crowd;
+        this.dayClasses = classes;
+    }
+    setClosed(closed: ((x: number, z: number) => boolean) | null) {
+        this.closed = closed;
+    }
+
     private placeRider(rider: Rider, easyOnly: boolean): boolean {
         const px = player.x, pz = player.z;
         // (only one ski class per piste, if there is a choice)
@@ -654,6 +671,7 @@ export class ResortSkiers {
             const p = pointOnLine(line.path, at);
             const d = Math.hypot(p.x - px, p.z - pz);
             if (d < closest || d > SPAWN_FAR) continue;
+            if (this.closed?.(p.x, p.z)) continue;
             rider.line = line;
             rider.at = at;
             rider.stopped = false;
@@ -697,7 +715,7 @@ export class ResortSkiers {
     private updateAdult(adult: Adult, dt: number) {
         const { person, rider } = adult;
         const needsPlace = !rider.line || (this.farFromPlayer(person.x, person.z, RECYCLE_DISTANCE) && person.down <= 0)
-            || this.restedAtBottom(rider, person);
+            || this.restedAtBottom(rider, person) || !!this.closed?.(person.x, person.z);
         if (needsPlace) {
             if (!this.placeRider(rider, false)) { person.root.enabled = false; return; }
             rider.speed = 7 + Math.random() * 8;
@@ -720,7 +738,8 @@ export class ResortSkiers {
     private updateClass(group: SkiClass, dt: number) {
         const { instructor, rider, kids } = group;
         const needsPlace = !rider.line || this.farFromPlayer(instructor.x, instructor.z, RECYCLE_DISTANCE)
-            || this.restedAtBottom(rider, instructor);
+            || this.restedAtBottom(rider, instructor)
+            || (!!this.closed && (this.closed(instructor.x, instructor.z) || kids.some(k => this.closed!(k.x, k.z))));
         if (needsPlace) {
             if (!this.placeRider(rider, true)) {
                 instructor.root.enabled = false;

@@ -5,6 +5,7 @@ import { smoothStep } from './resortGround.ts';
 import { createTerrainMaterial } from './terrainMaterial.ts';
 import { lightOnlyMaps, type LightMap } from './terrainLight.ts';
 import type { RockTextures } from './rockTexture.ts';
+import type { MacroMaps } from './macroMaps.ts';
 
 // --------------------------------------------------
 // THE HORIZON
@@ -16,8 +17,8 @@ import type { RockTextures } from './rockTexture.ts';
 const STEP = 2;             // use every 2nd point of the backdrop grid (120 m)
 const CHUNK = 64;           // points per chunk side (so unseen chunks are skipped)
 
-export function createBackdrop(grid: LoadedGrid, covered: { minX: number; minZ: number; maxX: number; maxZ: number }, light: LightMap, rock: RockTextures) {
-    const material = createTerrainMaterial(lightOnlyMaps(light), rock, 0);
+export function createBackdrop(grid: LoadedGrid, covered: { minX: number; minZ: number; maxX: number; maxZ: number }, light: LightMap, rock: RockTextures, sun?: MacroMaps['sun']) {
+    const material = createTerrainMaterial({ ...lightOnlyMaps(light), sun }, rock, 0);
     const columns = Math.floor((grid.columns - 1) / STEP) + 1;
     const rows = Math.floor((grid.rows - 1) / STEP) + 1;
     const spacing = grid.spacing * STEP;

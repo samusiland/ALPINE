@@ -68,6 +68,10 @@ body {
     gap: 34px;
 }
 
+.clock-gauge {
+    display: none;
+}
+
 .altitude-number {
     font-size: 30px;
     font-weight: 800;
@@ -770,6 +774,12 @@ body.piste-map-open #hud > :not(.piste-map):not(.screen-fade) {
     border: 3px solid rgba(255, 255, 255, 0.85);
     box-shadow: 0 4px 18px rgba(10, 20, 35, 0.45);
     overflow: visible;
+    pointer-events: auto;   /* click it to open the piste map */
+    cursor: pointer;
+}
+
+.mini-map:hover {
+    border-color: #f5bd35;
 }
 
 .mini-map canvas {
@@ -1038,6 +1048,26 @@ body.piste-map-open .now-playing {
     font-weight: 800;
     font-variant-numeric: tabular-nums;
     text-shadow: 1px 1px 5px rgba(0, 0, 0, 0.7);
+}
+
+.race-quit {
+    margin-top: 10px;
+    padding: 6px 14px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #fff;
+    background: rgba(12, 20, 30, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 4px;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.race-quit:hover {
+    border-color: #f5bd35;
+    color: #f5bd35;
 }
 
 .race-hud-split.good { color: #4fe07a; }
@@ -1610,4 +1640,16 @@ body.piste-map-open .now-playing {
 
 .profile-input option {
     color: #000;
+}
+
+.time-skips {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.time-skips .menu-button {
+    flex: 1;
+    font-size: 11px;
+    padding: 9px 4px;
 }

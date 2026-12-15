@@ -30,6 +30,7 @@ export interface Settings {
     volume: number;           // sound volume, 0 = off, 1 = full
     musicVolume: number;      // background music volume, 0 = off, 1 = full
     npcs: number;             // how many other skiers: 0 none .. 6 peak season
+    timeSpeed: 'stopped' | 'normal' | 'fast';    // how fast the day goes (see dayClock.ts)
 }
 
 const STORAGE_KEY = 'alpine.settings.v1';
@@ -52,7 +53,8 @@ const DEFAULT_SETTINGS: Settings = {
     showControls: true,
     volume: 0.8,
     musicVolume: 0.5,
-    npcs: 2
+    npcs: 2,
+    timeSpeed: 'normal'
 };
 
 function loadSettings(): Settings {

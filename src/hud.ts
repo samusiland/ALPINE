@@ -17,6 +17,10 @@ appElement.innerHTML = `
         <div class="logo">ALPINE<span>.</span></div>
         <div class="speed-panel">
             <div class="gauges">
+                <div class="clock-gauge" id="clockGauge">
+                    <div class="altitude-number" id="clock">9:00</div>
+                    <div class="speed-unit">TIME</div>
+                </div>
                 <div class="altitude-gauge">
                     <div class="altitude-number"><span class="altitude-trend" id="altitudeTrend"></span><span id="altitude">0</span></div>
                     <div class="speed-unit">M ALTITUDE</div>
@@ -41,6 +45,8 @@ export const canvas = document.querySelector<HTMLCanvasElement>('#gameCanvas')!;
 
 const speedDisplay = document.querySelector<HTMLDivElement>('#speed')!;
 const speedGauge = document.querySelector<HTMLDivElement>('#speedGauge')!;
+const clockGauge = document.querySelector<HTMLDivElement>('#clockGauge')!;
+const clockDisplay = document.querySelector<HTMLDivElement>('#clock')!;
 const altitudeDisplay = document.querySelector<HTMLSpanElement>('#altitude')!;
 const altitudeTrend = document.querySelector<HTMLSpanElement>('#altitudeTrend')!;
 const pisteNameDisplay = document.querySelector<HTMLDivElement>('#pisteName')!;
@@ -74,6 +80,15 @@ export function showAltitude(metres: number, dt: number) {
     if (text !== shownAltitude) altitudeDisplay.textContent = shownAltitude = text;
     const trend = smoothedClimb > 0.4 ? '▲' : smoothedClimb < -0.4 ? '▼' : '';
     if (trend !== shownTrend) altitudeTrend.textContent = shownTrend = trend;
+}
+
+// The time of day (in the resort: resort/daylight.ts)
+let shownClock = '';
+export function showClock(text: string) {
+    if (text === shownClock) return;
+    shownClock = text;
+    clockDisplay.textContent = text;
+    clockGauge.style.display = text ? 'block' : 'none';
 }
 
 // Which piste the skier is on: a coloured dot and the name,

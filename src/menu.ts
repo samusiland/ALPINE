@@ -14,6 +14,7 @@ import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
 import type { Outfit, ShadowQuality, Weather } from './settings';
 import { WEATHERS, applyWeather } from './weather';
+import { setClock, formatClock, type TimeSpeed } from './dayClock';
 import { worldName } from './world/ground';
 import { isKeyForPisteMap } from './pisteMap';
 import { nextSong } from './music';
@@ -285,6 +286,24 @@ function buildMenu(): HTMLDivElement {
             </div>
 
             <div class="menu-section">
+                <div class="menu-heading">TIME OF DAY <span class="menu-clock"></span></div>
+                <div class="menu-row">
+                    <div class="menu-label">Time passes</div>
+                    <div class="segmented" data-choice="timeSpeed">
+                        <button data-option="stopped">STOPPED</button>
+                        <button data-option="normal">NORMAL</button>
+                        <button data-option="fast">FAST</button>
+                    </div>
+                </div>
+                <div class="time-skips">
+                    <button class="menu-button" data-skip="510">MORNING 8:30</button>
+                    <button class="menu-button" data-skip="720">NOON</button>
+                    <button class="menu-button" data-skip="975">SUNSET 16:15</button>
+                    <button class="menu-button" data-skip="1260">NIGHT 21:00</button>
+                </div>
+            </div>
+
+            <div class="menu-section">
                 <div class="menu-heading">OUTFIT</div>
                 <button class="outfit-button" data-action="colours">
                     <span class="outfit-preview"></span>
@@ -479,6 +498,11 @@ function refreshMenu(menu: HTMLDivElement) {
         button.classList.toggle('selected', button.dataset.option === settings.shadowQuality);
     });
 
+    menu.querySelectorAll<HTMLButtonElement>('[data-choice="timeSpeed"] button').forEach(button => {
+        button.classList.toggle('selected', button.dataset.option === settings.timeSpeed);
+    });
+    menu.querySelector('.menu-clock')!.textContent = `· ${formatClock()}`;
+
     menu.querySelectorAll<HTMLButtonElement>('[data-choice="showControls"] button').forEach(button => {
         button.classList.toggle('selected', button.dataset.option === String(settings.showControls));
     });
@@ -617,6 +641,16 @@ export function initMenu(onRestart: () => void) {
         if (choice === 'shadowQuality') {
             settings.shadowQuality = target.dataset.option as ShadowQuality;
             settingsChanged(menu);
+        }
+        if (choice === 'timeSpeed') {
+            settings.timeSpeed = target.dataset.option as TimeSpeed;
+            settingsChanged(menu);
+        }
+        // skipping ahead to a time (the next one: today or tomorrow)
+        const skip = target.dataset.skip;
+        if (skip) {
+            setClock(Number(skip));
+            refreshMenu(menu);
         }
         if (choice === 'showControls') {
             settings.showControls = target.dataset.option === 'true';

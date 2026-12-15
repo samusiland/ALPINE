@@ -39,6 +39,8 @@ export class MiniMap {
         box.className = 'mini-map';
         box.innerHTML = `<canvas></canvas><div class="mini-map-north">N</div>`;
         document.querySelector('#hud')!.appendChild(box);
+        // (a click opens the big piste map)
+        box.addEventListener('click', () => map.openMap());
         this.canvas = box.querySelector('canvas')!;
         this.north = box.querySelector('.mini-map-north')!;
         // sharp on high-resolution (Retina) screens

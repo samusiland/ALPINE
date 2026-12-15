@@ -145,6 +145,11 @@ export class ResortMap {
 
     // ---------- OPENING AND CLOSING ----------
 
+    // Open it (the mini map's click), unless the pause menu is up
+    openMap() {
+        if (!this.open && !isMenuOpen()) this.setOpen(true);
+    }
+
     private setOpen(value: boolean) {
         this.open = value;
         this.overlay.classList.toggle('open', value);

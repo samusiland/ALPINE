@@ -110,6 +110,8 @@ interface Race {
     course: pc.Entity | null;       // the gates, put up for your run
 }
 
+const CLOSED_MARGIN = 25;          // metres beside the piste that are kept clear while you race
+
 type State = 'idle' | 'countdown' | 'running' | 'finished';
 
 export class ResortRaces {
@@ -128,6 +130,7 @@ export class ResortRaces {
     private nextGate = 0;
     private finishTime = 0;
     private keys = { enter: false, close: false, restart: false };
+    private quitting = false;           // the QUIT button was clicked
     private readonly hud: HTMLDivElement;
     private readonly hint: HTMLDivElement;
     private readonly results: HTMLDivElement;
@@ -168,6 +171,13 @@ export class ResortRaces {
             if (key === 'enter') this.keys.enter = true;
             if (key === 'x') this.keys.close = true;
             if (key === 'r') this.keys.restart = true;
+        });
+
+        // QUIT: leave the race (the button, or X)
+        // (no keyboard focus on it: SPACE must not press it again)
+        this.hud.addEventListener('mousedown', event => event.preventDefault());
+        this.hud.addEventListener('click', event => {
+            if ((event.target as HTMLElement).closest('.race-quit')) this.quitting = true;
         });
 
         registerRaces({
@@ -451,6 +461,15 @@ export class ResortRaces {
             this.setHint('');
         }
 
+        // quitting the race (X or the QUIT button): you stay where you are
+        const quit = this.quitting;
+        this.quitting = false;
+        if (race && this.active && (quit || keys.close)) {
+            this.abandon('RACE ABANDONED');
+            this.retryTimer = 0;
+            return;
+        }
+
         if (race && keys.restart && this.state !== 'idle') {
             this.begin(race);
             return;
@@ -581,7 +600,8 @@ export class ResortRaces {
             <div class="race-hud-clock">0:00.00</div>
             <div class="race-hud-gates"></div>
             <div class="race-hud-split"></div>
-            <div class="race-countdown"></div>`;
+            <div class="race-countdown"></div>
+            <button class="race-quit">QUIT RACE (X)</button>`;
     }
 
     private abandon(message: string) {
@@ -719,6 +739,37 @@ export class ResortRaces {
             race: r, row: this.row(r), locked: level < r.slot.level, record: career.races[r.id] ?? null
         }));
     }
+
+    // During your race the piste is closed: is this spot on the course
+    // (the piste between its edges, with a margin)?
+    onClosedCourse(x: number, z: number): boolean {
+        const race = this.race;
+        if (!race || !this.active) return false;
+        const box = this.courseBox;
+        if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) return false;
+        const line = race.line;
+        for (let i = 1; i < line.length; i++) {
+            const [ax, az] = line[i - 1], [bx, bz] = line[i];
+            const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+            const d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+            if (d < race.halves[i] + CLOSED_MARGIN) return true;
+        }
+        return false;
+    }
+
+    private get courseBox() {
+        const race = this.race!;
+        if (this.boxFor !== race) {
+            this.boxFor = race;
+            const xs = race.line.map(p => p[0]), zs = race.line.map(p => p[1]);
+            const m = Math.max(...race.halves) + CLOSED_MARGIN;
+            this.box = { minX: Math.min(...xs) - m, maxX: Math.max(...xs) + m, minZ: Math.min(...zs) - m, maxZ: Math.max(...zs) + m };
+        }
+        return this.box;
+    }
+    private boxFor: Race | null = null;
+    private box = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
 
     get active(): boolean {
         return this.state === 'countdown' || this.state === 'running';

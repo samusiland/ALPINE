@@ -42,6 +42,7 @@ import type { Lift } from './types.ts';
 import { inItaly } from './border.ts';
 import { buyInternational, hasInternational, INTERNATIONAL_PRICE } from '../liftPass';
 import { formatChf } from '../career';
+import { liftHours, isOpen, closedHint, type Hours } from './liftHours.ts';
 
 // ---------- MEASUREMENTS ----------
 
@@ -942,6 +943,7 @@ export class ResortLifts {
     private waiting = false;        // at the loading spot, waiting for it
     private boardWasPressed = false;
     private readonly italian = new Map<LiftLine, boolean>();
+    private readonly hours = new Map<LiftLine, Hours>();
     private hint = '';
     private skipPhase: 'none' | 'out' | 'black' | 'in' = 'none';
     private skipTimer = 0;
@@ -1451,6 +1453,11 @@ export class ResortLifts {
             const onCarpet = here.along > access.carpetStart - 0.2 && here.along < access.carpetEnd &&
                 here.out > access.loadOut - CARPET_WIDTH / 2 - 0.2 && here.out < access.gateOut - 0.1;
             if (onCarpet && player.crashTimer <= 0) {
+                // (only facing the lift: not backwards, not sideways)
+                if (!this.facing(line)) {
+                    this.setHint(`TURN AROUND: FACE THE ${line.name} TO GET ON`);
+                    return true;
+                }
                 if (!this.passOk(line, pressed)) return true;
                 player.onCarpet = true;
                 player.speed = 0;
@@ -1630,9 +1637,28 @@ export class ResortLifts {
             this.setHint(`PUT YOUR SKIS ON (F) TO TAKE THE ${gates.line.name}`);
             return;
         }
+        // skiing backwards (switch, after a 180) you can't get on a chair
+        // or drag lift: turn around first
+        const switchStance = Math.abs((((player.landedRotation % 360) + 360) % 360) - 180) < 60;
+        if (best && canBoard && !best.spec.enclosed && switchStance) {
+            if (pressed && player.speed < 1) {
+                // a few steps round: now facing forwards on your skis
+                player.heading = (player.heading + player.landedRotation) % 360;
+                player.landedRotation = 0;
+                this.setHint(`PRESS E TO TAKE THE ${best.name}`);
+            } else {
+                this.setHint(`YOU'RE SKIING BACKWARDS · STOP AND PRESS E TO TURN AROUND`);
+            }
+            return;
+        }
         // an Italian lift without the international pass: buy it first
         if (best && canBoard && this.needsPass(best)) {
             if (this.passOk(best, pressed) && pressed) this.board(best);
+            return;
+        }
+        // closed (before the morning opening, after the last ride)
+        if (best && !this.openNow(best)) {
+            this.setHint(closedHint(best.name, this.hoursOf(best)));
             return;
         }
         if (gates && (!best || best === gates.line)) {
@@ -1645,22 +1671,53 @@ export class ResortLifts {
         if (best && canBoard && pressed) this.board(best);
     }
 
+    // Facing up the lift? (the way you face: after a 180 you ski backwards)
+    private facing(line: LiftLine): boolean {
+        const facing = (player.heading + player.landedRotation) * Math.PI / 180;
+        return Math.sin(facing) * line.dirX + Math.cos(facing) * line.dirZ > 0.35;
+    }
+
     // ---------- THE LIFT PASS ----------
     // Zermatt's lifts are on your pass; the ones in Italy (Breuil-Cervinia,
     // Valtournenche: where you get on, south of the border) need the
     // international extension (see liftPass.ts)
 
     private needsPass(line: LiftLine): boolean {
+        return this.isItalian(line) && !hasInternational();
+    }
+
+    private isItalian(line: LiftLine): boolean {
         let italian = this.italian.get(line);
         if (italian === undefined) {
             italian = inItaly(line.bx, line.bz);
             this.italian.set(line, italian);
         }
-        return italian && !hasInternational();
+        return italian;
+    }
+
+    // ---------- OPENING HOURS (liftHours.ts) ----------
+
+    private hoursOf(line: LiftLine): Hours {
+        let hours = this.hours.get(line);
+        if (!hours) {
+            const top = this.ground.surfaceHeight(line.bx + line.dirX * line.length, line.bz + line.dirZ * line.length);
+            hours = liftHours(line.name, this.isItalian(line), top);
+            this.hours.set(line, hours);
+        }
+        return hours;
+    }
+
+    openNow(line: LiftLine): boolean {
+        return isOpen(this.hoursOf(line));
     }
 
     // Can you ride it? If not, how to (E buys the day's pass)
     private passOk(line: LiftLine, pressed: boolean): boolean {
+        // (and open: not before the morning or after the last ride)
+        if (!this.openNow(line)) {
+            this.setHint(closedHint(line.name, this.hoursOf(line)));
+            return false;
+        }
         if (!this.needsPass(line)) return true;
         if (pressed) {
             const problem = buyInternational();
