@@ -73,6 +73,10 @@ export class AvalancheRescue {
     private keys = { enter: false, probe: false, cancel: false };
     private readonly props: pc.Entity[] = [];       // the ski sticking out, the probe, the pit, them
     private pit: pc.Entity | null = null;
+    // your one probe: pushed in, and (a miss) pulled out again and taken
+    // along to the next try; a strike stays in, marking them, till they're out
+    private probeStick: pc.Entity | null = null;
+    private probeOut = 0;                           // seconds till you pull a miss out
     private pile: pc.Entity | null = null;
 
     constructor(ground: ResortGround, avalanche: ResortAvalanche, macro: MacroMaps) {
@@ -124,6 +128,10 @@ export class AvalancheRescue {
     }
 
     update(dt: number, racing: boolean) {
+        if (this.probeOut > 0) {
+            this.probeOut -= dt;
+            if (this.probeOut <= 0 && this.probeStick) this.probeStick.enabled = false;
+        }
         const keys = this.keys;
         this.keys = { enter: false, probe: false, cancel: false };
         if (dt <= 0) return;
@@ -269,8 +277,10 @@ export class AvalancheRescue {
     }
 
     private probe(d: number) {
+        if (this.probeOut > 0) return;                  // (still pulling the last one out)
         this.addProbe(player.x + Math.sin(player.heading * Math.PI / 180) * 0.6, player.z + Math.cos(player.heading * Math.PI / 180) * 0.6);
         if (d > PROBE_HIT) {
+            this.probeOut = 1.2;
             showTrick('THE PROBE GOES DOWN · NOTHING · TRY CLOSER', 1.6);
             return;
         }
@@ -299,7 +309,7 @@ export class AvalancheRescue {
         const bar = Math.round(Math.min(1, this.dug / this.victim.depth) * 12);
         this.setHint(d > 2.5
             ? `${d.toFixed(1)} M · GO BACK TO YOUR PROBE · ${this.clockText()}`
-            : `DIG! ${'▮'.repeat(bar)}${'▯'.repeat(12 - bar)} ${left.toFixed(1)} M TO GO · ${this.clockText()}\nHOLD SPACE TO SHOVEL`);
+            : `DIG! ${'■'.repeat(bar)}${'□'.repeat(12 - bar)} ${left.toFixed(1)} M TO GO · ${this.clockText()}\nHOLD SPACE TO SHOVEL`);
         if (this.dug >= this.victim.depth) this.freed();
     }
 
@@ -322,6 +332,8 @@ export class AvalancheRescue {
             earn(0, 120, 'BURIED SKIER DUG OUT');
             showTrick('UNCONSCIOUS · AIR ZERMATT\'S DOCTOR TAKES OVER · YOU DID ALL YOU COULD', 5);
         }
+        // (the probe pulled out and packed away)
+        if (this.probeStick) this.probeStick.enabled = false;
         career.rescues = (career.rescues ?? 0) + 1;
         saveCareer();
         this.phase = 'done';
@@ -342,6 +354,8 @@ export class AvalancheRescue {
         this.props.length = 0;
         this.pit = null;
         this.pile = null;
+        this.probeStick = null;
+        this.probeOut = 0;
         this.phase = 'idle';
         this.patrol = false;
         this.check = CHECK_EVERY * 3;           // (not another one straight away)
@@ -448,12 +462,16 @@ export class AvalancheRescue {
         this.addEntity('Buried skier\'s ski', b, x, this.ground.surfaceHeight(x, z) - 0.1, z, Math.random() * 360);
     }
 
-    // your probe, left standing in the snow
+    // your probe, pushed into the snow (the same one each time)
     private addProbe(x: number, z: number) {
-        const b = new MeshBuilder();
-        b.addBeam([0, -0.5, 0], [0.05, 1.1, 0.02], 0.007, [200, 202, 206], 5);
-        b.addBeam([0.05, 1.1, 0.02], [0.055, 1.25, 0.022], 0.012, [30, 30, 32], 5);
-        this.addEntity('Avalanche probe', b, x, this.ground.surfaceHeight(x, z), z);
+        if (!this.probeStick) {
+            const b = new MeshBuilder();
+            b.addBeam([0, -0.5, 0], [0.05, 1.1, 0.02], 0.007, [200, 202, 206], 5);
+            b.addBeam([0.05, 1.1, 0.02], [0.055, 1.25, 0.022], 0.012, [30, 30, 32], 5);
+            this.probeStick = this.addEntity('Avalanche probe', b, x, 0, z);
+        }
+        this.probeStick.enabled = true;
+        this.probeStick.setPosition(x, this.ground.surfaceHeight(x, z), z);
     }
 
     // the pit (a shaded hollow) and the snow thrown out beside it

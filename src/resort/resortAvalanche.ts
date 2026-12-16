@@ -245,7 +245,9 @@ export class ResortAvalanche {
             const along = -(t.gx * s.dx + t.gz * s.dz);
             const sin = along / Math.sqrt(1 + along * along), cos = 1 / Math.sqrt(1 + along * along);
             s.v = Math.max(0, s.v + (G * (sin - MU * cos) - DRAG * s.v * s.v) * dt);
-            if (s.v < 0.5 && slide.age > 3) { s.stopped = true; continue; }
+            // (and none runs on for more than a minute: on a long gentle
+            // slope a stream could otherwise creep along for ever)
+            if ((s.v < 0.5 && slide.age > 3) || slide.age > 60) { s.stopped = true; continue; }
             const step = s.v * dt;
             s.x += s.dx * step;
             s.z += s.dz * step;
@@ -416,6 +418,9 @@ export class ResortAvalanche {
     // on it) stand on top of it, not on the snow underneath. Its points
     // are sorted into 4 m cells, so finding the nearest few is quick.
     private debrisCells = new Map<number, number[]>();
+    // the blocks lying on the debris, solid to stand on: where each is,
+    // its footprint and how high it stands above the sheet, in 4 m cells
+    private blockCells = new Map<number, Block[]>();
     private debrisBox = { minX: 0, maxX: -1, minZ: 0, maxZ: -1 };
 
     private indexDebris(columns: number) {
@@ -458,13 +463,36 @@ export class ResortAvalanche {
         }
         if (!weights) return 0;
         // (thinning out past the outermost points)
-        return sum / weights * (1 - Math.min(1, Math.max(0, Math.sqrt(nearest) - 3) / 3));
+        const sheet = sum / weights * (1 - Math.min(1, Math.max(0, Math.sqrt(nearest) - 3) / 3));
+        return sheet + this.blockHeight(x, z);
+    }
+
+    // The blocks are solid: how high the tallest one here stands above
+    // the sheet (a rounded top, so you ski up and over rather than into)
+    private blockHeight(x: number, z: number): number {
+        if (!this.blockCells.size) return 0;
+        const cx = Math.floor(x / 4), cz = Math.floor(z / 4);
+        let best = 0;
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+            const list = this.blockCells.get(cellKey(cx + i, cz + j));
+            if (!list) continue;
+            for (const b of list) {
+                const dx = x - b.x, dz = z - b.z;
+                // (into the block's own turned frame)
+                const u = (dx * b.c + dz * b.s) / b.rx, v = (-dx * b.s + dz * b.c) / b.rz;
+                const r2 = u * u + v * v;
+                if (r2 >= 1) continue;
+                best = Math.max(best, b.top * Math.sqrt(1 - r2));
+            }
+        }
+        return best;
     }
 
     private clear() {
         if (!this.slide) return;
         this.ground.extraHeight = null;
         this.debrisCells = new Map();
+        this.blockCells = new Map();
         this.debrisBox = { minX: 0, maxX: -1, minZ: 0, maxZ: -1 };
         this.slide.entity.destroy();
         this.slide.blocks?.destroy();
@@ -584,6 +612,7 @@ export class ResortAvalanche {
     }
 
     private placeBlocks() {
+        this.blockCells = new Map();
         const slide = this.slide!;
         const columns = slide.streams.length + 2;
         const positions: number[] = [], colors: number[] = [], indices: number[] = [];
@@ -598,7 +627,13 @@ export class ResortAvalanche {
             const thick = this.top[j * columns + i];
             // (bigger blocks where it's piled deepest)
             const size = (0.15 + Math.pow(Math.random(), 2.6) * 1.1) * (0.5 + Math.min(1, thick));
-            addLump(positions, colors, indices, mix(0), mix(1) - size * 0.25, mix(2), size, Math.random() * Math.PI);
+            const block = addLump(positions, colors, indices, mix(0), mix(1) - size * 0.25, mix(2), size, Math.random() * Math.PI);
+            // (solid: its top above the sheet, a little inside its drawn shape)
+            if (block.top > 0.08) {
+                const key = cellKey(Math.floor(block.x / 4), Math.floor(block.z / 4));
+                const list = this.blockCells.get(key);
+                if (list) list.push(block); else this.blockCells.set(key, [block]);
+            }
         }
         const mesh = new pc.Mesh(app.graphicsDevice);
         mesh.setPositions(positions);
@@ -718,11 +753,17 @@ function rowShare(j: number): number {
 
 // One lump of hard snow: a squashed, knobbly ball (flat faces: chunks
 // of a broken slab), shaded a little darker underneath
-function addLump(positions: number[], colors: number[], indices: number[], x: number, y: number, z: number, size: number, turn: number) {
+// A block lying on the debris, for standing on: its middle, its
+// footprint's radii (turned by c, s) and its top above the sheet
+interface Block { x: number; z: number; rx: number; rz: number; c: number; s: number; top: number }
+
+function addLump(positions: number[], colors: number[], indices: number[], x: number, y: number, z: number, size: number, turn: number): Block {
     const base = positions.length / 3;
     const RINGS = 6, SIDES = 9;
     const sx = size * (0.8 + Math.random() * 0.5), sy = size * (0.45 + Math.random() * 0.3), sz = size * (0.7 + Math.random() * 0.5);
     const c = Math.cos(turn), s = Math.sin(turn);
+    // (the lump's bottom sits size/4 into the sheet; its top 2 sy above that)
+    const block: Block = { x, z, rx: sx * 0.9, rz: sz * 0.9, c, s, top: 2 * sy - size * 0.25 - 0.04 };
     for (let r = 0; r <= RINGS; r++) {
         const lat = (r / RINGS - 0.5) * Math.PI;
         for (let k = 0; k < SIDES; k++) {
@@ -740,6 +781,7 @@ function addLump(positions: number[], colors: number[], indices: number[], x: nu
             indices.push(a, b, a + SIDES, b, b + SIDES, a + SIDES);
         }
     }
+    return block;
 }
 
 // A billowing puff: lumpy round blobs, each lit from above and shaded
