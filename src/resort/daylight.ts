@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app, sun } from '../engine';
 import { SkyPainter, setSky, type SkyLook, type RGB } from '../sky';
-import { advanceClock, clockJumps, clockMinutes, clockTotal, formatClock, sunAt, sunDirection } from '../dayClock';
+import { advanceClock, clockJumps, clockMinutes, clockTotal, formatClock, moonAt, sunAt, sunDirection } from '../dayClock';
 import { showClock } from '../hud';
 import { setNightLights } from './nightLights.ts';
 import { hazeScale, mixWeather, type WeatherLook } from '../weather';
@@ -20,8 +20,11 @@ import type { SunShadows } from './sunShadows.ts';
 // hazy it is; the time of day changes it from there.
 // --------------------------------------------------
 
-const MOON_AZIMUTH = 200, MOON_ELEVATION = 38;  // where the moonlight comes from (degrees)
-const MOON_LIGHT = 0.34;
+// The moonlight: from the real moon (dayClock.ts moonAt), as bright as
+// it is full; with the moon down only the starlight and the sky's glow
+const MOON_LIGHT = 0.42;           // a full moon high up
+const STARLIGHT = 0.06;            // no moon
+const STAR_AZIMUTH = 170, STAR_ELEVATION = 65;
 const MOON_COLOR: RGB = [0.8, 0.86, 1.0];
 const LOW_SUN: RGB = [1.0, 0.58, 0.34];         // the colour of a sun near the horizon
 const LOW_GLOW: RGB = [1.0, 0.52, 0.24];        // and the glow round it
@@ -124,8 +127,13 @@ export class Daylight {
         const light = sun.light!;
         const moon = e < -3;
         if (moon) {
-            this.point(MOON_ELEVATION, MOON_AZIMUTH);
-            light.intensity = MOON_LIGHT * this.night * Math.max(0.3, look.sunIntensity / 3.2);
+            const m = moonAt(clockTotal());
+            const up = smoothstep(-1, 10, m.elevation);
+            const moonlight = MOON_LIGHT * (0.15 + 0.85 * m.lit) * up;
+            // (the moon, if it's up and brighter than the stars; never quite flat)
+            if (moonlight > STARLIGHT) this.point(Math.max(8, m.elevation), m.azimuth);
+            else this.point(STAR_ELEVATION, STAR_AZIMUTH);
+            light.intensity = Math.max(STARLIGHT, moonlight) * this.night * Math.max(0.3, look.sunIntensity / 3.2);
             light.color = new pc.Color(...MOON_COLOR);
             this.shadowStrength.setValue(0);              // (the moon ignores the far mountains' shadows)
         } else {

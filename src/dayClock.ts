@@ -84,3 +84,42 @@ export function sunDirection(at = minutes): [number, number, number] {
     const e = elevation * Math.PI / 180, a = azimuth * Math.PI / 180;
     return [Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)];
 }
+
+// ---------- THE MOON ----------
+
+// Where the moon is (degrees, as sunAt) and how much of it is lit (0 new
+// .. 1 full), for the game's time: today's date, plus the nights that
+// have passed in the game. The usual low-precision formulas (good to
+// about a degree): the moon's mean longitude, anomaly and distance from
+// its node, the biggest wobble of each, then from the ecliptic to the
+// sky over Zermatt.
+export function moonAt(at = total): { elevation: number; azimuth: number; lit: number; waxing: boolean } {
+    const rad = Math.PI / 180;
+    const now = new Date();
+    const midnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const utc = midnight + (at - CET * 60) * 60000;
+    const d = (utc - Date.UTC(2000, 0, 1, 12)) / 86400000;          // days since J2000
+    const L = 218.316 + 13.176396 * d, M = 134.963 + 13.064993 * d, F = 93.272 + 13.229350 * d;
+    const lambda = (L + 6.289 * Math.sin(M * rad)) * rad;            // ecliptic longitude
+    const beta = 5.128 * Math.sin(F * rad) * rad;                      // ...and latitude
+    const eps = 23.4397 * rad;
+    const ra = Math.atan2(Math.sin(lambda) * Math.cos(eps) - Math.tan(beta) * Math.sin(eps), Math.cos(lambda));
+    const dec = Math.asin(Math.sin(beta) * Math.cos(eps) + Math.cos(beta) * Math.sin(eps) * Math.sin(lambda));
+    const sidereal = (280.16 + 360.9856235 * d + LONGITUDE) * rad;
+    const hourAngle = sidereal - ra;
+    const lat = LATITUDE * rad;
+    const elevation = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(hourAngle)) / rad;
+    const azimuth = (Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat)) / rad + 180 + 360) % 360;
+    // the phase: how far the moon is round from the sun
+    const sunM = (357.529 + 0.98560028 * d) * rad;
+    const sunL = 280.459 + 0.98564736 * d + 1.915 * Math.sin(sunM) + 0.02 * Math.sin(2 * sunM);
+    const elongation = (lambda / rad - sunL) * rad;
+    return { elevation, azimuth, lit: (1 - Math.cos(elongation)) / 2, waxing: Math.sin(elongation) > 0 };
+}
+
+// The direction towards the moon in the game's axes (x east, y up, z south)
+export function moonDirection(at = total): [number, number, number] {
+    const { elevation, azimuth } = moonAt(at);
+    const e = elevation * Math.PI / 180, a = azimuth * Math.PI / 180;
+    return [Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)];
+}

@@ -32,6 +32,7 @@ import { ResortHeli } from './resortHeli.ts';
 import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
 import { ResortSkiJump } from './skiJump.ts';
+import { NightSky } from './nightSky.ts';
 import { Wildlife } from './wildlife.ts';
 import { SkiTours } from './skiTours.ts';
 import { AvalancheRescue } from './avalancheRescue.ts';
@@ -87,6 +88,7 @@ export function createResortWorld(slug: string): World {
     let avalanche: ResortAvalanche;
     let parks: ResortParks;
     let skiJump: ResortSkiJump | null = null;
+    let nightSky: NightSky;
     let restaurants: ResortRestaurants;
     let climb: MatterhornClimb;
     let wildlife: Wildlife;
@@ -171,6 +173,8 @@ export function createResortWorld(slug: string): World {
                 { area: backdropLight, heightAt: wide, first: backdropLight.sun }
             ], highest, startKey);
             daylight = new Daylight(shadows);
+            // the moon in the sky, your headlamp after dark
+            nightSky = new NightSky();
             // (the weather changes by itself from now on: weatherCycle.ts)
             settings.weather = weatherAt();
             setDaylight(look => daylight.setWeather(look));
@@ -223,6 +227,8 @@ export function createResortWorld(slug: string): World {
             map.setTaxis(() => taxis.mapTaxis());
             miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
+            // (the ski jump's rivals in a competition: one of the resort's skier figures)
+            skiJump?.setPeople(() => skiers.makeAdult(7));
             queues = new LiftQueues(ground, lifts, skiers);
             jobs = new ResortJobs(ground, skiers, village.places, middle);
             // (the helicopter: after the village, so it lands clear of the houses)
@@ -313,6 +319,7 @@ export function createResortWorld(slug: string): World {
             rescue.update(dt, races.active);
             races.update(dt);
             skiJump?.update(dt, races.active);
+            nightSky.update(daylight.night, cameraEntity.getPosition());
             shops.update(races.active);
             restaurants.update(races.active || properties.atOwnDoor());
             climb.update(dt, races.active);
@@ -337,7 +344,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

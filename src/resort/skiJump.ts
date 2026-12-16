@@ -7,9 +7,12 @@ import { resetSkiTracks } from '../effects/skiTracks';
 import { isMenuOpen } from '../menu';
 import { showTrick } from '../hud';
 import { canvasTexture } from '../liftTextures';
+import { earn, formatChf } from '../career';
 import { applyMountainLight } from './terrainMaterial.ts';
 import { RaceFans } from './raceFans.ts';
+import { glowsAtNight, nightLightsOn } from './nightLights.ts';
 import type { MacroMaps } from './macroMaps.ts';
+import type { Person } from './resortSkiers.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
 
@@ -82,6 +85,23 @@ const STEP_S = 0.25;            // metres between the profile's samples
 
 interface JumpResult { distance: number; points: number; style: number[]; fell: boolean }
 
+// ---------- THE COMPETITION ----------
+// Ten jumpers, two rounds (the second in reverse order of the standings,
+// the leader last), points of both rounds added up. The rivals are
+// made-up jumpers (common family names of their countries, a couple from
+// old Zermatt families); each has a style of their own: speed in the
+// in-run, spring off the table, how well they fly.
+const RIVALS: [string, string][] = [
+    ['M. Julen', 'SUI'], ['S. Perren', 'SUI'], ['L. Huber', 'AUT'], ['J. Gruber', 'AUT'], ['E. Hansen', 'NOR'],
+    ['A. Lie', 'NOR'], ['T. Wagner', 'GER'], ['N. Becker', 'GER'], ['K. Novak', 'SLO'], ['P. Nowak', 'POL'],
+    ['R. Sato', 'JPN'], ['V. Virtanen', 'FIN']
+];
+const PRIZES: [number, number][] = [[900, 500], [500, 300], [300, 200]];      // CHF and reputation for 1st..3rd
+interface Jumper { name: string; nation: string; you: boolean; lift: number; pop: number; speed: number; steady: number; rounds: (JumpResult | null)[] }
+interface Flight2D { s: number; y: number; vh: number; vv: number }
+interface Ghost { jumper: Jumper; phase: 'inrun' | 'air' | 'out' | 'gone'; s: number; v: number; air: Flight2D; lift: number; result: JumpResult | null; time: number }
+interface Competition { round: number; order: Jumper[]; jumpers: Jumper[]; index: number; wait: number; ghost: Ghost | null; yourTurn: boolean; launched: boolean; over: number; shown: string }
+
 export class ResortSkiJump {
     private readonly ground: ResortGround;
     // the hill's frame: the edge, downhill (dx, dz) and across (px, pz)
@@ -102,7 +122,7 @@ export class ResortSkiJump {
     // the game
     private fans: RaceFans | null = null;
     private hint!: HTMLDivElement;
-    private keys = { enter: false, go: false };
+    private keys = { enter: false, go: false, compete: false };
     private onBench = false;          // sitting on the start bench, waiting to go (W)
     private flight: { vh: number; vv: number; slope: number } | null = null;
     private lastFlight = { vh: 0, vv: 0 };
@@ -111,6 +131,13 @@ export class ResortSkiJump {
     private board: { canvas: HTMLCanvasElement; texture: pc.Texture } | null = null;
     private near = false;
     private jumps = 0;
+    private comp: Competition | null = null;
+    private makePerson: (() => Person) | null = null;
+    private person: Person | null = null;
+    private panel!: HTMLDivElement;
+    private readonly floodlights: pc.Entity[] = [];
+    private readonly yaw = new pc.Quat();
+    private readonly tilt = new pc.Quat();
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -386,6 +413,7 @@ export class ResortSkiJump {
         });
         app.root.addChild(entity);
 
+        this.buildFloodlights(b, macro);
         this.buildDistanceBoards(macro);
         this.buildBanners(macro);
         this.buildBoard(boardAt);
@@ -395,10 +423,14 @@ export class ResortSkiJump {
         this.hint = document.createElement('div');
         this.hint.className = 'race-hint';
         document.querySelector('#hud')!.appendChild(this.hint);
+        this.panel = document.createElement('div');
+        this.panel.className = 'jump-standings';
+        document.querySelector('#hud')!.appendChild(this.panel);
         window.addEventListener('keydown', event => {
             if (event.repeat || isMenuOpen()) return;
             if (event.key === 'Enter') this.keys.enter = true;
             const k = event.key.toLowerCase();
+            if (k === 'c') this.keys.compete = true;
             if (k === 'w' || k === 'arrowup') this.keys.go = true;
         });
     }
@@ -566,6 +598,58 @@ export class ResortSkiJump {
         return 8 + 2.6 * Math.abs(this.ey + this.hillAt(s) - this.ground.landHeight(x, z));
     }
 
+    // Floodlight masts both sides of the hill (as for a night
+    // competition): their lamps glow after dark, and the biggest throw
+    // real light onto the landing hill and the out-run
+    private buildFloodlights(b: MeshBuilder, macro: MacroMaps) {
+        const g = this.ground;
+        const heads = new MeshBuilder();
+        const spots = [this.kS * 0.3, this.kS * 0.95, this.outStart + 15];
+        for (const s of [-6, this.kS * 0.3, this.kS * 0.65, this.kS * 0.95, this.hsS + 25, this.outStart + 15]) {
+            for (const side of [-1, 1]) {
+                const t = side * (this.half(Math.max(0, s)) + this.sideOf(Math.max(0, s), side) * 0.35 + 6);
+                const [x, z] = this.at(s, t);
+                const foot = g.snowHeight(x, z) - 0.5, top = foot + 20;
+                b.addBeam([x, foot, z], [x, top, z], 0.16, STEEL, 8);
+                b.addBeam([x, foot, z], [x, foot + 1.2, z], 0.3, DARK, 8);
+                // the lamp frame: a row of lamps leaning in towards the hill
+                const [cx, cz] = this.at(s, t - side * 0.5);
+                for (const k of [-1, 0, 1]) {
+                    const lx = cx + this.dx * k * 0.8, lz = cz + this.dz * k * 0.8;
+                    heads.addRoundedBox([lx, top + 0.3, lz], [0.6, 0.45, 0.6], 0.25);
+                }
+                b.addBeam(this.point(s - 1.3, t, top), this.point(s + 1.3, t, top), 0.06, DARK, 6);
+                if (side > 0 && spots.includes(s)) continue;
+                if (!spots.includes(s)) continue;
+                // the real light: aimed across and down at the hill's middle
+                const light = new pc.Entity('Ski jump floodlight');
+                light.addComponent('light', {
+                    type: 'spot', color: new pc.Color(1, 0.96, 0.88), intensity: 0.55, range: 130,
+                    innerConeAngle: 30, outerConeAngle: 55, castShadows: false
+                });
+                const [tx, tz] = this.at(s + 12, 0);
+                const ty = g.snowHeight(tx, tz);
+                const dir = new pc.Vec3(tx - x, ty - top, tz - z).normalize();
+                const axis = new pc.Vec3().cross(new pc.Vec3(0, -1, 0), dir);
+                const angle = Math.acos(Math.max(-1, Math.min(1, -dir.y))) * 180 / Math.PI;
+                light.setPosition(x, top, z);
+                if (axis.lengthSq() > 1e-8) light.setRotation(new pc.Quat().setFromAxisAngle(axis.normalize(), angle));
+                light.enabled = false;
+                app.root.addChild(light);
+                this.floodlights.push(light);
+            }
+        }
+        const lamp = new pc.StandardMaterial();
+        lamp.diffuse = new pc.Color(0.3, 0.3, 0.3);
+        lamp.emissive = new pc.Color(1, 0.95, 0.85);
+        applyMountainLight(lamp, macro);
+        glowsAtNight(lamp, 0, 6);
+        lamp.update();
+        const entity = new pc.Entity('Ski jump floodlight lamps');
+        entity.addComponent('render', { meshInstances: [new pc.MeshInstance(heads.toMesh(app.graphicsDevice), lamp)], castShadows: false });
+        app.root.addChild(entity);
+    }
+
     // The results board's posts (the screen itself: buildBoard)
     private buildBoardStand(b: MeshBuilder, at: Point) {
         const y = this.ground.snowHeight(at[0], at[1]);
@@ -618,6 +702,27 @@ export class ResortSkiJump {
         ctx.textAlign = 'right';
         ctx.font = 'bold 40px Arial, Helvetica, sans-serif';
         ctx.fillText(`K ${this.k} · HS ${this.hs}`, 994, 46);
+        // the competition: its standings
+        if (this.comp) {
+            const comp = this.comp;
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#ffd23c';
+            ctx.font = 'bold 44px Arial, Helvetica, sans-serif';
+            ctx.fillText(comp.over > 0 || (comp.round === 1 && comp.index >= comp.order.length) ? 'FINAL RESULT' : `ROUND ${comp.round + 1} OF 2`, 30, 130);
+            ctx.font = 'bold 36px Arial, Helvetica, sans-serif';
+            this.standings().slice(0, 8).forEach((j, i) => {
+                const y = 190 + i * 46;
+                ctx.fillStyle = j.you ? '#ffd23c' : '#e6edf3';
+                ctx.textAlign = 'left';
+                ctx.fillText(`${i + 1}. ${j.name}${j.nation ? `  ${j.nation}` : ''}`, 30, y);
+                ctx.textAlign = 'right';
+                const last = j.rounds[comp.round] ?? j.rounds[0];
+                if (last) ctx.fillText(`${last.distance.toFixed(1)} m`, 720, y);
+                ctx.fillText(this.total(j).toFixed(1), 994, y);
+            });
+            texture.upload();
+            return;
+        }
         const last = this.results[this.results.length - 1];
         ctx.textAlign = 'left';
         if (last) {
@@ -808,9 +913,10 @@ export class ResortSkiJump {
     }
 
     update(dt: number, raceActive: boolean) {
-        const enter = this.keys.enter, go = this.keys.go;
+        const enter = this.keys.enter, go = this.keys.go, compete = this.keys.compete;
         this.keys.enter = false;
         this.keys.go = false;
+        this.keys.compete = false;
         if (!this.hint) return;
         const [s, t] = this.frame(player.x, player.z);
         const inRun = s <= 0.3 && s >= -this.inrunLength - PLATFORM && Math.abs(t) <= PLATFORM_HALF + 0.5
@@ -826,6 +932,12 @@ export class ResortSkiJump {
         } else if (!close && this.near) this.fans?.clear();
         this.near = close;
         if (close) this.fans?.update(dt);
+        // the floodlights: on after dark, when you're near
+        const lit = close && nightLightsOn() > 0.3;
+        for (const light of this.floodlights) {
+            light.enabled = lit;
+            if (lit) light.light!.intensity = 0.55 * nightLightsOn();
+        }
 
         player.skiJumper = !player.onFoot && !player.gliding && !player.wingsuit && (inRun || !!this.flight || (onHill && player.skiJumper));
 
@@ -867,17 +979,26 @@ export class ResortSkiJump {
             }
         }
 
+        // the competition, if one is on
+        let compText = '';
+        if (this.comp) compText = this.updateCompetition(dt, enter, inRun);
+
         // what to do here
         let text = '';
-        if (!raceActive && !this.flight && !player.riding) {
+        if (compText) {
+            text = compText;
+        } else if (!raceActive && !this.flight && !player.riding) {
             if (this.onBench) {
                 text = `SKI JUMP · K ${this.k} · HS ${this.hs}\nW: GO! · HOLD SPACE, LET GO AT THE EDGE TO SPRING OFF`;
             } else if (this.flight === null && player.skiJumper && s > this.hsS && s < this.end + BLEND && player.speed > 8) {
                 text = 'S: BRAKE TO A STOP';
             } else if (onHill && !inRun && player.speed < 3) {
-                text = `SKI JUMP · K ${this.k} · HS ${this.hs}${this.best ? ` · RECORD ${this.best.distance.toFixed(1)} M` : ''}\nENTER: CLIMB UP TO THE START`;
+                text = `SKI JUMP · K ${this.k} · HS ${this.hs}${this.best ? ` · RECORD ${this.best.distance.toFixed(1)} M` : ''}\nENTER: CLIMB UP TO THE START${this.comp ? '' : ` · C: COMPETITION (WIN ${formatChf(PRIZES[0][0])})`}`;
                 if (enter) {
                     this.goToStart();
+                    text = '';
+                } else if (compete && !this.comp) {
+                    this.startCompetition();
                     text = '';
                 }
             }
@@ -888,6 +1009,276 @@ export class ResortSkiJump {
         }
     }
 
+    // Points as in real competitions: 60 at the K-point, per metre more
+    // or less, and the judges' style marks (highest and lowest dropped)
+    private score(distance: number, base: number, fell: boolean): JumpResult {
+        const meter = this.k >= 100 ? 1.8 : this.k >= 80 ? 2.0 : this.k >= 70 ? 2.2 : 2.4;
+        const style = [0, 1, 2, 3, 4].map(() => Math.max(0, Math.min(20, Math.round((base + (Math.random() - 0.5) * 1.4) * 2) / 2)));
+        const sorted = style.slice().sort((a, b) => a - b);
+        const stylePoints = sorted[1] + sorted[2] + sorted[3];
+        const points = distance <= 0 ? 0 : Math.max(0, Math.round((60 + (distance - this.k) * meter + stylePoints) * 10) / 10);
+        return { distance, points, style, fell };
+    }
+
+    // ---------- THE COMPETITION ----------
+
+    // The rivals' figures (one at a time on the hill)
+    setPeople(make: () => Person) {
+        this.makePerson = make;
+    }
+
+    private startCompetition() {
+        const pool = RIVALS.slice().sort(() => Math.random() - 0.5).slice(0, 9);
+        const jumpers: Jumper[] = pool.map(([name, nation]) => ({
+            name, nation, you: false, rounds: [null, null],
+            lift: 0.96 + Math.random() * 0.1, pop: 1.8 + Math.random() * 1.5,
+            speed: DESIGN_SPEED - 0.5 + Math.random() * 0.7, steady: 0.9 + Math.random() * 0.1
+        }));
+        // (you go sixth in the first round)
+        const you: Jumper = { name: 'YOU', nation: '', you: true, rounds: [null, null], lift: 1, pop: 0, speed: 0, steady: 1 };
+        jumpers.splice(5, 0, you);
+        this.comp = { round: 0, order: jumpers.slice(), jumpers, index: 0, wait: 1.5, ghost: null, yourTurn: false, launched: false, over: 0, shown: '' };
+        this.drawBoard();
+        showTrick(`SKI JUMPING · SUNNEGGA · ROUND 1 OF 2`, 3);
+    }
+
+    private total(j: Jumper): number {
+        return j.rounds.reduce((sum, r) => sum + (r ? r.points : 0), 0);
+    }
+
+    private standings(): Jumper[] {
+        return this.comp ? this.comp.jumpers.slice().sort((a, b) => this.total(b) - this.total(a)) : [];
+    }
+
+    private recordYou(result: JumpResult) {
+        const comp = this.comp!;
+        const you = comp.order[comp.index];
+        if (!you || !you.you) return;
+        you.rounds[comp.round] = result;
+        comp.yourTurn = false;
+        comp.launched = false;
+        comp.index++;
+        comp.wait = 3;
+        this.drawBoard();
+    }
+
+    // One frame of the competition; returns what to show at the bottom
+    private updateCompetition(dt: number, enter: boolean, inRun: boolean): string {
+        const comp = this.comp!;
+        // left the hill: out of the competition
+        if (Math.hypot(player.x - this.ex, player.z - this.ez) > 900) {
+            this.endCompetition('YOU LEFT THE COMPETITION');
+            return '';
+        }
+        // it's over: the final standings stay up a while
+        if (comp.over > 0) {
+            comp.over -= dt;
+            if (comp.over <= 0) this.endCompetition('');
+            this.showPanel();
+            return '';
+        }
+        // ENTER: skip the rivals' jumps up to your turn (or the round's end)
+        if (enter && !comp.yourTurn && comp.index < comp.order.length && !comp.order[comp.index].you) {
+            if (comp.ghost) {
+                const g = comp.ghost;
+                if (!g.result) while (!this.airStep(g, 1 / 60)) { /* (fly on) */ }
+                g.jumper.rounds[comp.round] = g.result;
+                g.phase = 'gone';
+                if (this.person) this.person.root.enabled = false;
+                comp.ghost = null;
+                comp.index++;
+            }
+            while (comp.index < comp.order.length && !comp.order[comp.index].you) {
+                const j = comp.order[comp.index];
+                j.rounds[comp.round] = this.rivalJump(j).result;
+                comp.index++;
+            }
+            comp.wait = 0.5;
+            this.drawBoard();
+        }
+        if (comp.ghost) {
+            this.updateGhost(comp.ghost, dt);
+            if (comp.ghost.phase === 'gone') {
+                comp.ghost = null;
+                comp.index++;
+                comp.wait = 1.2;
+            }
+        } else if (comp.wait > 0) {
+            comp.wait -= dt;
+        } else if (comp.index >= comp.order.length) {
+            this.nextRound();
+        } else {
+            const jumper = comp.order[comp.index];
+            if (jumper.you) {
+                if (!comp.yourTurn) {
+                    comp.yourTurn = true;
+                    comp.launched = false;
+                    showTrick(`YOUR TURN · ROUND ${comp.round + 1}`, 2.5);
+                    this.goToStart();
+                }
+            } else {
+                comp.ghost = this.rivalJump(jumper, true);
+            }
+        }
+        // your turn: off the bench and down, but no jump (a fall in the in-run, off the side)
+        if (comp.yourTurn) {
+            if (!this.onBench && inRun) comp.launched = true;
+            if (comp.launched && !inRun && !this.flight && !player.airborne) {
+                showTrick('NO JUMP · 0 POINTS', 2.5);
+                this.recordYou({ distance: 0, points: 0, style: [0, 0, 0, 0, 0], fell: true });
+            }
+        }
+        this.showPanel();
+        const next = comp.order[comp.index];
+        if (comp.yourTurn) return '';
+        if (next && !next.you && !comp.ghost) return '';
+        if (comp.ghost || (next && !next.you)) {
+            const yourTurnAhead = comp.order.slice(comp.index).some(j => j.you);
+            return `ON THE BENCH: ${comp.ghost?.jumper.name ?? next?.name} (${comp.ghost?.jumper.nation ?? next?.nation})${yourTurnAhead ? '\nENTER: SKIP TO YOUR TURN' : '\nENTER: SKIP TO THE END OF THE ROUND'}`;
+        }
+        return '';
+    }
+
+    private nextRound() {
+        const comp = this.comp!;
+        if (comp.round === 0) {
+            comp.round = 1;
+            // the final round: the leader jumps last
+            comp.order = this.standings().reverse();
+            comp.index = 0;
+            comp.wait = 2.5;
+            showTrick('FINAL ROUND · THE LEADER JUMPS LAST', 3);
+            this.drawBoard();
+            return;
+        }
+        // the end: the podium and the prize money
+        const ranked = this.standings();
+        const place = ranked.findIndex(j => j.you) + 1;
+        const you = ranked[place - 1];
+        const prize = PRIZES[place - 1];
+        const placeText = ['1ST', '2ND', '3RD'][place - 1] ?? `${place}TH`;
+        if (prize) earn(prize[0], prize[1], `SKI JUMPING · ${placeText} PLACE · ${this.total(you).toFixed(1)} PTS`);
+        else earn(0, 60, `SKI JUMPING · ${placeText} PLACE`);
+        showTrick(place === 1 ? 'YOU WON THE SKI JUMPING!' : `YOU FINISHED ${placeText}`, 5);
+        this.fans?.cheerFinish();
+        comp.over = 14;
+        this.drawBoard();
+    }
+
+    private endCompetition(message: string) {
+        if (this.comp?.ghost) this.comp.ghost.phase = 'gone';
+        if (this.person) this.person.root.enabled = false;
+        this.comp = null;
+        this.panel.style.display = 'none';
+        if (message) showTrick(message, 2.5);
+        this.drawBoard();
+    }
+
+    // A rival's jump: worked out at once (skipping), or flown for real on
+    // the hill (shown: down the in-run, through the air, into the out-run)
+    private rivalJump(jumper: Jumper, shown = false): Ghost {
+        const speed = jumper.speed + (Math.random() - 0.5) * 0.4;
+        const pop = jumper.pop * (0.85 + Math.random() * 0.3);
+        const lift = jumper.lift * (0.98 + Math.random() * 0.04);
+        const a = TABLE_ANGLE * RAD;
+        const air: Flight2D = { s: 0, y: 0, vh: speed * Math.cos(a) + pop * Math.sin(a), vv: -speed * Math.sin(a) + pop * Math.cos(a) };
+        const ghost: Ghost = { jumper, phase: shown ? 'inrun' : 'air', s: -this.inrunLength + 1.2, v: speed, air, lift, result: null, time: 0 };
+        if (!shown) {
+            while (!this.airStep(ghost, 1 / 60)) { /* (fly on) */ }
+        }
+        return ghost;
+    }
+
+    // One step of a rival's flight; true when they touch down (and the result is in)
+    private airStep(g: Ghost, dt: number): boolean {
+        const f = g.air;
+        const v = Math.hypot(f.vh, f.vv);
+        f.vh += (-PLAYER_AIR_DRAG * f.vh * f.vh + v * (-JUMP_LIFT * g.lift * f.vv - JUMP_DRAG * f.vh)) * dt;
+        f.vv += (-9.81 + v * (JUMP_LIFT * g.lift * f.vh - JUMP_DRAG * f.vv)) * dt;
+        f.s += f.vh * dt;
+        f.y += f.vv * dt;
+        if (f.s < 0.5 || f.y > this.hillAt(f.s)) return false;
+        f.y = this.hillAt(f.s);
+        const distance = Math.round(this.arcAt(f.s) * 2) / 2;
+        const slope = -(this.hillAt(f.s + 1) - this.hillAt(f.s - 1)) / 2;
+        const impact = (f.vh * slope + f.vv) / Math.hypot(1, slope);
+        const fell = Math.random() < 0.02 || (f.s > this.hsS * 1.05 && Math.random() < 0.5);
+        const base = fell ? 9 : 18.6 * g.jumper.steady + 0.9 - Math.max(0, Math.min(4, (-impact - 2.5) * 0.7));
+        g.result = this.score(distance, base, fell);
+        g.v = Math.hypot(f.vh, f.vv) * 0.9;
+        return true;
+    }
+
+    // The rival on the hill, frame by frame
+    private updateGhost(g: Ghost, dt: number) {
+        const comp = this.comp!;
+        if (!this.person && this.makePerson) this.person = this.makePerson();
+        g.time += dt;
+        let s = g.s, y = 0, pitch = 0;
+        if (g.phase === 'inrun') {
+            // gathering speed down the in-run (a little friction and air)
+            const bench = this.inrunAt(-this.inrunLength + 1.2);
+            const drop = Math.max(0, bench - this.inrunAt(Math.min(0, g.s)));
+            const v = Math.max(1.5, g.air.vh * Math.sqrt(drop / Math.max(1, bench)));
+            const slope = (this.inrunAt(g.s - 0.5) - this.inrunAt(g.s + 0.5));
+            g.s += v / Math.hypot(1, slope) * dt;
+            s = g.s;
+            y = this.ey + this.inrunAt(Math.min(0, s));
+            pitch = Math.atan(slope) * 180 / Math.PI;
+            if (g.s >= 0) g.phase = 'air';
+        } else if (g.phase === 'air') {
+            if (this.airStep(g, dt)) {
+                g.phase = 'out';
+                g.jumper.rounds[comp.round] = g.result;
+                this.fans?.cheerFinish();
+                const r = g.result!;
+                showTrick(`${g.jumper.name} (${g.jumper.nation}) · ${r.distance.toFixed(1)} M · ${r.points.toFixed(1)} PTS${r.fell ? ' · FALL' : ''}`, 3);
+                this.drawBoard();
+                g.s = g.air.s;
+            }
+            s = g.air.s;
+            y = this.ey + g.air.y;
+            // (stretched out over the skis, along the flight)
+            pitch = Math.atan2(-g.air.vv, g.air.vh) * 180 / Math.PI + 30;
+        } else if (g.phase === 'out') {
+            // braking to a stop in the out-run (or sliding, after a fall)
+            g.v = Math.max(0, g.v - (g.result?.fell ? 6 : 4.5) * dt);
+            g.s += g.v * dt;
+            s = g.s;
+            y = this.ey + this.hillAt(s);
+            pitch = Math.atan(-(this.hillAt(s + 0.5) - this.hillAt(s - 0.5))) * 180 / Math.PI;
+            if (g.v < 0.5 || s > this.end + BLEND - 5) g.phase = 'gone';
+        }
+        const person = this.person;
+        if (!person) return;
+        person.root.enabled = g.phase !== 'gone';
+        if (g.phase === 'gone') return;
+        const [x, z] = this.at(s, 0);
+        const ground = this.ground.surfaceHeight(x, z);
+        person.root.setPosition(x, g.phase === 'air' ? Math.max(y, ground) : ground, z);
+        this.yaw.setFromEulerAngles(0, this.heading, 0);
+        this.tilt.setFromEulerAngles(g.phase === 'out' && g.result?.fell ? 0 : pitch, 0, g.phase === 'out' && g.result?.fell ? 80 : 0);
+        person.root.setRotation(this.yaw.mul(this.tilt));
+    }
+
+    // The standings, top right
+    private showPanel() {
+        const comp = this.comp;
+        if (!comp) return;
+        const ranked = this.standings();
+        const rows = ranked.map((j, i) => {
+            const last = j.rounds[comp.round] ?? j.rounds[0];
+            return `<div class="jump-row${j.you ? ' you' : ''}"><span>${i + 1}</span><span>${j.name}${j.nation ? ` <i>${j.nation}</i>` : ''}</span><span>${last ? `${last.distance.toFixed(1)} m` : ''}</span><b>${this.total(j).toFixed(1)}</b></div>`;
+        }).join('');
+        const title = comp.over > 0 ? 'FINAL RESULT' : `ROUND ${comp.round + 1} OF 2 · JUMPER ${Math.min(comp.index + 1, comp.order.length)}/${comp.order.length}`;
+        const html = `<div class="jump-title">SKI JUMPING · SUNNEGGA</div><div class="jump-sub">${title} · K ${this.k}</div>${rows}`;
+        if (html !== comp.shown) {
+            comp.shown = html;
+            this.panel.innerHTML = html;
+        }
+        this.panel.style.display = 'block';
+    }
+
     // Touched down: how far, how well
     private landed(s: number, t: number) {
         if (s < 1 || Math.abs(t) > this.half(Math.max(0, s)) + 12) return;       // (not on the landing hill)
@@ -896,15 +1287,14 @@ export class ResortSkiJump {
         // how hard (into the hill's surface)
         const slope = -(this.hillAt(s + 1) - this.hillAt(s - 1)) / 2;
         const impact = (this.lastFlight.vh * slope + this.lastFlight.vv) / Math.hypot(1, slope);
-        const meter = this.k >= 100 ? 1.8 : this.k >= 80 ? 2.0 : this.k >= 70 ? 2.2 : 2.4;
         let base = fell ? 9 : 19 - Math.max(0, Math.min(5, (-impact - 2.5) * 0.7));
         if (player.landedRotation % 360 !== 0) base -= 6;                 // (landed backwards)
-        const style = [0, 1, 2, 3, 4].map(() => Math.max(0, Math.min(20, Math.round((base + (Math.random() - 0.5) * 1.4) * 2) / 2)));
-        const sorted = style.slice().sort((a, b) => a - b);
-        const stylePoints = sorted[1] + sorted[2] + sorted[3];
-        const points = Math.max(0, Math.round((60 + (distance - this.k) * meter + stylePoints) * 10) / 10);
-        const result: JumpResult = { distance, points, style, fell };
+        const result = this.score(distance, base, fell);
+        const points = result.points;
         this.results.push(result);
+        // your jump in the competition
+        const comp = this.comp;
+        if (comp && comp.yourTurn) this.recordYou(result);
         this.jumps++;
         let record = '';
         if (!fell && (!this.best || distance > this.best.distance)) {

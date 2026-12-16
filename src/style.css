@@ -1701,3 +1701,25 @@ body.piste-map-open .now-playing {
     font-weight: 900;
     letter-spacing: 5px;
 }
+
+/* ---------- SKI JUMPING: the competition's standings (top right) ---------- */
+.jump-standings {
+    position: absolute;
+    top: 150px;
+    right: 24px;
+    width: 300px;
+    display: none;
+    padding: 10px 12px;
+    background: rgba(12, 20, 30, 0.66);
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    pointer-events: none;
+}
+.jump-title { font-size: 12px; font-weight: 800; letter-spacing: 3px; color: #f5bd35; }
+.jump-sub { margin: 2px 0 8px; font-size: 10px; letter-spacing: 2px; opacity: 0.8; }
+.jump-row { display: grid; grid-template-columns: 20px 1fr 62px 52px; gap: 4px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+.jump-row i { font-style: normal; opacity: 0.6; font-size: 10px; }
+.jump-row span:nth-child(3), .jump-row b { text-align: right; }
+.jump-row.you { color: #ffd23c; }
