@@ -243,6 +243,7 @@ export function createResortWorld(slug: string): World {
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot());
             rescue = new AvalancheRescue(ground, avalanche, macro);
+            jobs.setAvalanche(rescue, avalanche);
             map.setJob(() => rescue.mapTarget() ?? jobs.mapTarget() ?? heli.mapTarget());
             restaurants = new ResortRestaurants(ground, village.places);
             // (the Hörnli hut: where the climb up the Matterhorn starts)

@@ -6,7 +6,10 @@ import { showTrick } from '../hud';
 import { career, earn, levelOf } from '../career';
 import { registerJobs, type JobOffer } from '../jobs';
 import { pointOnLine, type Line, type Person, type ResortSkiers } from './resortSkiers.ts';
-import { Akja, closureAt, crossedSkis } from './skiPatrol.ts';
+import { Akja, closureAt, crossedSkis, rescuePoint } from './skiPatrol.ts';
+import { handPoint } from '../skier';
+import type { AvalancheRescue } from './avalancheRescue.ts';
+import type { ResortAvalanche } from './resortAvalanche.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Place } from './villageData.ts';
 import type { Point } from './types.ts';
@@ -41,6 +44,8 @@ const CHECK_REACH = 6;              // metres beyond the piste's half-width
 const CASUALTY_REACH = 7;           // metres from the injured skier to load them
 const LOAD_TIME = 2.5;              // seconds to load them into the akja
 const TOW_SPEED = 12;               // m/s: the most you can tow the akja at (~43 km/h)
+const EMPTY_SPEED = 15;             // m/s: ...when it's empty (~54 km/h)
+const FETCH_REACH = 8;              // metres from the akja to clip into it
 const HANDOVER_REACH = 30;          // metres from the bottom to hand them over
 const CLOSE_REACH = 14;             // metres from where the closure goes
 const CLOSED_CELL = 20;             // metres: the grid the closed pistes are kept in
@@ -63,7 +68,7 @@ const GOODS: Record<string, string[]> = {
     sports: ['a repaired pair of skis', 'a box of rental helmets']
 };
 
-type Kind = 'school' | 'patrol' | 'courier' | 'rescue' | 'closure';
+type Kind = 'school' | 'patrol' | 'courier' | 'rescue' | 'closure' | 'avalanche';
 
 interface Offer extends JobOffer {
     kind: Kind;
@@ -73,9 +78,10 @@ interface Offer extends JobOffer {
     par?: number;                   // courier: seconds for the quick bonus
     start: Point;
     at?: number;                    // rescue: metres down the line where they lie
+    slide?: Point;                  // avalanche: where the slab breaks
 }
 
-type Step = 'meet' | 'lead' | 'check' | 'pickup' | 'deliver' | 'reach' | 'load' | 'tow' | 'closeTop' | 'sweep' | 'closeBottom';
+type Step = 'meet' | 'lead' | 'check' | 'pickup' | 'deliver' | 'fetch' | 'search' | 'reach' | 'load' | 'tow' | 'closeTop' | 'sweep' | 'closeBottom';
 
 interface Job {
     offer: Offer;
@@ -95,6 +101,8 @@ interface Job {
     // ski patrol
     casualty: Person | null;
     skis: pc.Entity | null;
+    post: pc.Entity | null;         // the rescue point the akja waits at
+    from: { x: number; z: number; heading: number } | null;    // (loading: where the patient was)
     comfort: number;                // the patient's ride, 100 = smooth
     wasAir: boolean;
     wasCrashed: boolean;
@@ -123,6 +131,14 @@ export class ResortJobs {
     // squares they cover (the resort's skiers keep off them)
     private readonly closures: { id: number; entities: pc.Entity[] }[] = [];
     private readonly closedCells = new Set<string>();
+    // the avalanche call-outs (the search itself: avalancheRescue.ts)
+    private rescueTeam: AvalancheRescue | null = null;
+    private slides: ResortAvalanche | null = null;
+
+    setAvalanche(rescue: AvalancheRescue, avalanche: ResortAvalanche) {
+        this.rescueTeam = rescue;
+        this.slides = avalanche;
+    }
 
     constructor(ground: ResortGround, skiers: ResortSkiers, places: Place[], middle: Point) {
         this.ground = ground;
@@ -170,7 +186,7 @@ export class ResortJobs {
             if (event.key.toLowerCase() === 'j' && !event.repeat && !isMenuOpen()) this.open = true;
             if (event.key === 'Enter' && !event.repeat && !isMenuOpen()) this.enter = true;
         });
-        this.akja = new Akja(ground);
+        this.akja = new Akja(ground, handPoint);
         console.log(`ALPINE: jobs: ${this.pickups.length} places to pick up from, ${this.huts.length} mountain restaurants to deliver to`);
     }
 
@@ -228,15 +244,37 @@ export class ResortJobs {
         const rescues = lines.filter(l => ['blue', 'red', 'black'].includes(l.shape.info.difficulty) && l.length > 500 && l.length < 2600);
         for (const line of near(rescues, l => { const p = topOf(l); return [p.x, p.z]; }, 1)) {
             const at = line.length * (0.3 + Math.random() * 0.35);
-            const p = pointOnLine(line.path, line.downhill > 0 ? at : line.length - at);
+            const top = topOf(line);
             const f = hard[line.shape.info.difficulty];
             const rest = line.length - at;
             offers.push({
-                id: `rescue ${line.shape.piste.id}`, kind: 'rescue', line, at, start: [p.x, p.z], metres: 0,
+                id: `rescue ${line.shape.piste.id}`, kind: 'rescue', line, at, start: [top.x, top.z], metres: 0,
                 title: `SKI PATROL · RESCUE · ${named(line)}`,
-                description: `A skier is hurt on ${named(line)} (${line.shape.info.difficulty}): look for their crossed skis. Load them into the akja (ENTER) and tow them down ${Math.round(rest)} m to the bottom, gently: no jumps, no falls, not too fast.`,
+                description: `A skier is hurt on ${named(line)} (${line.shape.info.difficulty}). Take the akja from the rescue point at the top (ENTER), ski it down to them (look for their crossed skis), load them in (ENTER) and take them down ${Math.round(rest)} m to the bottom, gently: no jumps, no falls, not too fast.`,
                 pay: round5((80 + rest * 0.1) * f), reputation: Math.round((60 + rest * 0.05) * f), level: levels[line.shape.info.difficulty]
             });
+        }
+        // ski patrol: an avalanche off the piste has buried a skier
+        const slides = this.slides;
+        if (slides && this.rescueTeam && !this.rescueTeam.active) {
+            const high = lines.filter(l => l.topHeight > 2400 && l.length > 300);
+            for (const line of near(high, l => { const p = topOf(l); return [p.x, p.z]; }, 3)) {
+                let found: Point | null = null;
+                for (let k = 0; k < 40 && !found; k++) {
+                    const p = pointOnLine(line.path, Math.random() * line.length);
+                    const side = Math.random() < 0.5 ? -1 : 1, off = p.half + 40 + Math.random() * 110;
+                    const x = p.x + p.dirZ * side * off, z = p.z - p.dirX * side * off;
+                    if (slides.slopeCanBreak(x, z)) found = [x, z];
+                }
+                if (!found) continue;
+                offers.push({
+                    id: `avalanche ${line.shape.piste.id}`, kind: 'avalanche', line, slide: found, start: found, metres: 0,
+                    title: `SKI PATROL · AVALANCHE · beside ${named(line)}`,
+                    description: `An avalanche has come down off the piste beside ${named(line)} and buried a skier. Get there fast with the patrol's transceiver: ski across the debris for the signal, follow the arrow and the distance, then skis off (F), probe (P) where it's smallest and dig (hold SPACE). In the first minutes nearly everyone survives.`,
+                    pay: 450, reputation: 300, level: 2
+                });
+                break;
+            }
         }
         // ski patrol: close a piste (wind, avalanche danger, the end of the day)
         const open = lines.filter(l => l.length > 400 && l.length < 2600 && !this.closures.some(c => c.id === l.shape.piste.id));
@@ -288,9 +326,24 @@ export class ResortJobs {
             offer, step: 'meet', target: { x: offer.start[0], z: offer.start[1] },
             kids: [], trail: [], trailLength: 0, classAt: 0, stars: 3, tooFast: 0,
             checks: [], clock: 0,
-            casualty: null, skis: null, comfort: 100, wasAir: false, wasCrashed: false
+            casualty: null, skis: null, post: null, from: null, comfort: 100, wasAir: false, wasCrashed: false
         };
-        if (offer.kind === 'rescue') job.step = 'reach';
+        if (offer.kind === 'rescue') {
+            // the akja waits at the rescue point by the top of the piste
+            job.step = 'fetch';
+            const line = offer.line!;
+            const top = pointOnLine(line.path, line.downhill > 0 ? 25 : line.length - 25);
+            const px = top.dirZ, pz = -top.dirX;
+            const side = top.half + 3;
+            const heading = Math.atan2(top.dirX * line.downhill, top.dirZ * line.downhill) * 180 / Math.PI;
+            job.post = rescuePoint(this.ground, top.x + px * (side + 1.2), top.z + pz * (side + 1.2));
+            this.akja.park(top.x + px * side, top.z + pz * side, heading);
+            job.target = { x: top.x + px * side, z: top.z + pz * side };
+        }
+        if (offer.kind === 'avalanche') {
+            if (!this.rescueTeam?.callOut(offer.slide![0], offer.slide![1])) return 'That avalanche call-out has been taken over.';
+            job.step = 'search';
+        }
         if (offer.kind === 'closure') job.step = 'closeTop';
         if (offer.kind === 'patrol') {
             job.step = 'check';
@@ -336,6 +389,7 @@ export class ResortJobs {
         else if (job.offer.kind === 'patrol') this.patrol(job);
         else if (job.offer.kind === 'rescue') this.rescue(job, dt, enter);
         else if (job.offer.kind === 'closure') this.closure(job, enter);
+        else if (job.offer.kind === 'avalanche') this.avalancheSearch(job);
         else this.courier(job, dt);
         if (this.job !== job) return;
         this.showBeacon(job);
@@ -524,51 +578,81 @@ export class ResortJobs {
         const bottom = down(line.length);
         const toPlayer = (x: number, z: number) => Math.hypot(x - player.x, z - player.z);
         const heading = Math.atan2(spot.dirX * line.downhill, spot.dirZ * line.downhill) * 180 / Math.PI;
+        const onLift = player.riding || player.onCarpet || player.towed >= 0;
 
-        if (job.step === 'reach' || job.step === 'load') {
-            job.target = { x: spot.x, z: spot.z };
-            const d = toPlayer(spot.x, spot.z);
-            // there when you're near: lying in the snow, their skis crossed above them
-            if (d < 500 && !job.casualty) {
-                const p = this.skiers.makeAdult(11);
-                const px = spot.dirZ, pz = -spot.dirX;
-                const side = spot.half * 0.3;
-                p.snap(spot.x + px * side, spot.z + pz * side, heading + 70);
-                p.knock(0, 0);
-                p.down = 1e9;
-                p.root.enabled = true;
-                job.casualty = p;
-                const up = -2.5;
-                job.skis = crossedSkis(this.ground, spot.x + px * side + spot.dirX * line.downhill * up, spot.z + pz * side + spot.dirZ * line.downhill * up, heading + 180);
-            }
-            job.casualty?.place(this.ground, dt);
-            if (job.step === 'reach' && job.casualty && toPlayer(job.casualty.x, job.casualty.z) < CASUALTY_REACH && player.speed < 2 && !player.riding && enter) {
-                job.step = 'load';
-                job.clock = 0;
-                showTrick('LOADING THE PATIENT INTO THE AKJA…', LOAD_TIME);
-            }
-            if (job.step === 'load') {
-                job.clock += dt;
-                player.speed = 0;
-                if (job.clock >= LOAD_TIME) {
-                    job.step = 'tow';
-                    job.skis?.destroy();
-                    job.skis = null;
-                    this.akja.attach(job.casualty);
-                    job.wasAir = player.airborne;
-                    job.wasCrashed = player.crashTimer > 0;
-                    showTrick('TOW THEM DOWN, GENTLY', 2.5);
-                }
+        // 1. at the rescue point: clip into the akja's handles
+        if (job.step === 'fetch') {
+            if (toPlayer(job.target.x, job.target.z) < FETCH_REACH && player.speed < 2 && !onLift && enter) {
+                if (player.onFoot) { showTrick('PUT YOUR SKIS ON FIRST (F)', 2); return; }
+                this.akja.hitch();
+                job.step = 'reach';
+                showTrick('AKJA ON · SKI IT DOWN TO THE PATIENT', 2.5);
             }
             return;
         }
 
-        // towing the akja down
-        job.target = { x: bottom.x, z: bottom.z };
-        if (player.riding || player.onCarpet || player.towed >= 0) {
+        // the akja can't go on a lift (from here on you have it)
+        if (onLift) {
             this.end('THE AKJA CAN\'T GO ON A LIFT · JOB FAILED');
             return;
         }
+
+        // there when you're near: lying in the snow, their skis crossed above them
+        if (!job.casualty && toPlayer(spot.x, spot.z) < 500) {
+            const p = this.skiers.makeAdult(11);
+            const px = spot.dirZ, pz = -spot.dirX;
+            const side = spot.half * 0.3;
+            p.snap(spot.x + px * side, spot.z + pz * side, heading + 70);
+            p.knock(0, 0);
+            p.down = 1e9;
+            p.root.enabled = true;
+            job.casualty = p;
+            const up = -2.5;
+            job.skis = crossedSkis(this.ground, spot.x + px * side + spot.dirX * line.downhill * up, spot.z + pz * side + spot.dirZ * line.downhill * up, heading + 180);
+        }
+
+        // 2. ski the empty akja down to them
+        if (job.step === 'reach') {
+            job.target = { x: spot.x, z: spot.z };
+            if (!player.onFoot) player.speed = Math.min(player.speed, EMPTY_SPEED);
+            job.casualty?.place(this.ground, dt);
+            if (job.casualty && toPlayer(job.casualty.x, job.casualty.z) < CASUALTY_REACH && player.speed < 2 && enter) {
+                job.step = 'load';
+                job.clock = 0;
+                job.from = { x: job.casualty.x, z: job.casualty.z, heading: job.casualty.heading };
+                showTrick('LOADING THE PATIENT INTO THE AKJA…', LOAD_TIME);
+            }
+            return;
+        }
+
+        // 3. loading: lifted across into the akja and strapped in
+        if (job.step === 'load') {
+            job.clock += dt;
+            player.speed = 0;
+            const c = job.casualty!, from = job.from!, to = this.akja.middle();
+            const k = Math.min(1, Math.max(0, (job.clock / LOAD_TIME - 0.15) / 0.6));
+            const e = k * k * (3 - 2 * k);
+            const turn = ((to.heading + 180 - from.heading) % 360 + 540) % 360 - 180;
+            c.snap(from.x + (to.x - from.x) * e, from.z + (to.z - from.z) * e, from.heading + turn * e);
+            c.place(this.ground, dt);
+            // (carried: lifted off the snow on the way)
+            const p = c.root.getPosition();
+            c.root.setPosition(p.x, p.y + Math.sin(Math.PI * e) * 0.5 + e * 0.15, p.z);
+            if (job.clock >= LOAD_TIME) {
+                job.step = 'tow';
+                c.root.enabled = false;
+                this.akja.setPatient(true);
+                job.skis?.destroy();
+                job.skis = null;
+                job.wasAir = player.airborne;
+                job.wasCrashed = player.crashTimer > 0;
+                showTrick('STRAPPED IN · TAKE THEM DOWN, GENTLY', 2.5);
+            }
+            return;
+        }
+
+        // 4. towing them down
+        job.target = { x: bottom.x, z: bottom.z };
         if (!player.onFoot) player.speed = Math.min(player.speed, TOW_SPEED);
         const air = player.airborne && player.heightAboveGround > 0.5;
         if (air && !job.wasAir) this.hurt(job, 15, 'CAREFUL! THE PATIENT FELT THAT JUMP');
@@ -577,11 +661,24 @@ export class ResortJobs {
         if (crashed && !job.wasCrashed) this.hurt(job, 30, 'YOU FELL WITH THE AKJA!');
         job.wasCrashed = crashed;
         if (!this.job) return;
-        this.akja.update();
         if (toPlayer(bottom.x, bottom.z) < HANDOVER_REACH && player.speed < 3) {
             const share = job.comfort >= 80 ? 1 : job.comfort >= 50 ? 0.75 : 0.5;
             this.complete(job, share, `PATIENT HANDED OVER · ${this.hearts(job)}`);
         }
+    }
+
+    // ---------- SKI PATROL: AVALANCHE CALL-OUT ----------
+    // (the search itself, with its own hints: avalancheRescue.ts)
+
+    private avalancheSearch(job: Job) {
+        const team = this.rescueTeam!;
+        const where = team.mapTarget();
+        if (where) job.target = { x: where.x, z: where.z };
+        const outcome = team.outcome;
+        if (!outcome) return;
+        if (outcome === 'handed') { this.end('AIR ZERMATT TOOK OVER THE SEARCH · JOB FAILED'); return; }
+        const share = outcome === 'well' ? 1 : outcome === 'cold' ? 0.6 : 0.3;
+        this.complete(job, share, outcome === 'well' ? 'FOUND ALIVE AND WELL' : outcome === 'cold' ? 'FOUND ALIVE' : 'DUG OUT');
     }
 
     private hurt(job: Job, amount: number, message: string) {
@@ -715,9 +812,10 @@ export class ResortJobs {
             this.leaving = { kids: job.kids, time: 12 };
         }
         // (the injured skier: handed over, or someone else's job now)
-        this.akja.detach();
+        this.akja.hide();
         job.casualty?.remove();
         job.skis?.destroy();
+        job.post?.destroy();
         this.job = null;
         this.beacon.enabled = false;
         this.setHud('');
@@ -750,6 +848,10 @@ export class ResortJobs {
             case 'check': return `Ski ${o.line!.shape.info.name || 'the piste'}: checkpoint ${job.checks.filter(c => c.done).length + 1} of ${job.checks.length}`;
             case 'pickup': return `Pick up the delivery at ${o.from!.name}`;
             case 'deliver': return `Deliver to ${o.to!.name}`;
+            case 'fetch': return Math.hypot(job.target.x - player.x, job.target.z - player.z) < FETCH_REACH
+                ? (player.speed < 2 ? 'ENTER: clip into the akja\'s handles' : 'Stop by the akja')
+                : `Get the akja from the rescue point at the top of ${o.line!.shape.info.name || 'the piste'}`;
+            case 'search': return 'Find the buried skier: transceiver, probe (P), dig (SPACE)';
             case 'reach': return job.casualty && Math.hypot(job.casualty.x - player.x, job.casualty.z - player.z) < CASUALTY_REACH
                 ? (player.speed < 2 ? 'ENTER: load the patient into the akja' : 'Stop beside the patient')
                 : `Find the injured skier on ${o.line!.shape.info.name || 'the piste'} (crossed skis)`;

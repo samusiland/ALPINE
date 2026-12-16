@@ -3,14 +3,15 @@ import { app } from '../engine';
 import { MeshBuilder, type RGB } from '../meshBuilder';
 import { player } from '../player';
 import { canvasTexture } from '../liftTextures';
-import type { Person } from './resortSkiers.ts';
 import type { ResortGround } from './resortGround.ts';
 
 // --------------------------------------------------
 // THE SKI PATROL'S GEAR (the jobs themselves: resortJobs.ts)
-//   AKJA         the orange rescue sled: a boat-shaped shell the injured
-//                skier lies in, wrapped up, towed by the patroller
-//                skiing in front between its two long handles
+//   AKJA         the orange rescue sled, waiting at a rescue point at
+//                the top of the piste: the patroller clips into its two
+//                handles and skis it down to the injured skier, loads
+//                them in and takes them down
+//   RESCUE POINT the pole with the red sign and white cross
 //   CASUALTY     someone hurt on the piste, lying in the snow, their
 //                skis stuck upright in a cross above them (the signal
 //                every skier knows: help needed here)
@@ -21,10 +22,7 @@ import type { ResortGround } from './resortGround.ts';
 const ORANGE: RGB = [226, 74, 24];
 const DARK: RGB = [34, 36, 40];
 const STEEL: RGB = [170, 174, 180];
-const BLANKET: RGB = [196, 40, 36];
 const SKI: RGB = [235, 190, 30];
-
-const SLED_BEHIND = 3.1;            // metres from you to the sled's middle
 
 function material(): pc.StandardMaterial {
     const m = new pc.StandardMaterial();
@@ -47,120 +45,274 @@ function entity(name: string, b: MeshBuilder, mat = plain()): pc.Entity {
 }
 
 // ---------- THE AKJA ----------
+// A real one (like the ones the Swiss patrols use): a long orange
+// fibreglass shell with a flat bottom and a raised bow, a black rubber
+// rim, aluminium grab rails along the sides, two steel runners under it.
+// The patroller skis in front, between two rigid aluminium handles
+// hinged at the bow, a hand on each: the sled is pulled like a trailer,
+// swinging in behind round the turns.
+
+const SLED_LENGTH = 2.3;
+const HANDLE_REACH = 1.55;          // metres (level) from your hands to the bow hinges
+const HINGE_U = 0.8;                // where along the shell (0 stern .. 1 bow) the handles hinge
+
+const SHELL: RGB = [232, 82, 22];
+const RUBBER: RGB = [26, 26, 28];
+const ALU: RGB = [190, 194, 200];
+const PAD: RGB = [64, 76, 96];
+const BAG: RGB = [214, 60, 30];
+const STRAP: RGB = [22, 24, 30];
+const HELMET: RGB = [236, 236, 238];
+const SKIN: RGB = [214, 168, 140];
+
+// The shell's shape along its length u (0 stern .. 1 bow)
+function shellWidth(u: number): number {
+    const a = Math.abs(2 * u - 1);
+    return 0.31 * Math.sqrt(Math.max(0, 1 - Math.pow(a, u > 0.5 ? 3.2 : 9)));
+}
+function shellBottom(u: number): number {
+    return u > 0.68 ? 0.36 * ((u - 0.68) / 0.32) ** 2 : u < 0.06 ? 0.07 * (1 - u / 0.06) ** 2 : 0;
+}
+function shellRim(u: number): number {
+    return 0.31 + (u > 0.75 ? 0.12 * ((u - 0.75) / 0.25) ** 2 : 0);
+}
+const along = (u: number) => (u - 0.5) * SLED_LENGTH;
+
+function buildShell(b: MeshBuilder) {
+    // the hull: cross-sections from the rim down round the flat bottom
+    const rows = 28, cols = 16;
+    b.addSurface(rows, cols, (r, c) => {
+        const u = r / rows, a = Math.PI * c / cols;
+        const w = shellWidth(u), bottom = shellBottom(u), rim = shellRim(u);
+        const cx = Math.cos(a), sy = Math.sin(a);
+        return [Math.sign(cx) * Math.pow(Math.abs(cx), 0.55) * w, rim - (rim - bottom) * Math.pow(sy, 0.3), along(u)];
+    }, { color: (_r, c) => (c === 0 || c === cols ? [200, 70, 20] : SHELL) });
+    // the rubber rim, all the way round
+    const rim: [number, number, number][] = [];
+    for (let i = 0; i <= 30; i++) { const u = i / 30; rim.push([shellWidth(u), shellRim(u), along(u)]); }
+    for (let i = 30; i >= 0; i--) { const u = i / 30; rim.push([-shellWidth(u), shellRim(u), along(u)]); }
+    b.addTube(rim, 0.022, 6, RUBBER, true);
+    // the grab rails on their brackets, and the runners under the bottom
+    for (const side of [-1, 1]) {
+        const rail: [number, number, number][] = [];
+        for (let i = 0; i <= 12; i++) {
+            const u = 0.14 + 0.62 * i / 12;
+            rail.push([side * (shellWidth(u) + 0.05), shellRim(u) - 0.07, along(u)]);
+        }
+        b.addTube(rail, 0.013, 6, ALU);
+        for (const u of [0.14, 0.45, 0.76]) {
+            b.addBeam([side * (shellWidth(u) + 0.05), shellRim(u) - 0.07, along(u)], [side * (shellWidth(u) - 0.005), shellRim(u) - 0.07, along(u)], 0.012, ALU, 6);
+        }
+        const runner: [number, number, number][] = [];
+        for (let i = 0; i <= 12; i++) {
+            const u = 0.08 + 0.66 * i / 12;
+            runner.push([side * 0.12, shellBottom(u) - 0.008, along(u)]);
+        }
+        b.addTube(runner, 0.011, 6, ALU);
+        // the hinge brackets the handles clip into
+        const u = HINGE_U;
+        b.addRoundedBox([side * (shellWidth(u) + 0.03), shellRim(u) - 0.02, along(u)], [0.06, 0.08, 0.12], 0.3, ALU);
+    }
+    // the foam pad on the bottom
+    b.addRoundedBox([0, 0.045, along(0.42)], [0.4, 0.05, 1.5], 0.4, PAD);
+}
+
+// The patient, wrapped up: the vacuum mattress and rescue bag, strapped
+// in, the helmeted head at the front (towards you)
+function buildPatient(b: MeshBuilder) {
+    b.addRoundedBox([0, 0.2, along(0.4)], [0.48, 0.26, 1.62], 0.55, BAG);
+    b.addRoundedBox([0, 0.33, along(0.38)], [0.36, 0.08, 1.3], 0.6, [190, 48, 26]);
+    for (const u of [0.18, 0.4, 0.6]) {
+        b.addRoundedBox([0, 0.345, along(u)], [0.53, 0.03, 0.06], 0.4, STRAP);
+        b.addRoundedBox([0, 0.37, along(u)], [0.06, 0.02, 0.07], 0.3, ALU);
+    }
+    const head = along(0.79);
+    b.addEllipsoid([0, 0.27, head], [0.12, 0.13, 0.14], { sides: 14, stacks: 8, color: HELMET });
+    b.addEllipsoid([0, 0.3, head - 0.12], [0.085, 0.07, 0.04], { sides: 10, stacks: 6, color: SKIN });
+    b.addRoundedBox([0, 0.32, head - 0.14], [0.17, 0.045, 0.02], 0.5, [20, 30, 50]);
+}
+
+const hingeLocal = (side: number) => new pc.Vec3(side * (shellWidth(HINGE_U) + 0.03), shellRim(HINGE_U) - 0.02, along(HINGE_U));
 
 export class Akja {
     private readonly ground: ResortGround;
     private readonly sled: pc.Entity;
+    private readonly patient: pc.Entity;
     private readonly bars: pc.Entity[] = [];
-    private x = 0; private z = 0; private heading = 0;
-    private readonly yaw = new pc.Quat();
-    private readonly tilt = new pc.Quat();
-    private readonly up = new pc.Vec3();
+    private hitched = false;
+    // the bow hinge and the stern (the trailer's two ends), on the map
+    private bx = 0; private bz = 0;
+    private tx = 0; private tz = 0;
+    private readonly hands = [new pc.Vec3(), new pc.Vec3()];
+    private readonly hinge = new pc.Vec3();
+    private readonly dir = new pc.Vec3();
+    private readonly q = new pc.Quat();
+    private readonly q2 = new pc.Quat();
+    private readonly axis = new pc.Vec3();
+    private readonly handPoint: (side: number, out: pc.Vec3) => pc.Vec3;
 
-    constructor(ground: ResortGround) {
+    constructor(ground: ResortGround, handPoint: (side: number, out: pc.Vec3) => pc.Vec3) {
         this.ground = ground;
-        const b = new MeshBuilder();
-        // the shell: a long open boat, its bow (forwards, +z) curving up
-        const rows = 16, cols = 12, length = 2.5;
-        b.addSurface(rows, cols, (r, c) => {
-            const u = r / rows, a = Math.PI * c / cols;
-            const w = 0.36 * Math.pow(Math.sin(Math.PI * Math.min(0.98, Math.max(0.02, u))), 0.35);
-            const d = 0.3 * Math.pow(Math.sin(Math.PI * Math.min(0.98, Math.max(0.02, u))), 0.25);
-            const bow = 0.28 * Math.max(0, (u - 0.78) / 0.22) ** 2;
-            return [Math.cos(a) * w, 0.32 - Math.sin(a) * d + bow, (u - 0.5) * length];
-        }, { color: () => ORANGE });
-        // its rim, and the wrapped-up patient's blanket and head
-        const rim: [number, number, number][] = [];
-        for (let i = 0; i <= 24; i++) {
-            const u = i / 24, w = 0.36 * Math.pow(Math.sin(Math.PI * Math.min(0.98, Math.max(0.02, u))), 0.35);
-            rim.push([w, 0.33 + 0.28 * Math.max(0, (u - 0.78) / 0.22) ** 2, (u - 0.5) * length]);
-        }
-        b.addTube(rim, 0.025, 6, DARK);
-        b.addTube(rim.map(([x, y, z]) => [-x, y, z]), 0.025, 6, DARK);
-        b.addRoundedBox([0, 0.3, -0.15], [0.5, 0.26, 1.7], 0.5, BLANKET);
-        b.addEllipsoid([0, 0.34, 0.82], [0.12, 0.12, 0.13], { sides: 10, stacks: 6, color: [60, 60, 66] });
-        // the straps over the blanket
-        for (const z of [-0.6, 0, 0.5]) b.addRoundedBox([0, 0.44, z], [0.56, 0.03, 0.07], 0.3, DARK);
-        this.sled = entity('Akja', b);
+        this.handPoint = handPoint;
+        const shell = new MeshBuilder();
+        buildShell(shell);
+        this.sled = entity('Akja', shell);
+        const patient = new MeshBuilder();
+        buildPatient(patient);
+        this.patient = new pc.Entity('Akja patient');
+        this.patient.addComponent('render', { meshInstances: [new pc.MeshInstance(patient.toMesh(app.graphicsDevice), plain())], castShadows: true, receiveShadows: true });
+        this.sled.addChild(this.patient);
+        this.patient.enabled = false;
         this.sled.enabled = false;
-        // the two long handles, from the bow to your hands
+        // the handles: aluminium tubes with a black grip at your end
+        const metal = new pc.StandardMaterial();
+        metal.diffuse = new pc.Color(0.72, 0.74, 0.77);
+        metal.metalness = 0.7;
+        metal.useMetalness = true;
+        metal.gloss = 0.65;
+        metal.update();
         for (let i = 0; i < 2; i++) {
             const bar = new pc.Entity('Akja handle');
             bar.addComponent('render', { type: 'cylinder', castShadows: true });
-            const m = new pc.StandardMaterial();
-            m.diffuse = new pc.Color(0.67, 0.68, 0.7);
-            m.metalness = 0.6;
-            m.useMetalness = true;
-            m.gloss = 0.6;
-            m.update();
-            bar.render!.meshInstances[0].material = m;
+            bar.render!.meshInstances[0].material = metal;
             bar.enabled = false;
             app.root.addChild(bar);
             this.bars.push(bar);
         }
+        // (moved after the skier has been drawn this frame, so the
+        // handles end exactly in the gloves)
+        app.on('prerender', () => { if (this.hitched) this.follow(); });
     }
 
-    // Loaded: the sled appears behind you (the patient is wrapped up in it)
-    attach(patient: Person | null) {
-        if (patient) patient.root.enabled = false;
-        const h = player.heading * Math.PI / 180;
-        this.x = player.x - Math.sin(h) * SLED_BEHIND;
-        this.z = player.z - Math.cos(h) * SLED_BEHIND;
-        this.heading = player.heading;
+    // Waiting at a rescue point, unhitched, the handles stowed inside
+    park(x: number, z: number, heading: number) {
+        const h = heading * Math.PI / 180;
+        const fx = Math.sin(h), fz = Math.cos(h);
+        const hz = along(HINGE_U);
+        this.bx = x + fx * hz; this.bz = z + fz * hz;
+        this.tx = this.bx - fx * (hz - along(0)); this.tz = this.bz - fz * (hz - along(0));
+        this.hitched = false;
+        player.akja = false;
+        this.sled.enabled = true;
+        for (const bar of this.bars) bar.enabled = false;
+        this.pose();
+    }
+
+    // Clip the handles in: it comes along behind you
+    hitch() {
+        this.hitched = true;
+        player.akja = true;
         this.sled.enabled = true;
         for (const bar of this.bars) bar.enabled = true;
-        this.update();
+        // (turned round to trail behind you, if it isn't already)
+        const h = player.heading * Math.PI / 180;
+        const fx = Math.sin(h), fz = Math.cos(h);
+        const sx = this.bx - this.tx, sz = this.bz - this.tz;
+        if (sx * fx + sz * fz < 0) {
+            const l = along(HINGE_U) - along(0);
+            this.bx = player.x - fx * HANDLE_REACH; this.bz = player.z - fz * HANDLE_REACH;
+            this.tx = this.bx - fx * l; this.tz = this.bz - fz * l;
+        }
+        this.follow();
     }
 
-    detach() {
+    hide() {
+        this.hitched = false;
+        player.akja = false;
         this.sled.enabled = false;
+        this.patient.enabled = false;
         for (const bar of this.bars) bar.enabled = false;
     }
 
-    get attached(): boolean {
-        return this.sled.enabled;
+    setPatient(on: boolean) {
+        this.patient.enabled = on;
     }
 
-    // Every frame: it follows you, sliding along where you went
-    update() {
-        if (!this.sled.enabled) return;
-        const dx = player.x - this.x, dz = player.z - this.z;
-        const d = Math.hypot(dx, dz);
-        if (d > 0.01) {
-            // (pulled along the handles: always SLED_BEHIND metres behind)
-            this.x = player.x - dx / d * SLED_BEHIND;
-            this.z = player.z - dz / d * SLED_BEHIND;
-            this.heading = Math.atan2(dx, dz) * 180 / Math.PI;
-        }
-        const g = this.ground;
-        const h = this.heading * Math.PI / 180, fx = Math.sin(h), fz = Math.cos(h);
-        const y = g.surfaceHeight(this.x, this.z) + g.drawnLift(this.x, this.z);
-        const front = g.surfaceHeight(this.x + fx, this.z + fz), back = g.surfaceHeight(this.x - fx, this.z - fz);
-        const pitch = -Math.atan2(front - back, 2) * 180 / Math.PI;
-        this.yaw.setFromEulerAngles(0, this.heading, 0);
-        this.tilt.setFromEulerAngles(pitch, 0, 0);
-        this.sled.setPosition(this.x, y, this.z);
-        this.sled.setRotation(this.yaw.mul(this.tilt));
-        // the handles: from the bow's corners to your hands
-        const px = Math.cos(h), pz = -Math.sin(h);
+    get attached(): boolean {
+        return this.hitched;
+    }
+
+    // Its middle and heading (where a patient goes in)
+    middle(): { x: number; z: number; heading: number } {
+        const l = Math.hypot(this.bx - this.tx, this.bz - this.tz) || 1;
+        const fx = (this.bx - this.tx) / l, fz = (this.bz - this.tz) / l;
+        const back = along(HINGE_U) - along(0.42);
+        return { x: this.bx - fx * back, z: this.bz - fz * back, heading: Math.atan2(fx, fz) * 180 / Math.PI };
+    }
+
+    // Pulled along: the hinges stay a handle's length behind your hands,
+    // and the stern follows the bow (a trailer, swinging in behind)
+    private follow() {
+        const [left, right] = this.hands;
+        this.handPoint(1, left);
+        this.handPoint(-1, right);
+        const hx = (left.x + right.x) / 2, hz = (left.z + right.z) / 2;
+        let dx = this.bx - hx, dz = this.bz - hz;
+        let d = Math.hypot(dx, dz);
+        if (d < 1e-3) { const h = player.heading * Math.PI / 180; dx = -Math.sin(h); dz = -Math.cos(h); d = 1; }
+        this.bx = hx + dx / d * HANDLE_REACH;
+        this.bz = hz + dz / d * HANDLE_REACH;
+        const l = along(HINGE_U) - along(0);
+        let sx = this.tx - this.bx, sz = this.tz - this.bz;
+        const sl = Math.hypot(sx, sz) || 1;
+        sx /= sl; sz /= sl;
+        this.tx = this.bx + sx * l;
+        this.tz = this.bz + sz * l;
+        this.pose();
+        // the handles: from each hinge to that hand
+        const world = this.sled.getWorldTransform();
         this.bars.forEach((bar, i) => {
-            const side = i ? 1 : -1;
-            const ax = this.x + fx * 1.15 + px * side * 0.3, az = this.z + fz * 1.15 + pz * side * 0.3;
-            const ay = g.surfaceHeight(ax, az) + 0.45;
-            const bx = player.x - fx * 0.15 + px * side * 0.32, bz = player.z - fz * 0.15 + pz * side * 0.32;
-            const by = player.y + 0.85;
-            const len = Math.hypot(bx - ax, by - ay, bz - az);
-            bar.setPosition((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
-            this.up.set(bx - ax, by - ay, bz - az).normalize();
+            const side = i ? -1 : 1;
+            world.transformPoint(hingeLocal(side), this.hinge);
+            const hand = this.hands[i];
+            this.dir.sub2(hand, this.hinge);
+            const len = this.dir.length();
+            this.dir.mulScalar(1 / (len || 1));
+            bar.setPosition((hand.x + this.hinge.x) / 2, (hand.y + this.hinge.y) / 2, (hand.z + this.hinge.z) / 2);
             // (a cylinder stands along +Y: turn +Y onto the handle)
-            const axis = new pc.Vec3(this.up.z, 0, -this.up.x);
-            const angle = Math.acos(Math.max(-1, Math.min(1, this.up.y))) * 180 / Math.PI;
-            const q = new pc.Quat();
-            if (axis.lengthSq() > 1e-8) q.setFromAxisAngle(axis.normalize(), angle);
-            bar.setRotation(q);
-            bar.setLocalScale(0.035, len, 0.035);
+            this.axis.set(this.dir.z, 0, -this.dir.x);
+            const angle = Math.acos(Math.max(-1, Math.min(1, this.dir.y))) * 180 / Math.PI;
+            if (this.axis.lengthSq() > 1e-8) this.q.setFromAxisAngle(this.axis.normalize(), angle);
+            else this.q.set(0, 0, 0, 1);
+            bar.setRotation(this.q);
+            bar.setLocalScale(0.032, len, 0.032);
         });
     }
+
+    // Sat on the snow: along the slope under it, and tipped with it
+    private pose() {
+        const g = this.ground;
+        const fx0 = this.bx - this.tx, fz0 = this.bz - this.tz;
+        const l = Math.hypot(fx0, fz0) || 1;
+        const fx = fx0 / l, fz = fz0 / l;
+        const back = along(HINGE_U);
+        const cx = this.bx - fx * back, cz = this.bz - fz * back;
+        const heading = Math.atan2(fx, fz) * 180 / Math.PI;
+        const front = g.surfaceHeight(cx + fx * 0.9, cz + fz * 0.9), rear = g.surfaceHeight(cx - fx * 0.9, cz - fz * 0.9);
+        const px = fz, pz = -fx;
+        const leftH = g.surfaceHeight(cx - px * 0.3, cz - pz * 0.3), rightH = g.surfaceHeight(cx + px * 0.3, cz + pz * 0.3);
+        const pitch = -Math.atan2(front - rear, 1.8) * 180 / Math.PI;
+        const roll = Math.atan2(rightH - leftH, 0.6) * 180 / Math.PI;
+        const y = Math.max(front, rear, g.surfaceHeight(cx, cz)) - 0.02 + g.drawnLift(cx, cz);
+        this.q.setFromEulerAngles(0, heading, 0);
+        this.q2.setFromEulerAngles(pitch, 0, roll);
+        this.sled.setPosition(cx, y, cz);
+        this.sled.setRotation(this.q.mul(this.q2));
+    }
+}
+
+// ---------- A RESCUE POINT ----------
+// Where an akja waits: the orange pole with the red sign and white cross
+
+export function rescuePoint(ground: ResortGround, x: number, z: number): pc.Entity {
+    const b = new MeshBuilder();
+    const y = ground.surfaceHeight(x, z);
+    b.addBeam([x, y - 0.4, z], [x, y + 2.2, z], 0.04, ORANGE, 8);
+    b.addBeam([x, y + 2.2, z], [x, y + 2.3, z], 0.042, DARK, 8);
+    b.addRoundedBox([x, y + 1.95, z], [0.5, 0.5, 0.03], 0.1, [200, 24, 30]);
+    b.addRoundedBox([x, y + 1.95, z], [0.34, 0.1, 0.04], 0.1, [245, 245, 245]);
+    b.addRoundedBox([x, y + 1.95, z], [0.1, 0.34, 0.04], 0.1, [245, 245, 245]);
+    return entity('Rescue point', b);
 }
 
 // ---------- THE CASUALTY'S CROSSED SKIS ----------

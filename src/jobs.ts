@@ -10,10 +10,13 @@ import { career, formatChf, levelOf } from './career';
 //                  your tracks at their own (slow) speed: ski too fast
 //                  and you lose them, knock one over and the parents
 //                  complain. You're paid by the stars you keep.
-//   SKI PATROL     three kinds of work:
-//                  RESCUE: find the injured skier (crossed skis), load
-//                  them into the akja (ENTER) and tow it gently down;
-//                  paid by how smooth the ride was.
+//   SKI PATROL     four kinds of work:
+//                  RESCUE: take the akja from the rescue point at the
+//                  top (ENTER), ski it down to the injured skier
+//                  (crossed skis), load them in (ENTER) and take them
+//                  down gently; paid by how smooth the ride was.
+//                  AVALANCHE: a skier buried off the piste; search with
+//                  the patrol's transceiver, probe and shovel.
 //                  CLOSE A PISTE: rope and sign at the top, sweep it
 //                  down, close the bottom; closed until the morning.
 //                  MORNING CHECK: pass every checkpoint top to bottom.

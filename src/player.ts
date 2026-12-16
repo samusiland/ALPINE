@@ -190,6 +190,7 @@ export const player = {
     gearScattered: false,     // a yard sale: skis and poles lying around the slope (yardSale.ts)
     indoors: false,           // inside your home (resort/homeInterior.ts)
     skiJumper: false,         // on the ski jump: no poles, a jumper's crouch and flight (resort/skiJump.ts)
+    akja: false,              // towing the patrol's rescue sled: a hand on each handle, no poles (resort/skiPatrol.ts)
     rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
     rocketFlight: false,      // up on the rocket, until you land
     rocketUsed: false,        // fired this flight (it's refuelled when you land)

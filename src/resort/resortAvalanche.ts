@@ -167,6 +167,11 @@ export class ResortAvalanche {
         return !this.slide && this.slidesHere(x, z) > 0;
     }
 
+    // Could a slab break here at all (whether or not one is down now)?
+    slopeCanBreak(x: number, z: number): boolean {
+        return this.slidesHere(x, z) > 0;
+    }
+
     // Is a slide still running? Where did each of its streams stop (its
     // path, crown to front)? null: no slide
     slideState(): { running: boolean; paths: number[][] } | null {

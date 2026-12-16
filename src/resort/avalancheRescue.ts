@@ -29,6 +29,8 @@ import type { ResortAvalanche } from './resortAvalanche.ts';
 //   4. DIG: hold SPACE to shovel down to them
 // No transceiver? You can't search: raise the alarm (ENTER) and Air
 // Zermatt's helicopter does it. (The kit is sold in the ski shops.)
+// The ski patrol's call-outs (job board, resortJobs.ts) start one too:
+// then you search with the patrol's own kit and the job pays.
 // --------------------------------------------------
 
 const CHECK_EVERY = 20;             // seconds between chances of one happening
@@ -64,6 +66,10 @@ export class AvalancheRescue {
     private beep = 0;
     private doneTime = 0;
     private called = false;                         // no kit: the alarm raised
+    private patrol = false;                         // a ski patrol call-out (the patrol's kit; the job pays)
+    private reached = false;                        // (on a call-out: you've been to it)
+    // how a call-out ended: well / cold / critical (found), handed (to Air Zermatt)
+    outcome: 'well' | 'cold' | 'critical' | 'handed' | null = null;
     private keys = { enter: false, probe: false, cancel: false };
     private readonly props: pc.Entity[] = [];       // the ski sticking out, the probe, the pit, them
     private pit: pc.Entity | null = null;
@@ -164,6 +170,21 @@ export class AvalancheRescue {
         return false;
     }
 
+    // The ski patrol is called out: a slide has come down at (x, z)
+    // with a skier in it
+    callOut(x: number, z: number): boolean {
+        if (this.phase !== 'idle' || !this.avalanche.slopeCanBreak(x, z)) return false;
+        this.where = { x, z };
+        this.debrisMiddle = null;
+        this.avalanche.trigger(x, z, 'SKI PATROL CALL-OUT · AVALANCHE · A SKIER IS BURIED');
+        this.phase = 'sliding';
+        this.called = false;
+        this.patrol = true;
+        this.reached = false;
+        this.outcome = null;
+        return true;
+    }
+
     private sliding(keys: { enter: boolean; cancel: boolean }) {
         const state = this.avalanche.slideState();
         if (!state) { this.reset(); return; }
@@ -196,7 +217,7 @@ export class AvalancheRescue {
 
     // Without a transceiver: all you can do is raise the alarm
     private noKit(keys: { enter: boolean; cancel: boolean }): boolean {
-        if (hasKit()) return false;
+        if (hasKit() || this.patrol) return false;
         if (keys.enter && !this.called) {
             this.called = true;
             earn(0, 25, 'YOU RAISED THE ALARM');
@@ -215,7 +236,10 @@ export class AvalancheRescue {
         if (this.noKit(keys)) return;
         this.buried += dt;
         const d = Math.hypot(player.x - this.victim.x, player.z - this.victim.z);
-        if (keys.cancel || d > TOO_FAR || this.buried > GIVE_UP) {
+        if (d < 200) this.reached = true;
+        // (on a call-out you may start a long way off: only leaving counts)
+        const left = d > TOO_FAR && (!this.patrol || this.reached);
+        if (keys.cancel || left || this.buried > GIVE_UP) {
             showTrick('AIR ZERMATT TAKES OVER THE SEARCH', 3);
             this.finishUp();
             return;
@@ -282,7 +306,13 @@ export class AvalancheRescue {
     private freed() {
         const t = this.buried;
         this.showVictim();
-        if (t < GOOD) {
+        if (this.patrol) {
+            // (the job pays: see resortJobs.ts)
+            this.outcome = t < GOOD ? 'well' : t < COLD ? 'cold' : 'critical';
+            showTrick(t < GOOD ? 'YOU FOUND THEM! COLD AND SHAKEN, BUT WELL · AIR ZERMATT FLIES THEM DOWN'
+                : t < COLD ? 'ALIVE, BUT VERY COLD · AIR ZERMATT FLIES THEM TO HOSPITAL IN VISP'
+                : 'UNCONSCIOUS · AIR ZERMATT\'S DOCTOR TAKES OVER · YOU DID ALL YOU COULD', 5);
+        } else if (t < GOOD) {
             earn(400, 350, 'BURIED SKIER FOUND ALIVE AND WELL');
             showTrick('YOU FOUND THEM! COLD AND SHAKEN, BUT WELL · AIR ZERMATT FLIES THEM DOWN', 5);
         } else if (t < COLD) {
@@ -300,6 +330,7 @@ export class AvalancheRescue {
     }
 
     private finishUp() {
+        if (this.patrol && !this.outcome) this.outcome = 'handed';
         this.phase = 'done';
         this.doneTime = 20;
         this.setHint('');
@@ -312,6 +343,7 @@ export class AvalancheRescue {
         this.pit = null;
         this.pile = null;
         this.phase = 'idle';
+        this.patrol = false;
         this.check = CHECK_EVERY * 3;           // (not another one straight away)
         this.setHint('');
     }

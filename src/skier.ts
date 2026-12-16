@@ -891,8 +891,9 @@ export function updateSkierModel(
     suitBankShown = approach(suitBankShown, player.wingsuit ? -player.suitBank : 0, 5, dt);
     suitSpread = approach(suitSpread, player.wingsuit ? player.suitOpen : 0, 6, dt);
     // (ski jumpers have no poles either)
-    if (suitPoles !== (player.wingsuit || player.skiJumper)) {
-        suitPoles = player.wingsuit || player.skiJumper;
+    // (nor do patrollers towing an akja: their poles go in it)
+    if (suitPoles !== (player.wingsuit || player.skiJumper || player.akja)) {
+        suitPoles = player.wingsuit || player.skiJumper || player.akja;
         showPoles(!suitPoles);
     }
     if (player.airborne) {
@@ -1203,6 +1204,16 @@ export function updateSkierModel(
             armOut = 20 - 8 * pull;
             armSpread = 42 - 18 * pull;
             elbow = 40 + 35 * pull;
+            poleAngle = 0;
+        }
+
+        // Towing the akja: a hand on each handle, down by the hips and
+        // a little behind, elbows nearly straight
+        if (player.akja && !player.airborne) {
+            armForward = -16 + current.spine * 0.6;
+            armOut = 12;
+            armSpread = 0;
+            elbow = 10;
             poleAngle = 0;
         }
 
