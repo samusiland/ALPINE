@@ -45,17 +45,16 @@ const INRUN_ANGLE = 35;          // degrees, the steep straight of the in-run
 const TABLE_ANGLE = 10;          // the take-off table points 10° down
 const TABLE = 6.5;               // metres of table before the edge
 const CURVE = 24;                // metres (across the map) of the curve between them
-const INRUN_DROP = 40;           // metres from the start bench down to the edge
+const INRUN_DROP = 52;           // metres from the start bench down to the edge
 const PLATFORM = 5;              // metres of start platform behind the bench
 const DECK_HALF = 1.5;           // half width of the in-run's track
 const PLATFORM_HALF = 3;
 const STEP = 2.4;                // the landing hill starts this far below the edge
-const DESIGN_SPEED = 24;         // m/s off the edge, the flight the hill is shaped round
+const DESIGN_SPEED = 27;          // m/s off the edge, the flight the hill is shaped round
 const DESIGN_POP = 2.5;          // m/s: the jumper's spring off the table (SPACE)
 const OUT_SLOPE = 0;             // the out-run's fall (rise per metre): level, to slow down on
 const OUTRUN = 70;               // metres of flat out-run
 const BLEND = 45;                // metres where it runs back into the natural slope
-const CLEAR = 0.6;               // the landing hill's snow is at least this deep
 
 // The flight: lift and drag of a V-style jumper (per metre of mass: m/s²
 // per (m/s)²). Together with the skier's own air drag (player.ts) the
@@ -153,9 +152,9 @@ export class ResortSkiJump {
             }
         }
         const slopeOf = (a: number[], i: number) => (a[Math.min(a.length - 1, i + 1)] - a[Math.max(0, i - 1)]) / (2 * STEP_S);
-        // the K-point: where the flight is 37° steep (or at most 100 m out)
+        // the K-point: where the flight is 37° steep (or at most 130 m out)
         let kI = traj.length - 2;
-        for (let i = 4; i < traj.length - 1; i++) if (-slopeOf(traj, i) >= Math.tan(37 * RAD) || i * STEP_S >= 100) { kI = i; break; }
+        for (let i = 4; i < traj.length - 1; i++) if (-slopeOf(traj, i) >= Math.tan(37 * RAD) || i * STEP_S >= 130) { kI = i; break; }
         this.kS = kI * STEP_S;
         // the landing hill: under the flight, the gap closing at the K-point
         this.hill = [];
@@ -205,7 +204,7 @@ export class ResortSkiJump {
         this.ey = fit.edge;
 
         // the landing hill: snow
-        const reach = 40;
+        const reach = 80;
         const corners = [this.at(-12, -reach), this.at(-12, reach), this.at(this.end + BLEND, -reach), this.at(this.end + BLEND, reach)];
         const box = (pts: Point[], pad: number) => ({
             minX: Math.min(...pts.map(p => p[0])) - pad, maxX: Math.max(...pts.map(p => p[0])) + pad,
@@ -218,13 +217,15 @@ export class ResortSkiJump {
         return chosen.h;
     }
 
-    // How high the edge must be for the hill to sit on (not in) the
-    // ground at (ox, oz), and how much snow that takes; null: in the way
-    // of something
+    // How high the edge should be at (ox, oz): the landing hill set into
+    // the slope as a real one is (dug in where the ground is higher, built
+    // up where it's lower, about as much of each), the in-run's scaffold
+    // at least 1.5 m clear of the ground; and how much earth-moving
+    // (snow-moving) that takes. null: in the way of something
     private fit(ox: number, oz: number, dx: number, dz: number, land: (x: number, z: number) => number, force = false): { edge: number; score: number } | null {
         const px = dz, pz = -dx;
         const at = (s: number, t: number): Point => [ox + dx * s + px * t, oz + dz * s + pz * t];
-        let edge = -Infinity;
+        let lowest = -Infinity;
         const samples: [number, number, number][] = [];       // s, t, land
         for (let s = -this.inrunLength - PLATFORM; s <= this.end; s += 4) {
             const ts = s < 0 ? [-PLATFORM_HALF, 0, PLATFORM_HALF] : [-this.half(s), -this.half(s) / 2, 0, this.half(s) / 2, this.half(s)];
@@ -233,9 +234,7 @@ export class ResortSkiJump {
                 if (!force && this.blocked(x, z)) return null;
                 const h = land(x, z);
                 samples.push([s, t, h]);
-                // (the in-run at least 1.5 m clear of the ground; the hill's snow CLEAR deep)
-                const need = s < 0 ? h + 1.5 - this.inrunAt(s) : h + CLEAR - this.hillAt(s);
-                edge = Math.max(edge, need);
+                if (s < 0) lowest = Math.max(lowest, h + 1.5 - this.inrunAt(s));
             }
         }
         // the space beside it (judges, board, fans) clear too
@@ -243,9 +242,16 @@ export class ResortSkiJump {
             const [x, z] = at(s, t);
             if (!force && this.blocked(x, z)) return null;
         }
-        let fill = 0;
-        for (const [s, , h] of samples) fill += s < 0 ? 0.3 * (edge + this.inrunAt(s) - h) : edge + this.hillAt(s) - h;
-        return { edge, score: fill / samples.length + 0.02 * Math.max(0, edge - land(ox, oz)) ** 2 };
+        // (cut and fill balanced: the average of the ground under the hill)
+        let sum = 0, count = 0;
+        for (const [s, , h] of samples) if (s >= 0) { sum += h - this.hillAt(s); count++; }
+        const edge = Math.max(lowest, sum / Math.max(1, count) + 0.5);
+        let moved = 0, tower = 0;
+        for (const [s, , h] of samples) {
+            if (s >= 0) moved += Math.abs(edge + this.hillAt(s) - h);
+            else tower = Math.max(tower, edge + this.inrunAt(s) - h);
+        }
+        return { edge, score: moved / Math.max(1, count) + 0.05 * Math.max(0, tower - 12) ** 2 };
     }
 
     private blocked(x: number, z: number): boolean {
@@ -313,20 +319,15 @@ export class ResortSkiJump {
         const half = this.half(sc);
         const top = this.ey + this.hillAt(sc);
         const at = Math.abs(t);
-        let fill: number;
-        if (at <= half) {
-            fill = top - g.landHeight(x, z);
-        } else {
-            const [ex, ez] = this.at(sc, Math.sign(t) * half);
-            const edge = Math.max(0, top - g.landHeight(ex, ez));
-            const side = 3 + edge * 1.3;
+        // (beside it: a wide, gentle bank into the natural slope, up or down)
+        let fill = top - g.landHeight(x, z);
+        if (at > half) {
+            const side = this.sideOf(sc, Math.sign(t));
             if (at > half + side) return 0;
-            fill = edge * (1 - smooth((at - half) / side));
-            // (the bank's foot meets the ground: never below it)
-            fill = Math.max(0, fill + (g.landHeight(ex, ez) - g.landHeight(x, z)) * (1 - smooth((at - half) / side)));
+            fill *= 1 - smooth((at - half) / side);
         }
-        // behind the knoll (under the table): a short bank down to the ground
-        if (s < 0) fill = Math.max(0, fill) * smooth((s + 8) / 8);
+        // behind the knoll (under the table): a bank back to the ground
+        if (s < 0) fill *= smooth((s + 8) / 8);
         // the end of the out-run: back into the natural slope
         if (s > this.end) fill *= 1 - smooth((s - this.end) / BLEND);
         return fill;
@@ -338,37 +339,22 @@ export class ResortSkiJump {
         const g = this.ground;
         const snow = new MeshBuilder(), b = new MeshBuilder();
 
-        // the landing hill's snow, finer than the terrain, with its lines
-        const sFrom = -8, sTo = this.end + BLEND;
-        const reach = 30;
-        const rowsS: number[] = [];
-        for (let s = sFrom; s <= sTo; s += s < this.outStart ? 0.5 : 1.5) rowsS.push(s);
-        const cols = Math.ceil(reach * 2 / 1);
-        const lineColor = (s: number, t: number): RGB => {
-            if (s < 0 || Math.abs(t) > this.half(s)) return SNOW;
-            const d = this.arcAt(s);
-            const nearK = Math.abs(d - this.k), nearHs = Math.abs(d - this.hs);
-            if (nearK < 0.3) return K_LINE;
-            if (nearHs < 0.25) return HS_LINE;
-            if (d < this.k * 0.5 || d > this.hs + 2) return SNOW;
-            const m5 = Math.abs(d - Math.round(d / 5) * 5);
-            if (m5 < 0.12) return Math.round(d / 5) % 2 === 0 ? LINE_10 : LINE_5;
-            return SNOW;
-        };
-        snow.addSurface(rowsS.length - 1, cols, (r, c) => {
-            const s = rowsS[r], t = -reach + c * 2 * reach / cols;
-            const [x, z] = this.at(s, t);
-            return [x, Math.max(g.snowHeight(x, z), g.drawnHeight(x, z)) + 0.05, z];
-        }, {
-            facing: [0, 1, 0],
-            color: (r, c) => lineColor(rowsS[r], -reach + c * 2 * reach / cols),
-            // (only where there is built snow, or close by)
-            skip: (r, c) => {
-                const s = rowsS[r], t = -reach + (c + 0.5) * 2 * reach / cols;
-                const [x, z] = this.at(s, t);
-                return this.snowFill(x, z) < 0.01 && Math.abs(t) > this.half(Math.max(0, s)) + 2;
-            }
-        });
+        // the lines across the landing hill (the snow itself is the
+        // mountain's: the terrain draws the built hill): every 5 m from half
+        // the K-point to the hill size, the K-point red, the hill size green
+        const lines: { d: number; color: RGB; width: number }[] = [];
+        for (let d = Math.ceil(this.k * 0.5 / 5) * 5; d <= this.hs; d += 5) {
+            if (Math.abs(d - this.k) > 1 && Math.abs(d - this.hs) > 1) lines.push({ d, color: d % 10 === 0 ? LINE_10 : LINE_5, width: 0.22 });
+        }
+        lines.push({ d: this.k, color: K_LINE, width: 0.6 }, { d: this.hs, color: HS_LINE, width: 0.45 });
+        for (const line of lines) {
+            const s = this.sAtArc(line.d), half = this.half(s);
+            const n = Math.ceil(half * 2);
+            b.addSurface(1, n, (r, c) => {
+                const [x, z] = this.at(s + (r - 0.5) * line.width, -half + c * 2 * half / n);
+                return [x, Math.max(g.snowHeight(x, z), g.drawnHeight(x, z)) + 0.06, z];
+            }, { color: () => line.color, facing: [0, 1, 0] });
+        }
 
         this.buildInrun(b, snow);
         this.buildJudges(b);
@@ -574,10 +560,10 @@ export class ResortSkiJump {
         b.addSurface(1, 1, (r, c) => [fx + this.dx * c * 1.6, foot + height + 5.6 + r * 1.1, fz + this.dz * c * 1.6], { color: () => RED, facing: [this.px, 0, this.pz] });
     }
 
+    // How wide the bank beside the hill is (wider where it's higher or deeper)
     private sideOf(s: number, sign: number): number {
         const [x, z] = this.at(s, sign * this.half(s));
-        const edge = Math.max(0, this.ey + this.hillAt(s) - this.ground.landHeight(x, z));
-        return 3 + edge * 1.3;
+        return 8 + 2.6 * Math.abs(this.ey + this.hillAt(s) - this.ground.landHeight(x, z));
     }
 
     // The results board's posts (the screen itself: buildBoard)
@@ -697,7 +683,7 @@ export class ResortSkiJump {
         marks.forEach((d, i) => {
             const s = this.sAtArc(d);
             const u0 = (i % columns) / columns, u1 = u0 + 1 / columns;
-            const v0 = 1 - Math.floor(i / columns) / rows, v1 = v0 - 1 / rows;
+            const v0 = Math.floor(i / columns) / rows, v1 = v0 + 1 / rows;     // (v counts from the canvas's top)
             for (const side of [-1, 1]) {
                 const t = side * (this.half(s) + 1.2);
                 const [x, z] = this.at(s, t);
@@ -746,15 +732,15 @@ export class ResortSkiJump {
         });
         const b = new MeshBuilder();
         let n = 0;
-        for (let s = this.hsS + 8; s <= this.end - 2; s += 7) {
+        for (let s = this.hsS + 8; s <= this.end - 2; s += 7, n++) {
             for (const side of [-1, 1]) {
                 const t = side * (this.half(s) + 0.6);
                 const [x0, z0] = this.at(s - 2.9, t), [x1, z1] = this.at(s + 2.9, t);
                 const y0 = this.ground.surfaceHeight(x0, z0), y1 = this.ground.surfaceHeight(x1, z1);
-                const v = n++ % 2 ? 0.5 : 0;
+                const v = (n + (side > 0 ? 1 : 0)) % 2 ? 0.5 : 0;     // (which line of the canvas, alternating; v counts from its top)
                 b.addSurface(1, 1, (r, c) => [c ? x1 : x0, (c ? y1 : y0) + 0.1 + r * 0.9, c ? z1 : z0], {
                     color: () => WHITE, facing: [-this.px * side, 0, -this.pz * side],
-                    uv: (r, c) => [side > 0 ? 1 - c : c, r ? 1 - v : 0.5 - v]
+                    uv: (r, c) => [side > 0 ? c : 1 - c, r ? v : v + 0.5]
                 });
             }
         }
@@ -772,7 +758,7 @@ export class ResortSkiJump {
                 b.addSurface(1, 1, (r, c) => {
                     const [x, z] = c ? [rx, rz] : [lx, lz];
                     return [x + this.dx * face * 0.05, top + r * 1.4, z + this.dz * face * 0.05];
-                }, { color: () => WHITE, facing: [-this.dx * face, 0, -this.dz * face], uv: (r, c) => [face < 0 ? c : 1 - c, r ? 1 : 0.5] });
+                }, { color: () => WHITE, facing: [-this.dx * face, 0, -this.dz * face], uv: (r, c) => [face < 0 ? 1 - c : c, face < 0 ? (r ? 0 : 0.5) : (r ? 0.5 : 1)] });
             }
         }
         const material = new pc.StandardMaterial();

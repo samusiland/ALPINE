@@ -1162,7 +1162,7 @@ export function updateSkierModel(
             elbow = 25 + 35 * (1 - heave);
             armOut = 6;
             poleAngle = 0;
-        } else if ((player.climbing || (player.onFoot && player.scramble > 0.15)) && !player.riding) {
+        } else if ((player.climbing || (player.onFoot && player.scramble > 0.15 && !player.indoors)) && !player.riding) {
             // Climbing (skis on the back, both hands free): on easy ground
             // the arms swing; on steep rock each hand reaches up to the
             // next hold in turn, with the opposite foot, and pulls down
@@ -1181,10 +1181,11 @@ export function updateSkierModel(
         } else if (player.onFoot && !player.riding) {
         // On foot: the right hand holds the skis on the shoulder, the
         // left arm swings with the steps
-            if (arm.side < 0) {
+            // (no skis to hold: put away indoors, or lying in the snow: both arms swing)
+            if (arm.side < 0 && !inCabin && !scattered) {
                 armForward = 40; armOut = 2; elbow = 70; poleAngle = 0;
             } else {
-                const swing = Math.sin(player.walkCycle * Math.PI * 2 + Math.PI);
+                const swing = Math.sin(player.walkCycle * Math.PI * 2 + (arm.side < 0 ? 0 : Math.PI));
                 // (jogging: the elbow bends to ~90° and the arm pumps further)
                 const jog = jogAmount();
                 armForward = 8 + (22 + 20 * jog) * swing * walkAmount;

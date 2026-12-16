@@ -195,7 +195,7 @@ export class ResortTerrain {
         const detailed = spacing <= 5;
         const heightAt = detailed
             ? (x: number, z: number) => ground.snowHeight(x, z)
-            : (x: number, z: number) => ground.landHeight(x, z);
+            : (x: number, z: number) => ground.landHeight(x, z) + ground.builtAt(x, z);
 
         // Heights with a ring of extra points around (for the lighting)
         const ring = n + 2;

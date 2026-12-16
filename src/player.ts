@@ -274,7 +274,8 @@ export function setWalkLeader(leader: ((dt: number, input: PlayerInput) => void)
 }
 
 function walkStep(dt: number, input: PlayerInput) {
-    if (indoorWalk) { indoorWalk(dt, input); return; }
+    // (indoors the floor is flat: no scrambling)
+    if (indoorWalk) { player.scramble = 0; indoorWalk(dt, input); return; }
     if (walkLeader) { walkLeader(dt, input); return; }
     const turn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
     player.heading += turn * WALK_TURN * dt;

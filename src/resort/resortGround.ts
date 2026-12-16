@@ -799,6 +799,12 @@ export class ResortGround {
         this.builtUp.push(shape);
     }
 
+    // (public: the far-away terrain squares draw it too, so a big built
+    // hill like the ski jump's doesn't vanish from a distance)
+    builtAt(x: number, z: number): number {
+        return this.builtUp.length ? this.built(x, z) : 0;
+    }
+
     private built(x: number, z: number): number {
         let h = 0;
         for (const s of this.builtUp) {
