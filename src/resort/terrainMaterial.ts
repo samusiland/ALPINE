@@ -71,6 +71,12 @@ void getAlbedo() {
     float laneSize = fwidth(laneUv.x);
     groomed *= 1.0 + laneShade * 0.055 * (1.0 - smoothstep(0.08, 0.35, laneSize));
     vec3 snow = mix(powder, groomed, vVertexColor.a);
+    // Close up, the snow's grain: the same pattern, small (the main one
+    // repeats every 8 m, far too big to show anything at your feet)
+    float grainNear = 1.0 - smoothstep(8.0, 45.0, tDistance);
+    float grain = {STD_DIFFUSEDETAIL_TEXTURE_DECODE}(texture2D({STD_DIFFUSEDETAIL_TEXTURE_NAME}, vPositionW.xz / 0.85)).g;
+    float grainFine = {STD_DIFFUSEDETAIL_TEXTURE_DECODE}(texture2D({STD_DIFFUSEDETAIL_TEXTURE_NAME}, vPositionW.zx / 0.23 + 0.5)).g;
+    snow *= 1.0 + ((grain - 0.5) * 0.12 + (grainFine - 0.5) * 0.08) * grainNear;
 
     // Where rock shows: the mountain-wide map says roughly where; the
     // rock's own bumps make the edge crisp and natural (snow fills the
@@ -156,7 +162,12 @@ void getNormal() {
     // perfectly smooth)
     vec3 swell = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, {STD_NORMALDETAIL_TEXTURE_UV} * 0.13));
     float swellAmount = (1.0 - smoothstep(250.0, 900.0, tDistance)) * mix(0.6, 0.3, vVertexColor.a);
-    vec3 detailed = normalize(dTBN * normalize(mix(snowNormal, groomed, vVertexColor.a) + vec3(swell.xy * swellAmount, 0.0)));
+    // (close up: fine grain and little lumps, a few centimetres across)
+    float grainNear = 1.0 - smoothstep(8.0, 45.0, tDistance);
+    vec3 grainA = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, vPositionW.xz / 1.3));
+    vec3 grainB = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, vPositionW.zx / 0.31 + 0.37));
+    vec2 grain = (grainA.xy * 0.7 + grainB.xy * 0.45) * grainNear;
+    vec3 detailed = normalize(dTBN * normalize(mix(snowNormal, groomed, vVertexColor.a) + vec3(swell.xy * swellAmount + grain, 0.0)));
 
     // The ground's shape: close by, the terrain's own points are fine
     // enough (and include the small bumps); further away the 10 m
@@ -194,6 +205,9 @@ void getNormal() {
 const GLOSS = `
 void getGlossiness() {
     dGlossiness = texture2DBias({STD_DIFFUSEDETAIL_TEXTURE_NAME}, {STD_DIFFUSEDETAIL_TEXTURE_UV}, {STD_TEXTURE_BIAS}).a;
+    // (close up: tiny ice crystals glinting in the sun, a few centimetres apart)
+    float glint = texture2D({STD_DIFFUSEDETAIL_TEXTURE_NAME}, vPositionW.xz / 0.6).a;
+    dGlossiness = max(dGlossiness, glint * (1.0 - smoothstep(5.0, 30.0, tDistance)));
     dGlossiness = mix(dGlossiness, 0.12, tRock) + 0.0000001;
 }
 `;
