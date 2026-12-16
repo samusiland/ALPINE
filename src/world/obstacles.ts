@@ -23,8 +23,19 @@ function cellKey(cellX: number, cellZ: number): string {
 
 // Something solid that isn't a tree: `name` is shown when you crash into it
 // (e.g. "THE LIFT HUT" gives "HIT THE LIFT HUT!")
-export function addObstacle(x: number, z: number, radius: number, name: string, along?: [number, number]) {
-    addCollisionTree({ x, z, radius, name, along });
+export function addObstacle(x: number, z: number, radius: number, name: string, along?: [number, number]): TreeTrunk {
+    const tree: TreeTrunk = { x, z, radius, name, along };
+    addCollisionTree(tree);
+    return tree;
+}
+
+// Takes away something added with addObstacle (e.g. a race's banner
+// posts, only up while you race)
+export function removeObstacle(tree: TreeTrunk) {
+    const key = cellKey(Math.floor(tree.x / COLLISION_CELL), Math.floor(tree.z / COLLISION_CELL));
+    const list = collisionGrid.get(key);
+    const i = list ? list.indexOf(tree) : -1;
+    if (list && i >= 0) list.splice(i, 1);
 }
 
 // Where to put something of radius `r` at (x, z) so it's just outside the

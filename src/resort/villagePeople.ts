@@ -46,21 +46,21 @@ const SKINS: RGB[] = [[232, 190, 160], [214, 166, 130], [170, 120, 90], [120, 84
 const BOOTS: RGB = [36, 30, 26];
 const GLOVES: RGB = [30, 30, 32];
 
-type PartKind = 0 | 1 | 2 | 3 | 4;           // body, left leg, right leg, left arm, right arm
+export type PartKind = 0 | 1 | 2 | 3 | 4;           // body, left leg, right leg, left arm, right arm
 const HIP_Y = 0.92, SHOULDER_Y = 1.42;
-const PIVOTS: [number, number, number][] = [[0, 0, 0], [0.1, HIP_Y, 0], [-0.1, HIP_Y, 0], [0.21, SHOULDER_Y, 0], [-0.21, SHOULDER_Y, 0]];
+export const PIVOTS: [number, number, number][] = [[0, 0, 0], [0.1, HIP_Y, 0], [-0.1, HIP_Y, 0], [0.21, SHOULDER_Y, 0], [-0.21, SHOULDER_Y, 0]];
 
-interface Part { kind: PartKind; positions: number[]; normals: number[]; colors: number[]; indices: number[] }
-interface Look { parts: Part[]; vertices: number; skis: boolean; scale: number }
+export interface Part { kind: PartKind; positions: number[]; normals: number[]; colors: number[]; indices: number[] }
+export interface Look { parts: Part[]; vertices: number; skis: boolean; scale: number }
 
 function pick<T>(list: T[], random: () => number): T {
     return list[Math.floor(random() * list.length) % list.length];
 }
 
-function buildLook(random: () => number, kid: boolean): Look {
+export function buildLook(random: () => number, kid: boolean, carrySkis = true): Look {
     const coat = pick(COATS, random), trousers = pick(TROUSERS, random), skin = pick(SKINS, random);
     const longCoat = !kid && random() < 0.35;
-    const skis = !kid && random() < 0.3;
+    const skis = carrySkis && !kid && random() < 0.3;
     const hat = random() < 0.75 ? pick(HATS, random) : null;
     const parts: Part[] = [];
     const finish = (m: MeshBuilder, kind: PartKind) => {

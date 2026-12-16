@@ -6,7 +6,8 @@ import { snapCamera } from '../camera';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { isMenuOpen } from '../menu';
 import { career, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
-import { addObstacle } from '../world/obstacles';
+import { addObstacle, removeObstacle, type TreeTrunk } from '../world/obstacles';
+import { RaceFans } from './raceFans.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { Difficulty } from '../world/maps';
 import type { MacroMaps } from './macroMaps.ts';
@@ -107,6 +108,9 @@ interface Race {
     ideal: number[];                // a perfect run's time at each point of the line
     field: { name: string; nation: string; time: number }[];   // the rivals, fastest first
     venue: pc.Entity;
+    banners: pc.Entity;             // the START banner, the finish arch, the timing board: only up for your run
+    posts: { x: number; z: number; radius: number; name: string }[];    // (their posts, solid while up)
+    solidPosts: TreeTrunk[];
     course: pc.Entity | null;       // the gates, put up for your run
 }
 
@@ -119,6 +123,7 @@ export class ResortRaces {
     private readonly ground: ResortGround;
     private readonly plain: pc.StandardMaterial;
     private readonly banners = new Map<string, pc.StandardMaterial>();
+    private readonly fans: RaceFans;
     private state: State = 'idle';
     private race: Race | null = null;
     private time = 0;               // seconds since GO (or of the countdown)
@@ -149,6 +154,7 @@ export class ResortRaces {
         applyMountainLight(this.plain, macro);
         this.plain.update();
         for (const text of ['START', 'FINISH']) this.banners.set(text, bannerMaterial(text, macro));
+        this.fans = new RaceFans(ground, macro);
 
         this.chooseRaces();
         for (const race of this.races) this.buildVenue(race);
@@ -326,10 +332,13 @@ export class ResortRaces {
         const start = { x: line[0][0], z: line[0][1], heading: Math.atan2(line[3][0] - line[0][0], line[3][1] - line[0][1]) * 180 / Math.PI };
         const venue = new pc.Entity('Race venue');
         app.root.addChild(venue);
+        const banners = new pc.Entity('Race banners');
+        banners.enabled = false;
+        venue.addChild(banners);
         return {
             id: `${slot.discipline}-${c.shape.piste.id}`,
             slot, name: c.shape.info.name || c.shape.piste.ref || 'Piste',
-            line, along, halves, length, drop, start, gates, ideal, field, venue, course: null
+            line, along, halves, length, drop, start, gates, ideal, field, venue, banners, posts: [], solidPosts: [], course: null
         };
     }
 
@@ -338,6 +347,7 @@ export class ResortRaces {
     private buildVenue(race: Race) {
         const g = this.ground;
         const solid = new MeshBuilder();
+        const dressing = new MeshBuilder();      // (only up while you race)
         const start = new MeshBuilder();
         const finish = new MeshBuilder();
         const at = (i: number) => {
@@ -379,29 +389,29 @@ export class ResortRaces {
                     return [cx + ux * w * (2 * t - 1) * 0.97 + ox, y + (r ? 0 : 0.9), cz + uz * w * (2 * t - 1) * 0.97 + oz];
                 }, { uv: (r, c) => [c, r], color: () => [255, 255, 255], facing: [nx, 0, nz] });
             }
-            addObstacle(cx - ux * w, cz - uz * w, 0.3, 'the banner post');
-            addObstacle(cx + ux * w, cz + uz * w, 0.3, 'the banner post');
+            race.posts.push({ x: cx - ux * w, z: cz - uz * w, radius: 0.3, name: 'the banner post' });
+            race.posts.push({ x: cx + ux * w, z: cz + uz * w, radius: 0.3, name: 'the banner post' });
         };
-        bannerPosts(solid, s.x + s.dx * 3, s.z + s.dz * 3, rx, rz, half, 2.6, start);
+        bannerPosts(dressing, s.x + s.dx * 3, s.z + s.dz * 3, rx, rz, half, 2.6, start);
 
         // the finish arch across the piste, and the timing board beside it
         const n = race.line.length - 1;
         const f = at(n - 1);
         const fx = race.line[n][0], fz = race.line[n][1];
         const fhalf = Math.min(14, Math.max(6, (race.halves[n] || 10) - 0.5));
-        bannerPosts(solid, fx, fz, -f.dz, f.dx, fhalf, 3.6, finish);
+        bannerPosts(dressing, fx, fz, -f.dz, f.dx, fhalf, 3.6, finish);
         const bx = fx + (-f.dz) * (fhalf + 2.5) + f.dx * 3, bz = fz + f.dx * (fhalf + 2.5) + f.dz * 3;
         const by = g.surfaceHeight(bx, bz);
-        solid.transform = new pc.Mat4().setTRS(new pc.Vec3(bx, by, bz), new pc.Quat().setFromEulerAngles(0, yaw + 180, 0), pc.Vec3.ONE);
-        solid.addBeam([0, -0.3, 0], [0, 2.2, 0], 0.08, POST, 6);
-        solid.addRoundedBox([0, 2.9, 0], [2.6, 1.4, 0.25], 0.05, TIMING);
-        solid.transform = null;
+        dressing.transform = new pc.Mat4().setTRS(new pc.Vec3(bx, by, bz), new pc.Quat().setFromEulerAngles(0, yaw + 180, 0), pc.Vec3.ONE);
+        dressing.addBeam([0, -0.3, 0], [0, 2.2, 0], 0.08, POST, 6);
+        dressing.addRoundedBox([0, 2.9, 0], [2.6, 1.4, 0.25], 0.05, TIMING);
+        dressing.transform = null;
 
-        for (const [builder, material] of [[solid, this.plain], [start, this.banners.get('START')!], [finish, this.banners.get('FINISH')!]] as const) {
+        for (const [builder, material, parent] of [[solid, this.plain, race.venue], [dressing, this.plain, race.banners], [start, this.banners.get('START')!, race.banners], [finish, this.banners.get('FINISH')!, race.banners]] as const) {
             if (!builder.vertexCount) continue;
             const e = new pc.Entity('race piece');
             e.addComponent('render', { meshInstances: [new pc.MeshInstance(builder.toMesh(app.graphicsDevice), material)], castShadows: true, receiveShadows: true });
-            race.venue.addChild(e);
+            parent.addChild(e);
         }
     }
 
@@ -443,9 +453,20 @@ export class ResortRaces {
     }
 
     private takeDownCourse(race: Race | null) {
-        if (!race?.course) return;
+        if (!race) return;
+        this.showBanners(race, false);
+        this.fans.clear();
+        if (!race.course) return;
         race.course.destroy();
         race.course = null;
+    }
+
+    // The START banner, the finish arch and the timing board: only up for
+    // your own run (so no other race's arch stands across your course)
+    private showBanners(race: Race, on: boolean) {
+        race.banners.enabled = on;
+        for (const post of race.solidPosts) removeObstacle(post);
+        race.solidPosts = on ? race.posts.map(p => addObstacle(p.x, p.z, p.radius, p.name)) : [];
     }
 
     // ---------- EVERY FRAME ----------
@@ -454,6 +475,7 @@ export class ResortRaces {
         const keys = this.keys;
         this.keys = { enter: false, close: false, restart: false };
         const race = this.race;
+        this.fans.update(dt);
 
         if (this.state === 'idle') {
             this.updateHint(keys.enter);
@@ -581,6 +603,8 @@ export class ResortRaces {
         if (this.race && this.race !== race) this.takeDownCourse(this.race);
         this.race = race;
         this.putUpCourse(race);
+        this.showBanners(race, true);
+        this.fans.place(race);
         for (const gate of race.gates) gate.result = 'ahead';
         placePlayer(race.start.x, race.start.z, race.start.heading);
         resetSkiTracks();
@@ -658,6 +682,7 @@ export class ResortRaces {
 
     private finish(race: Race, time: number) {
         this.state = 'finished';
+        this.fans.cheerFinish();
         this.finishTime = time;
         const board = [...race.field.map(r => ({ ...r, you: false })), { name: raceName(), nation: profile().nation, time, you: true }]
             .sort((a, b) => a.time - b.time);
