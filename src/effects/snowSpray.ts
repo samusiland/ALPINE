@@ -12,7 +12,9 @@ import { player } from '../player';
 // frame, so hundreds of them cost a single draw call.
 //
 // Where the snow comes from:
-//   carving       -> a fan of spray off the outside ski, stronger when faster
+//   carving       -> a thin fan cut off by the outside ski's edge, more
+//                    the harder the turn pulls
+//   skidding      -> a low wide sheet scraped off sideways
 //   braking       -> spray pushed ahead of the skis
 //   hockey stop   -> a big billowing cloud
 //   deep powder   -> a plume behind the skier, and on every turn a big
@@ -43,7 +45,7 @@ const uvs = new Float32Array(MAX_PARTICLES * 4 * 2);
 const colors = new Uint8Array(MAX_PARTICLES * 4 * 4);
 let mesh: pc.Mesh;
 
-const emitTimers = { carve: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0 };
+const emitTimers = { carve: 0, skid: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0 };
 let lastCrashTimer = 0;
 
 // ---------- THE PUFF PICTURE ----------
@@ -238,18 +240,37 @@ export function updateSnowSpray(
     const carryX = forwardX * speed * 0.35;
     const carryZ = forwardZ * speed * 0.35;
 
-    // --- Carving: snow fans out from the outside ski ---
-    const carving = onSnow && steering !== 0 && !braking && speed > 5;
-    emit('carve', carving ? 70 * speedFactor : 0, dt, () => {
-        const outside = -steering;          // turning left throws snow to the right
-        const sx = player.x + leftX * 0.3 * outside - forwardX * 0.5;
-        const sz = player.z + leftZ * 0.3 * outside - forwardZ * 0.5;
-        const sideways = random(2, 5) * speedFactor;
+    // --- Carving: a thin fan of snow cut off by the edge of the outside
+    // ski at its tail; the harder the turn pulls, the more ---
+    const turnSide = -Math.sign(player.edge);          // the outside of the turn (left turn -> right)
+    const pull = Math.min(1, Math.abs(player.turnForce) / 16);
+    const carving = onSnow && !braking && speed > 5 && Math.abs(player.edge) > 0.05;
+    emit('carve', carving ? (15 + 75 * pull) * speedFactor * (1 - 0.5 * player.skid) : 0, dt, () => {
+        const along = random(-0.9, -0.3);                // from the tail half of the ski
+        const sx = player.x + leftX * 0.18 * turnSide + forwardX * along;
+        const sz = player.z + leftZ * 0.18 * turnSide + forwardZ * along;
+        const sideways = random(1.5, 4.5) * speedFactor * (0.5 + pull);
 
         spawn(
-            sx, groundHeight(sx, sz) + 0.05, sz,
-            carryX + leftX * sideways * outside, random(1, 2.6) * speedFactor + 0.3, carryZ + leftZ * sideways * outside,
-            random(0.6, 1.2), random(0.12, 0.22), random(2.5, 4), random(0.45, 0.7)
+            sx, groundHeight(sx, sz) + 0.04, sz,
+            carryX + leftX * sideways * turnSide, random(0.8, 2.2) * (0.4 + pull) * speedFactor + 0.3, carryZ + leftZ * sideways * turnSide,
+            random(0.5, 1.1), random(0.1, 0.2), random(2.5, 4), random(0.45, 0.7)
+        );
+    });
+
+    // --- Skidding: the edges scrape the snow off sideways along the whole
+    // ski, a low wide sheet of it, more the harder they slide ---
+    const skidding = onSnow && !braking && speed > 3 && player.skid > 0.12 && Math.abs(player.edge) > 0.05;
+    emit('skid', skidding ? 160 * player.skid * Math.min(1, speed / 12) : 0, dt, () => {
+        const along = random(-0.8, 0.8);
+        const sx = player.x + leftX * 0.25 * turnSide + forwardX * along;
+        const sz = player.z + leftZ * 0.25 * turnSide + forwardZ * along;
+        const push = random(1.5, 4) * Math.min(1.5, speed / 10) * (0.5 + player.skid);
+
+        spawn(
+            sx, groundHeight(sx, sz) + 0.04, sz,
+            carryX * 0.8 + leftX * push * turnSide, random(0.4, 1.6), carryZ * 0.8 + leftZ * push * turnSide,
+            random(0.7, 1.4), random(0.14, 0.26), random(2.5, 4.5), random(0.45, 0.75)
         );
     });
 
@@ -289,9 +310,9 @@ export function updateSnowSpray(
 
     // Powder turns: the outside of the skis throws a wave of snow up and
     // out, which hangs in the air as a cloud
-    const turning = onSnow && steering !== 0 && speed > 5;
-    emit('powderTurn', turning ? powder * 120 * speedFactor : 0, dt, () => {
-        const outside = -steering;
+    const turning = onSnow && Math.abs(player.edge) > 0.1 && speed > 5;
+    emit('powderTurn', turning ? powder * 120 * speedFactor * Math.min(1, Math.abs(player.edge) * 1.5) : 0, dt, () => {
+        const outside = turnSide;
         // (from the tails, on the outside of the turn: a fan of snow
         // thrown up and out, away from the skier)
         const sx = player.x + leftX * 0.45 * outside + forwardX * random(-1.3, -0.4);

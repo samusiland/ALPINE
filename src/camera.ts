@@ -99,7 +99,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     // the height would leave a lag that wobbles with the frame rate (the
     // skier shakes on screen). So follow it exactly, and only smooth out
     // sudden changes (the gap to it fades away).
-    const flying = player.wingsuit || player.gliding;
+    const flying = player.wingsuit || player.gliding || player.rocketFlight;
     if (flying && dt > 0) focusY = bodyY + (focusY - lastBodyY) * Math.exp(-HEIGHT_SMOOTHING * dt);
     else focusY = approach(focusY, bodyY, HEIGHT_SMOOTHING, dt);
     lastBodyY = bodyY;

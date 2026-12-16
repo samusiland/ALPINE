@@ -904,9 +904,15 @@ export function updateSkierModel(
 
     skier.setPosition(player.x + flipOffset.x, player.y + lift() + flipOffset.y - powderSink, player.z + flipOffset.z);
 
-    // Lean into turns (smoothed so it doesn't snap)
+    // Lean into turns (smoothed so it doesn't snap): as far as the turn
+    // pulls you sideways, like a real skier balancing against it (a hard
+    // carve at speed puts the hip near the snow). Skidding to a stop you
+    // lean less: the skis slide instead of holding you.
     const leanSpeedFactor = Math.min(player.speed / 14, 1.5);
-    const targetLean = player.sliding >= 0 ? 0 : -steering * 22 * leanSpeedFactor;
+    const forceLean = Math.atan2(player.turnForce, 9.81) * 180 / Math.PI * 0.85;
+    const targetLean = player.sliding >= 0 ? 0
+        : braking ? -steering * 22 * leanSpeedFactor
+        : -Math.max(-48, Math.min(48, forceLean * (1 - 0.5 * player.skid)));
 
     // Boardslides: the body turns sideways on the rail
     slideStance = approach(slideStance, player.sliding >= 0 ? player.slideStance : 0, 12, dt);

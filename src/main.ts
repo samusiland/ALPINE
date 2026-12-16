@@ -4,6 +4,7 @@ import { createWeather } from './weather';
 import { createPostEffects, cameraFrame } from './postEffects';
 import { showSpeed, showPiste, showAltitude, showControls } from './hud';
 import { updateGlider } from './glider';
+import { updateRocket } from './rocket';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { rideName } from './hud';
@@ -103,6 +104,7 @@ app.on('update', (dt: number) => {
 
     updateSkierModel(dt, frame.steering, frame.braking, frame.hockeyStopping);
     updateGlider(dt);
+    updateRocket(dt);
     updateWingsuit(dt);
 
     const onSnow = !player.airborne && !player.riding && player.sliding < 0 && !player.onFoot;

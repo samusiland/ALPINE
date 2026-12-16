@@ -64,6 +64,14 @@ const CARVE_FULL_TIME = 0.7;      // seconds of carving for the full burst
 const CARVE_MIN_TIME = 0.25;      // shorter wiggles don't count
 const CARVE_GRACE = 0.45;         // seconds you can go straight between linked turns
 const CARVE_MAX_HEADING = 60;     // beyond this the skis skid instead of carve
+// Turning (see 'Steering' in physicsStep)
+const EDGE_IN = 4.5;              // tipping the skis on edge takes ~0.2 s
+const EDGE_OUT = 7;               // ...and flattening them is quicker
+const SIDECUT_RADIUS = 11;        // m: the arc a ski on full edge carves by itself
+const EDGE_GRIP = 20;             // m/s² of sideways pull the edges hold on groomed snow (~2 g, like a racer)
+const PIVOT_RATE = 95;            // °/s: twisting the skis round when slow
+const SKID_SCRUB = 0.06;          // skidding sideways scrubs off speed
+const SKID_DRIFT = 0.07;          // ...and slides you out of the turn
 const POP_MIN = 2.5;              // upward speed from a quick tap of SPACE
 const POP_MAX = 5.0;              // ...and from a fully loaded jump
 const POP_CHARGE_TIME = 0.7;      // seconds of holding SPACE for a full load
@@ -138,6 +146,9 @@ export const player = {
     slideDistance: 0,
 
     carvingLean: 0,
+    edge: 0,                  // how far the skis are tipped on edge: -1 hard right .. +1 hard left
+    skid: 0,                  // 0 a clean carve .. 1 the skis sliding sideways
+    turnForce: 0,             // sideways pull of the turn, m/s² (+ = turning left)
     carveDirection: 0,        // -1/+1 the way the current carve turns (0 = none)
     carveTime: 0,             // seconds the current carve has been held
     carveGrace: 0,            // seconds since letting go of the turn
@@ -176,6 +187,9 @@ export const player = {
     scramble: 0,              // 0 walking .. 1 climbing hand over hand (steep rock, while climbing)
     pressedToRock: false,     // stopped and pressed against the rock (rockfall)
     digging: false,           // digging someone out of avalanche debris (resort/avalancheRescue.ts)
+    rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
+    rocketFlight: false,      // up on the rocket, until you land
+    rocketUsed: false,        // fired this flight (it's refuelled when you land)
     skinning: false,          // climbing skins on the skis: walking uphill on them (K)
     gearChange: '' as '' | 'off' | 'on',    // taking the skis off / putting them on right now
     gearProgress: 0           // 0..1 through that (the skier stands still meanwhile)
@@ -219,6 +233,15 @@ const WALKER_RADIUS = 0.3;
 // straight up a slope on the skis, sliding them forward a step at a
 // time. Steeper than about 35° the skins slip: you zig-zag up across
 // the slope instead, as real ski tourers do. Downhill they brake.
+// The rocket (B): 5 s of thrust straight up, about 1,000 m. On the way
+// up you're streamlined; falling you're a skydiver (about 200 km/h at most)
+const ROCKET_THRUST = 45;         // m/s² (about 4.6 g)
+const ROCKET_BURN = 5;            // seconds
+const FALL_DRAG = 9.81 / (55 * 55);
+const RISE_DRAG = FALL_DRAG * 0.25;
+let rocketWasPressed = false;
+let rocketTop = 0;                // the highest you got above the snow this flight
+
 const SKIN_SPEED = 2.0;           // m/s on the flat (a brisk touring pace, sped up)
 const SKIN_PUSH = 3.0;            // pushing hard (SHIFT)
 const MAX_SKIN_SLOPE = 0.85;      // rise per metre (~40°)
@@ -334,9 +357,15 @@ export function resetPlayer() {
     player.verticalVelocity = 0;
     player.groundVerticalSpeed = 0;
     player.heightAboveGround = 0;
+    player.rocketBurn = 0;
+    player.rocketFlight = false;
+    player.rocketUsed = false;
     player.airRotation = 0;
     player.landedRotation = 0;
     player.carvingLean = 0;
+    player.edge = 0;
+    player.skid = 0;
+    player.turnForce = 0;
     player.carveDirection = 0;
     player.carveTime = 0;
     player.landingCompression = 0;
@@ -429,6 +458,10 @@ function land(groundY: number, frame: PlayerFrame) {
     player.y = groundY;
     player.airborne = false;
     player.verticalVelocity = 0;
+    if (player.rocketFlight) showTrick(`ROCKET FLIGHT · ${Math.round(rocketTop)} M UP`, 3);
+    player.rocketFlight = false;
+    player.rocketBurn = 0;
+    player.rocketUsed = false;          // (refuelled)
     player.speed = Math.max(0, speedAlongSlope);
     player.groundVerticalSpeed = player.speed * slope;
     player.landingCompression = Math.min(0.35, 0.04 + Math.max(0, impact) * 0.025);
@@ -769,6 +802,12 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
     const crashed = player.crashTimer > 0;
     const steering = frame.steering;
+    if (player.airborne) {
+        // (off the snow the skis are flat again: a new turn starts on landing)
+        player.edge = 0;
+        player.skid = 0;
+        player.turnForce = 0;
+    }
 
     if (!player.airborne) {
         // --- Forces along the direction of travel ---
@@ -797,15 +836,45 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         const airDrag = player.tucking ? AIR_DRAG_TUCK * gear.tuckDrag : AIR_DRAG_UPRIGHT * gear.uprightDrag;
         acceleration -= (airDrag + POWDER_PLOUGH * depth * powder) * player.speed * player.speed;
 
+        // --- Steering ---
+        // A real ski turns because it is tipped on its edge: its curved
+        // side (the "sidecut") bends it into an arc. Tipping it takes a
+        // moment, so turns build up and come out smoothly. A carved arc
+        // turns faster the faster you go (speed / radius) until the
+        // sideways pull is more than the edges can hold: then the skis
+        // break loose and skid, which scrubs off speed and slides you out
+        // of the turn. Slow, you just twist the skis round (pivot).
+        // (fast, a good skier tips the skis only as far as the edges hold:
+        // holding a turn key gives a clean carve at the limit, not a skid;
+        // S with a turn breaks them loose on purpose)
+        const v = Math.max(player.speed, 0.5);
+        const radius = SIDECUT_RADIUS / gear.turn;
+        const grip = EDGE_GRIP * (0.75 + 0.2 * gear.carve) * (1 - 0.45 * powder);
+        const holdEdge = Math.min(1, 1.12 * grip * radius / (v * v));
+        const wantEdge = crashed ? 0 : steering * (frame.braking ? 1 : holdEdge);
+        const edgeRate = Math.abs(wantEdge) > Math.abs(player.edge) && Math.sign(wantEdge) !== -Math.sign(player.edge) ? EDGE_IN : EDGE_OUT;
+        player.edge += clamp(wantEdge - player.edge, -edgeRate * dt, edgeRate * dt);
+        const edge = Math.abs(player.edge);
+        const carveRate = edge * v / radius;                         // rad/s the skis' shape wants
+        const holdRate = grip / v;                                   // ...as much as the edges can hold
+        const pivotRate = edge * PIVOT_RATE * Math.PI / 180 * gear.turn / (1 + player.speed / 9) * (frame.braking ? 1.6 : 1);
+        const carvedRate = Math.min(carveRate, holdRate);
+        let turnRate = Math.max(carvedRate, pivotRate);
+        // how much of it is the skis sliding instead of cutting
+        let skid = carveRate > holdRate ? 1 - holdRate / carveRate : 0;
+        if (pivotRate > carvedRate) skid = Math.max(skid, 1 - carvedRate / pivotRate);
+        if (frame.braking) skid = 1;
+        turnRate *= 1 - (1 - POWDER_TURNING) * powder;               // surfy arcs in deep snow
+        player.skid = edge > 0.05 ? skid : 0;
+        player.turnForce = Math.sign(player.edge) * turnRate * player.speed;
+
         // Carving: a clean turn (skis on edge, not braking, roughly
         // downhill) pumps speed; skidding sideways scrubs it off
-        const carving = steering !== 0 && !frame.braking && !crashed
+        const carving = steering !== 0 && edge > 0.1 && player.skid < 0.35 && !frame.braking && !crashed
             && Math.abs(headingFromFallLine(player.heading, player.x, player.z)) < CARVE_MAX_HEADING && player.speed > 4;
-        if (carving) {
-            acceleration += CARVE_PUMP * gear.carve * Math.abs(steering);
-        } else {
-            acceleration -= CARVE_SPEED_LOSS * Math.abs(steering) * player.speed;
-        }
+        if (carving) acceleration += CARVE_PUMP * gear.carve * (1 - player.skid);
+        else acceleration -= CARVE_SPEED_LOSS * Math.abs(steering) * player.speed;
+        acceleration -= SKID_SCRUB * player.skid * Math.min(1, edge * 2) * player.speed;
         updateCarveLink(dt, carving ? Math.sign(steering) : 0);
 
         if (frame.braking) {
@@ -820,10 +889,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         const maxSpeed = settings.maxSpeedKmh / 3.6;
         player.speed = clamp(player.speed + acceleration * dt, 0, maxSpeed);
 
-        // --- Steering: tighter turns when slow, wider when fast ---
-        const turnRate = (frame.braking ? 1.6 : 1) * 95 * gear.turn / (1 + player.speed / 25) * (1 - (1 - POWDER_TURNING) * powder);
-
-        player.heading += steering * turnRate * dt;
+        player.heading += Math.sign(player.edge) * turnRate * 180 / Math.PI * dt;
         // (the classic mountain keeps you facing down the hill; on a real
         // one you can face anywhere: gravity slows you going uphill)
         player.heading = freeHeading
@@ -885,6 +951,11 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
         player.x += cos * slideSpeed * dt;
         player.z -= sin * slideSpeed * dt;
+    } else if (!player.airborne && player.skid > 0) {
+        // skidding skis slide out of the turn
+        const drift = -Math.sign(player.edge) * player.skid * Math.min(1, Math.abs(player.edge) * 2) * player.speed * SKID_DRIFT;
+        player.x += cos * drift * dt;
+        player.z -= sin * drift * dt;
     }
 
     [player.x, player.z] = clampPosition(player.x, player.z);
@@ -919,7 +990,21 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             player.y = groundY;
         }
     } else {
-        if (!player.gliding && !player.wingsuit) player.verticalVelocity -= GRAVITY * dt;
+        if (!player.gliding && !player.wingsuit) {
+            player.verticalVelocity -= GRAVITY * dt;
+            // the rocket: straight up (your direction over the snow doesn't change)
+            if (player.rocketBurn > 0) {
+                player.verticalVelocity += ROCKET_THRUST * dt;
+                player.rocketBurn = Math.max(0, player.rocketBurn - dt);
+            }
+            if (player.rocketFlight) {
+                const v = player.verticalVelocity;
+                player.verticalVelocity -= (v > 0 ? RISE_DRAG : FALL_DRAG) * v * Math.abs(v) * dt;
+                rocketTop = Math.max(rocketTop, player.y - groundY);
+            }
+        } else {
+            player.rocketBurn = 0;          // (the wing or the wingsuit out: the rocket stops)
+        }
         player.y += player.verticalVelocity * dt;
 
         if (player.y <= groundY) {
@@ -1015,6 +1100,29 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         }
     }
     // K: climbing skins on (ski touring: walk uphill on the skis) or off
+    // B: the rocket on your back. One burn a flight (refuelled when you
+    // land); not on a lift, on foot, under the wing or in the wingsuit
+    const rocketPressed = input.rocket && !rocketWasPressed;
+    rocketWasPressed = input.rocket;
+    if (rocketPressed && !crashed) {
+        if (player.onFoot || player.skinning || player.climbing) showTrick('PUT YOUR SKIS ON FIRST (F)', 1.4);
+        else if (player.gliding || player.wingsuit || player.sliding >= 0) { /* (not now) */ }
+        else if (player.rocketUsed) showTrick('THE ROCKET IS EMPTY · REFUELLED WHEN YOU LAND', 1.6);
+        else {
+            player.rocketUsed = true;
+            player.rocketFlight = true;
+            player.rocketBurn = ROCKET_BURN;
+            rocketTop = 0;
+            if (!player.airborne) {
+                player.airborne = true;
+                player.airTime = 0;
+                player.verticalVelocity = Math.max(2, player.groundVerticalSpeed);
+                player.y += 0.05;
+            }
+            showTrick('ROCKET!', 1.5);
+        }
+    }
+
     const skinsPressed = input.skins && !skinsWasPressed;
     skinsWasPressed = input.skins;
     if (skinsPressed && !crashed) {
