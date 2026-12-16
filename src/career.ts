@@ -61,6 +61,7 @@ export interface CareerSave {
     profile?: Profile;                                         // who you are (see the YOUR SKIER page)
     matterhorn?: number;                                       // times on top of the Matterhorn (see resort/matterhornClimb.ts)
     tours?: string[];                                          // ski tours done (see resort/skiTours.ts)
+    rescues?: number;                                          // buried skiers dug out (see resort/avalancheRescue.ts)
     internationalPass?: string;                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 

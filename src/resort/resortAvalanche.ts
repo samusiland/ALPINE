@@ -160,8 +160,22 @@ export class ResortAvalanche {
         if (here && Math.random() < RATE[danger] * here * 0.25) this.trigger();
     }
 
+    // ---------- FOR THE RESCUES (resort/avalancheRescue.ts) ----------
+
+    // Could a slab break here (steep powder, high, off the pistes)?
+    canSlide(x: number, z: number): boolean {
+        return !this.slide && this.slidesHere(x, z) > 0;
+    }
+
+    // Is a slide still running? Where did each of its streams stop (its
+    // path, crown to front)? null: no slide
+    slideState(): { running: boolean; paths: number[][] } | null {
+        if (!this.slide) return null;
+        return { running: this.running(), paths: this.slide.streams.map(s => s.path.concat([s.x, s.z])) };
+    }
+
     // The slab breaks: the crack opens across the slope above you
-    trigger(x = player.x, z = player.z) {
+    trigger(x = player.x, z = player.z, message = 'AVALANCHE! SKI OUT TO THE SIDE!') {
         if (this.slide) this.clear();
         const danger = avalancheDanger();
         const { gx, gz, steep } = this.slope(x, z);
@@ -198,7 +212,7 @@ export class ResortAvalanche {
         };
         this.cooldown = COOLDOWN;
         playWhumpf();
-        showTrick('AVALANCHE! SKI OUT TO THE SIDE!', 4);
+        showTrick(message, 4);
         console.log(`ALPINE: avalanche at ${Math.round(x)}, ${Math.round(z)}: ${Math.round(width)} m wide, danger ${danger}`);
     }
 
@@ -392,8 +406,61 @@ export class ResortAvalanche {
         this.drawCloud(dt);
     }
 
+    // ---------- STANDING ON THE DEBRIS ----------
+    // The pile is up to a couple of metres deep: you (and anything put
+    // on it) stand on top of it, not on the snow underneath. Its points
+    // are sorted into 4 m cells, so finding the nearest few is quick.
+    private debrisCells = new Map<number, number[]>();
+    private debrisBox = { minX: 0, maxX: -1, minZ: 0, maxZ: -1 };
+
+    private indexDebris(columns: number) {
+        const cells = new Map<number, number[]>();
+        const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+        const count = ROWS * columns;
+        for (let k = 0; k < count; k++) {
+            const x = this.sheet[k * 3], z = this.sheet[k * 3 + 2];
+            const key = cellKey(Math.floor(x / 4), Math.floor(z / 4));
+            const list = cells.get(key);
+            if (list) list.push(k); else cells.set(key, [k]);
+            box.minX = Math.min(box.minX, x); box.maxX = Math.max(box.maxX, x);
+            box.minZ = Math.min(box.minZ, z); box.maxZ = Math.max(box.maxZ, z);
+        }
+        this.debrisCells = cells;
+        this.debrisBox = box;
+        // (only once it has stopped: while it runs, the flowing snow
+        // follows the slope underneath, not its own debris)
+        this.ground.extraHeight = this.running() ? null : (x, z) => this.debrisThickness(x, z);
+    }
+
+    // How deep the debris is here (0 off it): the nearby points' depths,
+    // the closest counting most
+    debrisThickness(x: number, z: number): number {
+        const b = this.debrisBox;
+        if (x < b.minX - 4 || x > b.maxX + 4 || z < b.minZ - 4 || z > b.maxZ + 4) return 0;
+        const cx = Math.floor(x / 4), cz = Math.floor(z / 4);
+        let sum = 0, weights = 0, nearest = Infinity;
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+            const list = this.debrisCells.get(cellKey(cx + i, cz + j));
+            if (!list) continue;
+            for (const k of list) {
+                const d2 = (this.sheet[k * 3] - x) ** 2 + (this.sheet[k * 3 + 2] - z) ** 2;
+                if (d2 > 36) continue;
+                nearest = Math.min(nearest, d2);
+                const w = 1 / (d2 + 0.5);
+                sum += this.top[k] * w;
+                weights += w;
+            }
+        }
+        if (!weights) return 0;
+        // (thinning out past the outermost points)
+        return sum / weights * (1 - Math.min(1, Math.max(0, Math.sqrt(nearest) - 3) / 3));
+    }
+
     private clear() {
         if (!this.slide) return;
+        this.ground.extraHeight = null;
+        this.debrisCells = new Map();
+        this.debrisBox = { minX: 0, maxX: -1, minZ: 0, maxZ: -1 };
         this.slide.entity.destroy();
         this.slide.blocks?.destroy();
         this.slide.mesh.destroy();
@@ -408,6 +475,7 @@ export class ResortAvalanche {
     // thick and lumpy where it stopped. And the crown: the fresh, blue-
     // white wall where the slab broke away.
     private buildDebris() {
+        this.ground.extraHeight = null;         // (built on the bare snow, not on itself; set again below)
         const slide = this.slide!;
         const g = this.ground;
         const list = slide.streams;
@@ -490,6 +558,7 @@ export class ResortAvalanche {
             indices.push(a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);    // the lip
         }
         this.sheet = positions.slice(0, ROWS * columns * 3);
+        this.indexDebris(columns);
         const normals = pc.calculateNormals(positions, indices);
         const mesh = slide.mesh;
         mesh.clear(true, false);
@@ -504,6 +573,12 @@ export class ResortAvalanche {
     // The pile: blocks and balls of hard snow, big and small, lying
     // about on the debris where it stopped
     private buildBlocks() {
+        const standOn = this.ground.extraHeight;
+        this.ground.extraHeight = null;         // (placed from the bare snow, like the sheet)
+        try { this.placeBlocks(); } finally { this.ground.extraHeight = standOn; }
+    }
+
+    private placeBlocks() {
         const slide = this.slide!;
         const columns = slide.streams.length + 2;
         const positions: number[] = [], colors: number[] = [], indices: number[] = [];
@@ -527,7 +602,9 @@ export class ResortAvalanche {
         mesh.setIndices(indices);
         mesh.update();
         const entity = new pc.Entity('Avalanche blocks');
-        entity.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, this.debrisMaterial)], castShadows: true, receiveShadows: true });
+        // (no shadows of their own: on these lumps, self-shadowing left
+        // dark criss-cross lines; the sheet's shading gives them shade)
+        entity.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, this.debrisMaterial)], castShadows: false, receiveShadows: true });
         app.root.addChild(entity);
         slide.blocks = entity;
     }
@@ -625,6 +702,10 @@ export class ResortAvalanche {
 
 // The debris rows: how far along the path each is (closer together
 // towards the front, where it piles up)
+function cellKey(cx: number, cz: number): number {
+    return (cx + 32768) * 65536 + (cz + 32768);
+}
+
 function rowShare(j: number): number {
     const t = j / (ROWS - 1);
     return 1 - Math.pow(1 - t, 1.8);
@@ -634,7 +715,7 @@ function rowShare(j: number): number {
 // of a broken slab), shaded a little darker underneath
 function addLump(positions: number[], colors: number[], indices: number[], x: number, y: number, z: number, size: number, turn: number) {
     const base = positions.length / 3;
-    const RINGS = 4, SIDES = 6;
+    const RINGS = 6, SIDES = 9;
     const sx = size * (0.8 + Math.random() * 0.5), sy = size * (0.45 + Math.random() * 0.3), sz = size * (0.7 + Math.random() * 0.5);
     const c = Math.cos(turn), s = Math.sin(turn);
     for (let r = 0; r <= RINGS; r++) {

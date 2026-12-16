@@ -175,6 +175,7 @@ export const player = {
     climbing: false,          // led up a mountain on foot (resort/matterhornClimb.ts)
     scramble: 0,              // 0 walking .. 1 climbing hand over hand (steep rock, while climbing)
     pressedToRock: false,     // stopped and pressed against the rock (rockfall)
+    digging: false,           // digging someone out of avalanche debris (resort/avalancheRescue.ts)
     skinning: false,          // climbing skins on the skis: walking uphill on them (K)
     gearChange: '' as '' | 'off' | 'on',    // taking the skis off / putting them on right now
     gearProgress: 0           // 0..1 through that (the skier stands still meanwhile)

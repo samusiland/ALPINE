@@ -808,8 +808,12 @@ export class ResortGround {
     }
 
     // The snow surface: the land plus natural bumps off the piste
+    // Something lying on the snow that you stand on (avalanche debris:
+    // resort/resortAvalanche.ts), in metres; null = nothing
+    extraHeight: ((x: number, z: number) => number) | null = null;
+
     surfaceHeight(x: number, z: number): number {
-        const base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0);
+        const base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0) + (this.extraHeight ? this.extraHeight(x, z) : 0);
         const powder = 1 - this.groomedAmount(x, z);
         if (powder <= 0) return base;
         // wind-blown drifts and buried rocks (a few tens of cm)

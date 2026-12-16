@@ -1666,6 +1666,12 @@ body.piste-map-open .now-playing {
 
 /* The Matterhorn climb: the story told on a dark screen (the night at
    the hut, the way down) */
+/* the avalanche rescue: the transceiver's read-out (orange, like one) */
+.rescue-hint {
+    border-bottom-color: #ff7a14;
+    font-variant-numeric: tabular-nums;
+}
+
 /* (the climb's hint: low and small, so your climber stays in view) */
 .climb-hint {
     bottom: 14px;
