@@ -187,7 +187,8 @@ export const player = {
     scramble: 0,              // 0 walking .. 1 climbing hand over hand (steep rock, while climbing)
     pressedToRock: false,     // stopped and pressed against the rock (rockfall)
     digging: false,           // digging someone out of avalanche debris (resort/avalancheRescue.ts)
-    gearScattered: false,     // a yard sale: skis and poles lying around the slope (yardSale.ts)
+    gearScattered: false,
+    indoors: false,           // inside your home (resort/homeInterior.ts)     // a yard sale: skis and poles lying around the slope (yardSale.ts)
     rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
     rocketFlight: false,      // up on the rocket, until you land
     rocketUsed: false,        // fired this flight (it's refuelled when you land)
@@ -259,12 +260,20 @@ export const SKIS_ON_SWAP = 0.5;       // ...skis set down on the snow, stepping
 // climb: resort/matterhornClimb.ts): it moves the walker instead of the
 // keys doing it. null = walk freely
 let walkLeader: ((dt: number, input: PlayerInput) => void) | null = null;
+// Inside a home (resort/homeInterior.ts): its own walking, within the room
+let indoorWalk: ((dt: number, input: PlayerInput) => void) | null = null;
+export function setIndoorWalk(walk: ((dt: number, input: PlayerInput) => void) | null) {
+    indoorWalk = walk;
+    player.indoors = !!walk;
+}
+
 export function setWalkLeader(leader: ((dt: number, input: PlayerInput) => void) | null) {
     walkLeader = leader;
     player.climbing = !!leader;
 }
 
 function walkStep(dt: number, input: PlayerInput) {
+    if (indoorWalk) { indoorWalk(dt, input); return; }
     if (walkLeader) { walkLeader(dt, input); return; }
     const turn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
     player.heading += turn * WALK_TURN * dt;
@@ -296,7 +305,19 @@ function walkStep(dt: number, input: PlayerInput) {
         }
         // going down with skins on: they brake, a slow glide
         if (slope < 0 && forward > 0) target *= 1 + Math.min(0.6, -slope * 1.5);
-    } else if (slope > 0) target *= Math.max(0, 1 - slope / MAX_WALK_SLOPE);
+    } else if (slope > 0) {
+        // Uphill on foot: a bit slower as it steepens; from ~25° you lean
+        // in and scramble up on hands and feet (slower, but you get up);
+        // only past ~50° is it too steep
+        const scramble = Math.max(0, Math.min(1, (slope - 0.45) / 0.35));
+        player.scramble += (scramble - player.scramble) * Math.min(1, dt * 3);
+        target *= 1 - 0.3 * Math.min(1, slope / MAX_WALK_SLOPE);
+        target *= 1 - 0.3 * player.scramble;
+        if (slope > 1.0) target *= Math.max(0, 1 - (slope - 1.0) / 0.25);
+        if (input.grab) target *= 1 - 0.5 * player.scramble;      // (no running up on all fours)
+    }
+    if (!skins && slope <= 0.45) player.scramble += (0 - player.scramble) * Math.min(1, dt * 3);
+    if (skins) player.scramble = 0;
 
     player.walkSpeed += (target - player.walkSpeed) * Math.min(1, dt * 6);
     let x = player.x + Math.sin(h) * player.walkSpeed * dt;
@@ -1079,8 +1100,17 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         if (!bareWarned) showTrick(`NO SNOW ON ${bare}`, 1.2);
     }
     bareWarned = !!bare;
-    if (feetPressed && player.gearScattered) {
-        showTrick('PICK UP YOUR SKIS AND POLES FIRST', 1.4);
+    if (feetPressed && player.indoors) {
+        showTrick('GO OUTSIDE FIRST (ENTER AT THE DOOR)', 1.4);
+    } else if (feetPressed && player.gearScattered) {
+        // after a yard sale: back into your skis (yardSale.ts tidies up)
+        if (player.onFoot && !crashed) {
+            player.gearScattered = false;
+            player.gearChange = 'on';
+            player.gearProgress = 0;
+            player.speed = 0;
+            showTrick('BACK INTO YOUR SKIS', 1.4);
+        }
     } else if (feetPressed && player.onFoot && player.onDeck) {
         showTrick('WALK DOWN THE STAIRS FIRST: NO SKIING ON THE PLATFORM', 1.6);
     } else if (feetPressed && player.onFoot && bare) {
@@ -1108,7 +1138,7 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     // burn, even in the air; not on a lift, on foot, under the wing or in the wingsuit
     const rocketPressed = input.rocket && !rocketWasPressed;
     rocketWasPressed = input.rocket;
-    if (rocketPressed && !crashed) {
+    if (rocketPressed && !crashed && !player.indoors) {
         if (player.onFoot || player.skinning || player.climbing) showTrick('PUT YOUR SKIS ON FIRST (F)', 1.4);
         else if (player.gliding || player.wingsuit || player.sliding >= 0) { /* (not now) */ }
         else {
@@ -1129,7 +1159,7 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
 
     const skinsPressed = input.skins && !skinsWasPressed;
     skinsWasPressed = input.skins;
-    if (skinsPressed && !crashed) {
+    if (skinsPressed && !crashed && !player.indoors) {
         if (player.onFoot) showTrick('PUT YOUR SKIS ON FIRST (F), THEN THE SKINS (K)', 1.6);
         else if (player.airborne || player.gliding || player.wingsuit || player.sliding >= 0) { /* (not in the air) */ }
         else if (player.skinning) {

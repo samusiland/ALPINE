@@ -307,7 +307,7 @@ export function createResortWorld(slug: string): World {
             rescue.update(dt, races.active);
             races.update(dt);
             shops.update(races.active);
-            restaurants.update(races.active);
+            restaurants.update(races.active || properties.atOwnDoor());
             climb.update(dt, races.active);
             wildlife.update(dt, cameraEntity);
             tours.update(races.active);

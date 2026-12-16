@@ -14,6 +14,7 @@ import type { ResortGround } from './resortGround.ts';
 import type { StreetIndex } from './villageStreets.ts';
 import type { Place } from './villageData.ts';
 import type { Point } from './types.ts';
+import { HomeInterior, type HomeSite } from './homeInterior.ts';
 
 // --------------------------------------------------
 // PROPERTIES FOR SALE (in the resort)
@@ -109,7 +110,7 @@ const KINDS: Kind[] = [
     }
 ];
 
-interface Spot { property: Property; sign: pc.MeshInstance }
+interface Spot { property: Property; sign: pc.MeshInstance; site: HomeSite }
 
 export class ResortProperties {
     private readonly spots: Spot[] = [];
@@ -118,6 +119,7 @@ export class ResortProperties {
     private readonly hint: HTMLDivElement;
     private enter = false;
     private shown = '';
+    readonly interior: HomeInterior;
 
     constructor(ground: ResortGround, macro: MacroMaps, streets: StreetIndex, places: Place[], middle: Point) {
         // every building, with what we need to choose
@@ -180,9 +182,16 @@ export class ResortProperties {
                 area: c.area * storeys * 0.8, altitude: c.altitude,
                 x: door.standX, z: door.standZ, heading: Math.atan2(-door.nx, -door.nz) * 180 / Math.PI
             });
-            this.spots.push({ property: properties[properties.length - 1], sign: this.buildSign(ground, macro, door, kind.price) });
+            this.spots.push({
+                property: properties[properties.length - 1], sign: this.buildSign(ground, macro, door, kind.price),
+                site: {
+                    property: properties[properties.length - 1], outline: c.outline, levels: c.levels,
+                    wallX: door.standX - door.nx * 5, wallZ: door.standZ - door.nz * 5, nx: door.nx, nz: door.nz
+                }
+            });
         });
 
+        this.interior = new HomeInterior((x, z) => ground.surfaceHeight(x, z));
         this.sold = signMaterial(macro, 'sold', 0);
         for (const spot of this.spots) this.forSale.set(spot.property.id, spot.sign.material as pc.StandardMaterial);
         this.refreshSigns();
@@ -220,12 +229,20 @@ export class ResortProperties {
         }
     }
 
+    // At the door of a home of yours (or inside): ENTER is for going in
+    // (not for the restaurant's menu, when it's your restaurant)
+    atOwnDoor(): boolean {
+        if (this.interior.inside || player.indoors) return true;
+        return allProperties().some(p => ownsProperty(p.id) && Math.hypot(p.x - player.x, p.z - player.z) < REACH);
+    }
+
     update(dt: number, busy: boolean) {
         updateRent(dt);
+        this.interior.update(dt);
         const enter = this.enter;
         this.enter = false;
         let near: Property | null = null;
-        if (!busy && !player.riding && !player.airborne && !player.gliding && player.speed < 3) {
+        if (!busy && !this.interior.inside && !player.indoors && !player.riding && !player.airborne && !player.gliding && player.speed < 3) {
             let best = REACH;
             for (const p of allProperties()) {
                 const d = Math.hypot(p.x - player.x, p.z - player.z);
@@ -245,7 +262,10 @@ export class ResortProperties {
         if (near && enter) {
             this.shown = '';
             this.hint.style.display = 'none';
-            openProperty(near.id);
+            // your own: walk in; one for sale: the agent's page
+            const spot = this.spots.find(s => s.property.id === near!.id);
+            if (ownsProperty(near.id) && spot) this.interior.enter(spot.site);
+            else openProperty(near.id);
         }
     }
 

@@ -31,6 +31,12 @@ const HEIGHT_SMOOTHING = 10;    // how quickly it follows up and down
 const SHOWCASE_SMOOTHING = 3;   // how quickly it moves to/from the menu view
 
 let yaw = 0;                    // camera direction in degrees (0 = downhill)
+// Indoors: where the camera goes instead (fills in position and target)
+let indoorView: ((position: pc.Vec3, target: pc.Vec3) => boolean) | null = null;
+export function setIndoorView(view: ((position: pc.Vec3, target: pc.Vec3) => boolean) | null) {
+    indoorView = view;
+}
+
 let focusY = 0;                 // smoothed skier height
 let cameraY = 0;                // smoothed camera height
 let lastBodyY = 0;              // (flying: the heights last frame)
@@ -196,13 +202,19 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     showcaseAmount = approach(showcaseAmount, menuOpen ? 1 : 0, SHOWCASE_SMOOTHING, dt === 0 ? 1 : dt);
     const blend = easeInOut(showcaseAmount);
 
+    // ---------- INDOORS ----------
+    // In your home (resort/homeInterior.ts): close behind you, kept
+    // inside the walls (and no swinging round to the front for the menu)
+    let mix = blend;
+    if (indoorView && indoorView(chasePosition, chaseTarget)) mix = 0;
+
     // ---------- COMBINE ----------
-    finalPosition.lerp(chasePosition, showcasePosition, blend);
-    finalTarget.lerp(chaseTarget, showcaseTarget, blend);
+    finalPosition.lerp(chasePosition, showcasePosition, mix);
+    finalTarget.lerp(chaseTarget, showcaseTarget, mix);
 
     cameraEntity.setPosition(finalPosition);
     cameraEntity.lookAt(finalTarget);
 
     // Wider view at speed makes it feel faster
-    cameraEntity.camera!.fov = BASE_FOV + SPEED_FOV * speedAmount * (1 - blend) - 12 * blend;
+    cameraEntity.camera!.fov = BASE_FOV + SPEED_FOV * speedAmount * (1 - mix) - 12 * mix;
 }

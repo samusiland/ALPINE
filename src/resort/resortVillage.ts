@@ -4,6 +4,7 @@ import { glowsAtNight } from './nightLights.ts';
 import { addObstacle } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
 import { insidePolygon } from './osm.ts';
+import { HOME_CUT_CHUNK } from './homeInterior.ts';
 import {
     createFacadeTextures, createRailingTexture, createSignAtlas, FACADE_BAYS, MAX_SIGNS,
     type FacadeStyle, type SignAtlas, type SignLook
@@ -212,6 +213,9 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
         m.diffuseVertexColor = true;
         setup(m);
         applyMountainLight(m, macro);
+        // (inside your home its own walls aren't drawn: homeInterior.ts)
+        m.getShaderChunks(pc.SHADERLANGUAGE_GLSL).set('alphaTestPS', HOME_CUT_CHUNK);
+        if (!m.alphaTest) m.alphaTest = 0.001;
         m.update();
         materials.set(key, m);
     };

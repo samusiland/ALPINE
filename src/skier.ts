@@ -625,7 +625,7 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         if (player.digging) return { ankle: 30, thighBack: 72, spine: 52, armForward: 50, armOut: 10, elbow: 40, poleAngle: 0 };
         // (climbing steep rock: knees bent, leaning in to the mountain;
         // pressed flat against it when stones come down)
-        const k = player.climbing ? (player.pressedToRock ? 1 : player.scramble) : 0;
+        const k = player.climbing ? (player.pressedToRock ? 1 : player.scramble) : player.onFoot ? player.scramble : 0;
         const press = player.climbing && player.pressedToRock ? 1 : 0;
         return {
             ankle: 6 + 6 * jog + 20 * k, thighBack: 6 + 9 * jog + 34 * k + 10 * press, spine: 5 + 7 * jog + 34 * k + 12 * press,
@@ -860,7 +860,8 @@ export function updateSkierModel(
     hockeyStopping: boolean
 ) {
     carrySkis(player.onFoot);
-    backSkis(player.skisOnBack);
+    // (scrambling up something steep on foot: skis on the back, hands free)
+    backSkis(player.skisOnBack || (player.onFoot && !player.climbing && player.scramble > 0.15));
     if (carried) carriedPlacement(carried);
     const crash = crashPose();
     const fallen = updateCrash(dt);
@@ -1014,7 +1015,7 @@ export function updateSkierModel(
     // swing, and a bounce (a moment with both feet off the snow), so the
     // body is lowest as each foot lands and highest in between
     const jog = jogAmount();
-    const climbK = player.climbing ? player.scramble : 0;      // (high, short steps up the rock)
+    const climbK = player.climbing || player.onFoot ? player.scramble : 0;      // (high, short steps up the rock)
     const stepLength = (skins ? Math.min(0.42, 0.2 + player.speed * 0.1) : Math.min(0.34 + 0.03 * jog, 0.12 + player.speed * 0.09)) * walkAmount * (1 - 0.4 * climbK);
     const phase = player.walkCycle * Math.PI * 2;
     const footZ = legs.map(leg => stepLength * Math.sin(phase + (leg.side > 0 ? 0 : Math.PI)) - 0.04 * jog * walkAmount);
@@ -1149,7 +1150,7 @@ export function updateSkierModel(
             elbow = 25 + 35 * (1 - heave);
             armOut = 6;
             poleAngle = 0;
-        } else if (player.climbing && !player.riding) {
+        } else if ((player.climbing || (player.onFoot && player.scramble > 0.15)) && !player.riding) {
             // Climbing (skis on the back, both hands free): on easy ground
             // the arms swing; on steep rock each hand reaches up to the
             // next hold in turn, with the opposite foot, and pulls down

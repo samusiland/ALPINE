@@ -12,7 +12,7 @@ import { rideName } from './hud';
 import { pisteAt } from './world/ground';
 import type { World } from './worldModule';
 import { createSkier, updateSkierModel, updateSkierPosition, skier } from './skier';
-import { player, updatePlayer, resetPlayer } from './player';
+import { player, updatePlayer, resetPlayer, type PlayerFrame } from './player';
 import { readInput } from './input';
 import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
 import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
@@ -70,6 +70,35 @@ console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)
 // GAME LOOP (runs once per frame; dt = seconds since last frame)
 // --------------------------------------------------
 
+// A safety net: if one part of the game fails, the rest carries on (the
+// skier, the camera, the world keep moving) instead of everything
+// freezing; the error is written to the browser's console once
+const failed = new Set<string>();
+function safely(name: string, step: () => void) {
+    try {
+        step();
+    } catch (error) {
+        if (!failed.has(name)) {
+            failed.add(name);
+            console.error(`ALPINE: ${name} failed (the game carries on without it this frame)`, error);
+        }
+    }
+}
+
+// ...and if the skier's position ever stops being a number (a bad
+// calculation), put them back where they last were
+const lastGood = { x: 0, y: 0, z: 0, heading: 0 };
+function checkPlayer() {
+    const ok = [player.x, player.y, player.z, player.heading, player.speed, player.verticalVelocity].every(Number.isFinite);
+    if (ok) {
+        lastGood.x = player.x; lastGood.y = player.y; lastGood.z = player.z; lastGood.heading = player.heading;
+        return;
+    }
+    console.error('ALPINE: the skier\'s position went wrong; put back');
+    Object.assign(player, { x: lastGood.x, y: lastGood.y, z: lastGood.z, heading: lastGood.heading, speed: 0, verticalVelocity: 0, walkSpeed: 0, airRotation: 0, flipRotation: 0 });
+    snapCamera();
+}
+
 app.on('update', (dt: number) => {
     // While the menu is open the game is paused: only the camera moves
     // The piste map pauses the game too; it moves the camera itself
@@ -89,9 +118,11 @@ app.on('update', (dt: number) => {
     const input = readInput();
 
     // The lifts run first: they move the player while they ride them
-    world.beforePlayer(dt, input);
-    const frame = updatePlayer(dt, input);
-    world.afterPlayer(dt);
+    safely('the world (before you)', () => world.beforePlayer(dt, input));
+    let frame: PlayerFrame = { steering: 0, braking: false, hockeyStopping: false, landedThisFrame: false, resetThisFrame: false };
+    safely('the skier', () => { frame = updatePlayer(dt, input); });
+    checkPlayer();
+    safely('the world (after you)', () => world.afterPlayer(dt));
 
     // Tracks only exist on the snow: break the track while in the air
     // (any jump or bump), on the chairlift and after a restart
@@ -103,21 +134,21 @@ app.on('update', (dt: number) => {
         snapCamera();
     }
 
-    updateYardSale(dt);
-    updateSkierModel(dt, frame.steering, frame.braking, frame.hockeyStopping);
-    updateGlider(dt);
-    updateRocket(dt);
-    updateWingsuit(dt);
+    safely('the yard sale', () => updateYardSale(dt));
+    safely('the skier model', () => updateSkierModel(dt, frame.steering, frame.braking, frame.hockeyStopping));
+    safely('the wing', () => updateGlider(dt));
+    safely('the rocket', () => updateRocket(dt));
+    safely('the wingsuit', () => updateWingsuit(dt));
 
     const onSnow = !player.airborne && !player.riding && player.sliding < 0 && !player.onFoot;
 
     if (onSnow) {
-        updateSkiTracks(frame.braking, frame.hockeyStopping);
+        safely('the ski tracks', () => updateSkiTracks(frame.braking, frame.hockeyStopping));
     }
 
-    updateSnowSpray(dt, onSnow, frame.steering, frame.braking, frame.hockeyStopping, frame.landedThisFrame);
+    safely('the snow spray', () => updateSnowSpray(dt, onSnow, frame.steering, frame.braking, frame.hockeyStopping, frame.landedThisFrame));
 
-    updateCamera(dt, false);
+    safely('the camera', () => updateCamera(dt, false));
     // The speedometer is only for skiing, not for the lift or the carpet
     const onRide = player.riding || player.onCarpet || player.towed >= 0;
     showSpeed(player.speed, !onRide);

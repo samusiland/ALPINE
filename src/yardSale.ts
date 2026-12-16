@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
 import { player, CRASH_DURATION } from './player';
-import { surfaceHeight } from './world/heightfield';
+import { surfaceHeight } from './world/ground';
 import { buildSki, scatterGear, setTumble } from './skier';
 import { MeshBuilder } from './meshBuilder';
 import { skiMaterial, poleMaterial } from './materials';
@@ -12,16 +12,13 @@ import { burst, thump } from './audio';
 // YARD SALE
 //
 // A big crash (fast, or a long drop): you cartwheel down the slope and
-// your skis and poles are torn off and thrown about, landing scattered
-// over the snow (now and then a ski sticks up out of it). You get up on
-// foot and walk round picking them up; with all four back you step into
-// your skis again.
+// your skis and poles come off, sliding down with you and coming to rest
+// close by (now and then a ski sticks up out of the snow). You get up on
+// foot, and F clicks you back into them.
 // --------------------------------------------------
 
 const YARD_SPEED = 15;          // m/s (54 km/h): crash faster than this and it's a yard sale
 const YARD_DROP = 16;           // ...or landing this fast (m/s down)
-const PICK_UP = 1.8;            // m: close enough to pick a thing up
-const TOO_FAR = 400;            // m: walked off (a lift, a taxi): the gear is brought to you
 const HOLD_DOWN = CRASH_DURATION - 0.45;   // the crash timer while tumbling (lying on the snow)
 
 interface Item {
@@ -33,6 +30,7 @@ interface Item {
     spinYaw: number; spinPitch: number; spinRoll: number;
     resting: boolean;
     sliding: boolean;           // down on the snow, sliding to a stop
+    offX: number; offZ: number; // where it comes to rest, from you
     stuck: boolean;             // a ski standing up in the snow
 }
 
@@ -74,15 +72,18 @@ function makeItem(name: string, mesh: pc.Mesh, material: pc.Material, side: numb
     app.root.addChild(entity);
     const h = player.heading * Math.PI / 180;
     const fx = Math.sin(h), fz = Math.cos(h);
-    const v = lastSpeed * (0.3 + Math.random() * 0.5);
-    const out = (Math.random() * 2.5 + 0.5) * side;
+    // (they come off and slide down with you, ending up close by)
+    const v = lastSpeed * (0.3 + Math.random() * 0.15);
+    const out = (Math.random() * 1.2 + 0.3) * side;
+    const spot = Math.random() * Math.PI * 2;
     return {
         name, entity,
         x: player.x + side * 0.2, y: player.y + 0.4, z: player.z,
-        vx: fx * v + fz * out, vy: 3 + Math.random() * 4.5, vz: fz * v - fx * out,
+        vx: fx * v + fz * out, vy: 1 + Math.random() * 1.8, vz: fz * v - fx * out,
         yaw: player.heading, pitch: 0, roll: 0,
-        spinYaw: (Math.random() - 0.5) * 1200, spinPitch: (Math.random() - 0.5) * 900, spinRoll: (Math.random() - 0.5) * 700,
-        resting: false, sliding: false, stuck: false
+        spinYaw: (Math.random() - 0.5) * 500, spinPitch: (Math.random() - 0.5) * 300, spinRoll: (Math.random() - 0.5) * 300,
+        resting: false, sliding: false, stuck: false,
+        offX: Math.cos(spot) * (1.2 + Math.random() * 1.6), offZ: Math.sin(spot) * (1.2 + Math.random() * 1.6)
     };
 }
 
@@ -120,10 +121,12 @@ function clear() {
 // The flying gear: thrown up, tumbling, bouncing and sliding to a stop
 function fly(item: Item, dt: number) {
     if (item.resting) return;
-    if (!item.sliding) item.vy -= 9.81 * dt;
-    item.x += item.vx * dt;
-    item.y += item.vy * dt;
-    item.z += item.vz * dt;
+    if (!item.sliding) {
+        item.vy -= 9.81 * dt;
+        item.x += item.vx * dt;
+        item.y += item.vy * dt;
+        item.z += item.vz * dt;
+    }
     item.yaw += item.spinYaw * dt;
     if (!item.sliding) {
         item.pitch += item.spinPitch * dt;
@@ -151,13 +154,20 @@ function fly(item: Item, dt: number) {
     // sliding on the snow: lying flat, slowing down
     item.sliding = true;
     item.vy = 0;
+    // (they slide down the slope alongside you, each at its own spot a
+    // metre or two away, and come to rest when you do)
+    const tx = player.x + item.offX, tz = player.z + item.offZ;
+    const k = Math.min(1, dt * 2.2);
+    const nx = item.x + (tx - item.x) * k, nz = item.z + (tz - item.z) * k;
+    item.vx = (nx - item.x) / Math.max(dt, 1e-3); item.vz = (nz - item.z) / Math.max(dt, 1e-3);
+    item.x = nx; item.z = nz;
+    item.y = surfaceHeight(item.x, item.z) + 0.03;
     const speed = Math.hypot(item.vx, item.vz);
-    const slower = Math.max(0, speed - 7 * dt);
-    if (speed > 0) { item.vx *= slower / speed; item.vz *= slower / speed; }
+    const far = Math.hypot(tx - item.x, tz - item.z);
     item.spinYaw *= Math.exp(-4 * dt);
     item.pitch += (Math.round(item.pitch / 180) * 180 - item.pitch) * Math.min(1, dt * 8);
     item.roll += (Math.round(item.roll / 180) * 180 - item.roll) * Math.min(1, dt * 8);
-    if (slower < 0.15) item.resting = true;
+    if (speed < 0.15 && player.speed < 0.3 && far < 0.3) item.resting = true;
 }
 
 function place(item: Item) {
@@ -167,8 +177,6 @@ function place(item: Item) {
     rotation.setFromEulerAngles(item.pitch, item.yaw, item.roll);
     item.entity.setRotation(rotation);
 }
-
-const ARROWS = ['↑', '↖', '←', '↙', '↓', '↘', '→', '↗'];
 
 function showHint(text: string) {
     if (!hint) {
@@ -230,35 +238,12 @@ export function updateYardSale(dt: number) {
         return;
     }
 
-    // picking things up
-    let nearest: Item | null = null;
-    let nearestDistance = Infinity;
-    for (const item of items) {
-        const d = Math.hypot(item.x - player.x, item.z - player.z);
-        if (d < PICK_UP) {
-            item.entity.destroy();
-            items = items.filter(i => i !== item);
-            showTrick(`GOT YOUR ${item.name}`, 1.2);
-            burst({ volume: 0.25, seconds: 0.12, frequency: 2400, type: 'bandpass', q: 2 });
-            continue;
-        }
-        if (d < nearestDistance) { nearestDistance = d; nearest = item; }
-    }
+    // standing there, your skis and poles beside you: F clicks you back
+    // into them (player.ts ends the yard sale)
+    showHint('YARD SALE! YOUR SKIS CAME OFF\nF: CLICK BACK INTO THEM');
+}
 
-    if (items.length === 0 || nearestDistance > TOO_FAR) {
-        // all of it back (or brought to you): skis on
-        if (items.length) showTrick('A FRIENDLY SKIER BROUGHT YOUR GEAR', 2);
-        else showTrick('ALL YOUR GEAR BACK · SKIS ON', 1.8);
-        clear();
-        player.gearScattered = false;
-        wasScattered = false;
-        player.gearChange = 'on';
-        player.gearProgress = 0;
-        return;
-    }
-
-    const bearing = Math.atan2(nearest!.x - player.x, nearest!.z - player.z) * 180 / Math.PI;
-    const turn = ((bearing - player.heading) % 360 + 540) % 360 - 180;
-    const arrow = ARROWS[((Math.round(turn / 45) % 8) + 8) % 8];
-    showHint(`YARD SALE! PICK UP YOUR GEAR · ${items.length} LEFT\n${nearest!.name} ${arrow} ${Math.round(nearestDistance)} M`);
+// For tests
+export function yardSaleItems() {
+    return items;
 }
