@@ -13,7 +13,8 @@ import { snapCamera } from '../camera';
 import { nightLightsOn } from './nightLights.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
-import { createGuide, poseGuide, createRope, hangRope, showRope, addSolvayHut, addFixedRopes, addSummitCross, type Guide, type Rope } from './matterhornModels.ts';
+import { createGuide, poseGuide, createRope, hangRope, showRope, addSolvayHut, addFixedRopes, addSummitCross, createFallingRocks, type Guide, type Rope } from './matterhornModels.ts';
+import { soundSystem, soundOutput } from '../audio';
 import type { Vec3Tuple } from '../meshBuilder';
 
 // --------------------------------------------------
@@ -42,6 +43,29 @@ const STEP = 4;                     // metres between the route's points
 const AHEAD = 6;                    // metres the guide is ahead of you on the rope
 const LOST = 30;                    // metres off the route: you were moved away (map, heli, R)
 const EVENING = 18 * 60, START = 3 * 60 + 30;           // dinner at the hut; off at 3:30
+
+// Breath: the air gets thin up there. Climbing uses it (more when
+// pushing on with SHIFT, more the higher you are), a rest gets it back
+const BREATH_USE = 0.008;           // per second at the normal pace, at the hut
+const BREATH_USE_FAST = 0.05;       // per second with SHIFT
+const BREATH_BACK = 0.14;           // per second standing still
+const TIRED = 0.12;                 // below this: only a slow plod
+
+// Rockfall: now and then a stone comes down the ridge. Stop (let go of
+// W) and press yourself against the rock until it has passed
+const ROCKFALL_EVERY: [number, number] = [35, 75];   // seconds of climbing between
+const ROCKFALL_WARNING = 1.6;       // seconds from the shout to the stones passing
+const ROCKFALL_PASS = 2.2;          // seconds the stones take to fly past
+
+// what your guide says at each landmark
+const GUIDE_TALK: Record<string, string> = {
+    'THE FIRST FIXED ROPES ABOVE THE HUT': 'YOUR GUIDE: "STAY CLOSE. IN THE DARK THE ROUTE IS EASY TO LOSE."',
+    'THE LOWER MOSELEY SLAB': 'YOUR GUIDE: "MOSELEY SLAB. A CLIMBER FELL HERE IN 1879. HANDS ON THE ROCK."',
+    'THE SOLVAY HUT · 4,003 M': 'YOUR GUIDE: "THE SOLVAY HUT, ONLY FOR EMERGENCIES. A DRINK, THEN ON."',
+    'THE UPPER MOSELEY SLAB': 'YOUR GUIDE: "OVER 4,000 M NOW. BREATHE SLOWLY, SMALL STEPS."',
+    'THE SHOULDER · THE FIXED ROPES START': 'YOUR GUIDE: "CRAMPONS ON. FROM HERE WE PULL UP ON THE FIXED ROPES."',
+    'THE ROOF · THE LAST SNOW SLOPE': 'YOUR GUIDE: "THE ROOF. ONE STEP AT A TIME. THE TOP IS RIGHT THERE."'
+};
 
 // the landmarks: real height, name
 const LANDMARKS: [number, string][] = [
@@ -82,6 +106,15 @@ export class MatterhornClimb {
     private shown = '';
     private message = '';
     private messageTime = 0;
+    private breath = 1;             // 0..1 (see BREATH_USE)
+    private tiredWarned = false;
+    private talk = '';              // what the guide just said
+    private talkTime = 0;
+    private rockIn = 0;             // seconds until the next rockfall
+    private rockT = -1;             // seconds into a rockfall (-1 = none)
+    private rockHit = false;
+    private readonly rocks: pc.Entity[];
+    private readonly rockFlight: { x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number }[] = [];
 
     constructor(ground: ResortGround, macro: MacroMaps, hut: { x: number; z: number } | null) {
         this.ground = ground;
@@ -89,6 +122,7 @@ export class MatterhornClimb {
         this.guide.root.enabled = false;
         this.rope = createRope(macro);
         showRope(this.rope, false);
+        this.rocks = createFallingRocks(macro);
 
         // your headlamp (on at night)
         this.lamp = new pc.Entity('Headlamp');
@@ -100,7 +134,7 @@ export class MatterhornClimb {
         app.root.addChild(this.lamp);
 
         this.hint = document.createElement('div');
-        this.hint.className = 'race-hint shop-hint';
+        this.hint.className = 'race-hint shop-hint climb-hint';
         document.querySelector('#hud')!.appendChild(this.hint);
         this.card = document.createElement('div');
         this.card.className = 'climb-card';
@@ -284,8 +318,15 @@ export class MatterhornClimb {
     // The climb moves you (player.ts calls this instead of walking)
     private lead = (dt: number, input: PlayerInput) => {
         let want = 0;
-        if (this.phase === 'climb' && this.skip < 0 && input.accelerate) want = input.grab ? FAST : PACE;
+        if (this.phase === 'climb' && this.skip < 0 && input.accelerate) want = input.grab && this.breath > TIRED ? FAST : PACE;
+        // steep rock: hand over hand, slower; out of breath: a slow plod
+        const grade = (this.at(this.s + 3).y - this.at(this.s - 3).y) / 6;
+        const scramble = this.phase === 'climb' ? Math.max(0, Math.min(1, (grade - 0.22) / 0.45)) : 0;
+        player.scramble += (scramble - player.scramble) * Math.min(1, dt * 3);
+        want *= 1 - 0.4 * player.scramble;
+        if (this.breath < TIRED) want = Math.min(want, PACE * 0.35);
         this.pace += (want - this.pace) * Math.min(1, dt * 4);
+        player.pressedToRock = this.rockT >= 0 && this.pace < 0.25;
         const before = this.s;
         this.s = Math.min(this.length, this.s + this.pace * dt);
         const p = this.at(this.s);
@@ -390,6 +431,8 @@ export class MatterhornClimb {
             if (t > 11) {
                 setFade(0);
                 this.phase = 'climb';
+                this.breath = 1;
+                this.rockIn = this.nextRockfall();
                 showTrick('THE HÖRNLI RIDGE · 1,200 M TO THE SUMMIT', 3);
             }
         }
@@ -401,6 +444,7 @@ export class MatterhornClimb {
         const p = this.at(s);
         placePlayer(p.x, p.z, this.headingAt(s + 1), true);
         player.y = p.y;
+        player.skisOnBack = true;           // (both hands free for the rock)
         setWalkLeader(this.lead);
         this.guideS = Math.min(this.length, s + AHEAD);
         snapCamera();
@@ -416,7 +460,10 @@ export class MatterhornClimb {
         while (this.nextMark < this.marks.length && this.s >= this.marks[this.nextMark].s - 1) {
             const mark = this.marks[this.nextMark++];
             if (mark.name !== 'THE SUMMIT') showTrick(mark.name, 3.5);
+            if (GUIDE_TALK[mark.name]) { this.talk = GUIDE_TALK[mark.name]; this.talkTime = 7; }
         }
+        this.updateBreath(dt);
+        this.updateRockfall(dt);
         if (this.s >= this.length - 0.5) { this.reachTop(); return; }
 
         // ENTER: skip to the next landmark (a quick fade; the time it
@@ -439,13 +486,170 @@ export class MatterhornClimb {
         }
         const left = this.length - this.s;
         const next = this.marks[this.nextMark];
-        this.setHint(`${next ? `${next.name === 'THE SUMMIT' ? 'THE SUMMIT' : next.name.split(' · ')[0]} IN ${Math.max(0, Math.round(next.s - this.s))} M` : ''} · ${Math.round(left)} M TO THE TOP\nHOLD W TO CLIMB · ENTER TO SKIP AHEAD · X TO TURN BACK`);
+        const where = `${next ? `${next.name === 'THE SUMMIT' ? 'THE SUMMIT' : next.name.split(' · ')[0]} IN ${Math.max(0, Math.round(next.s - this.s))} M` : ''} · ${Math.round(left)} M TO THE TOP`;
+        const bars = Math.round(this.breath * 10);
+        const breath = `BREATH ${'▮'.repeat(bars)}${'▯'.repeat(10 - bars)}${this.breath < TIRED ? ' · OUT OF BREATH: STOP TO REST' : ''}`;
+        let top = where;
+        if (this.rockT >= 0 && this.rockT < ROCKFALL_WARNING + ROCKFALL_PASS) top = 'ROCKFALL! LET GO OF W: PRESS YOURSELF AGAINST THE ROCK!';
+        else if (this.talkTime > 0) top = this.talk;
+        this.talkTime -= dt;
+        this.setHint(`${top}\n${breath}\nHOLD W TO CLIMB · SHIFT PUSH ON · ENTER SKIP AHEAD · X TURN BACK`);
+    }
+
+    private nextRockfall(): number {
+        return ROCKFALL_EVERY[0] + Math.random() * (ROCKFALL_EVERY[1] - ROCKFALL_EVERY[0]);
+    }
+
+    // Breath: used climbing (more with SHIFT, more the higher), back resting
+    private updateBreath(dt: number) {
+        const high = 1 + Math.max(0, player.y - 3300) / 1000;     // (2.2x on the top)
+        const fast = this.pace > PACE * 1.05;
+        if (this.pace > 0.2) this.breath -= (fast ? BREATH_USE_FAST : BREATH_USE * (1 + player.scramble)) * high * dt;
+        else this.breath += BREATH_BACK * dt;
+        this.breath = Math.max(0, Math.min(1, this.breath));
+        if (this.breath < TIRED && !this.tiredWarned) {
+            this.tiredWarned = true;
+            this.talk = 'YOUR GUIDE: "SLOW DOWN. STOP AND BREATHE, THE AIR IS THIN UP HERE."';
+            this.talkTime = 5;
+        }
+        if (this.breath > 0.5) this.tiredWarned = false;
+    }
+
+    // Rockfall: the guide shouts, then a few stones bounce down the ridge
+    // past you. Moving when they arrive: one hits you (your helmet saves
+    // you, but it knocks the wind out of you)
+    private updateRockfall(dt: number) {
+        if (this.skip >= 0) return;
+        if (this.rockT < 0) {
+            // (not in the first part, at night by the hut)
+            if (player.y < 3450) return;
+            this.rockIn -= dt;
+            if (this.rockIn > 0) return;
+            this.rockT = 0;
+            this.rockHit = false;
+            this.startStones();
+            this.shout();
+            return;
+        }
+        const before = this.rockT;
+        this.rockT += dt;
+        // the moment they pass you
+        if (before < ROCKFALL_WARNING && this.rockT >= ROCKFALL_WARNING) {
+            if (this.pace > 0.25) {
+                this.rockHit = true;
+                this.breath = Math.min(this.breath, 0.05);
+                setFade(0.35);
+                showTrick('HIT BY A STONE! YOUR HELMET SAVED YOU', 3);
+                this.thud();
+            } else {
+                showTrick('THE STONES WHIZZ PAST · WELL DONE', 2.5);
+                earn(0, 15, 'ROCKFALL DODGED');
+            }
+        }
+        if (this.rockHit) setFade(Math.max(0, 0.35 - (this.rockT - ROCKFALL_WARNING) * 0.4));
+        this.flyStones(dt);
+        if (this.rockT > ROCKFALL_WARNING + ROCKFALL_PASS) {
+            if (this.rockHit) setFade(0);
+            this.rockT = -1;
+            this.rockIn = this.nextRockfall();
+            player.pressedToRock = false;
+            for (const r of this.rocks) r.enabled = false;
+        }
+    }
+
+    // the stones start above you, a little to one side, so they bounce
+    // past you down the ridge at the moment of ROCKFALL_WARNING
+    private startStones() {
+        const h = player.heading * Math.PI / 180;
+        const fx = Math.sin(h), fz = Math.cos(h);      // (up the ridge)
+        const side = Math.random() < 0.5 ? -1 : 1;
+        this.rockFlight.length = 0;
+        this.rocks.forEach((rock, i) => {
+            const lateral = side * (1.8 + 1.2 * Math.random());
+            const up = 20 + i * 3 + Math.random() * 4;
+            const x = player.x + fx * up - fz * lateral, z = player.z + fz * up + fx * lateral;
+            const y = this.ground.surfaceHeight(x, z) + 0.5;
+            // (aimed to pass beside you after ROCKFALL_WARNING seconds)
+            const t = ROCKFALL_WARNING + i * 0.15;
+            const vx = (player.x - fz * lateral - x) / t, vz = (player.z + fx * lateral - z) / t;
+            this.rockFlight.push({ x, y, z, vx, vy: 2, vz, spin: (Math.random() - 0.5) * 900 });
+            rock.enabled = true;
+            rock.setPosition(x, y, z);
+        });
+    }
+
+    private flyStones(dt: number) {
+        this.rocks.forEach((rock, i) => {
+            const f = this.rockFlight[i];
+            if (!f) return;
+            f.vy -= 9.81 * dt;
+            f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
+            const ground = this.ground.surfaceHeight(f.x, f.z) + 0.2;
+            // (bouncing off the rock)
+            if (f.y < ground) { f.y = ground; f.vy = Math.abs(f.vy) * 0.55 + 2 + Math.random() * 2; }
+            rock.setPosition(f.x, f.y, f.z);
+            rock.rotateLocal(f.spin * dt, f.spin * 0.6 * dt, 0);
+        });
+    }
+
+    // "STEIN!": the guide's shout, then the stones clattering down
+    private shout() {
+        const ctx = soundSystem();
+        if (!ctx) return;
+        const t = ctx.currentTime;
+        // the shout: a short falling voice-like tone
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(330, t);
+        osc.frequency.linearRampToValueAtTime(250, t + 0.45);
+        const voice = ctx.createBiquadFilter();
+        voice.type = 'bandpass';
+        voice.frequency.value = 900;
+        voice.Q.value = 2;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.12, t + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+        osc.connect(voice).connect(g).connect(soundOutput());
+        osc.start(t); osc.stop(t + 0.55);
+        // the clatter: a burst of knocks
+        for (let i = 0; i < 9; i++) this.knock(t + 0.6 + i * 0.17 + Math.random() * 0.1, 0.03 + i * 0.008);
+    }
+
+    private thud() {
+        const ctx = soundSystem();
+        if (ctx) this.knock(ctx.currentTime, 0.25);
+    }
+
+    private knock(at: number, volume: number) {
+        const ctx = soundSystem();
+        if (!ctx) return;
+        const length = 0.08;
+        const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * length), ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 3);
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 1200 + Math.random() * 1500;
+        const g = ctx.createGain();
+        g.gain.value = volume;
+        src.connect(filter).connect(g).connect(soundOutput());
+        src.start(at);
     }
 
     private reachTop() {
+        // (a skip ahead may still have the screen faded: clear it)
+        this.skip = -1;
+        setFade(0);
         this.phase = 'summit';
         this.pace = 0;
         showTrick('MATTERHORN · 4,478 M · YOU\'RE ON TOP!', 5);
+        player.scramble = 0;
+        player.pressedToRock = false;
+        this.rockT = -1;
+        for (const r of this.rocks) r.enabled = false;
         earn(0, 600, 'THE MATTERHORN SUMMIT');
         career.matterhorn = (career.matterhorn ?? 0) + 1;
     }
@@ -529,9 +733,15 @@ export class MatterhornClimb {
     }
 
     private end() {
+        if (player.climbing && player.onFoot) player.skisOnBack = false;
         if (player.climbing) setWalkLeader(null);
         this.phase = 'idle';
+        if (this.skip >= 0) setFade(0);
         this.skip = -1;
+        player.scramble = 0;
+        player.pressedToRock = false;
+        this.rockT = -1;
+        for (const r of this.rocks) r.enabled = false;
         this.setHint('');
         this.setCard('');
         showRope(this.rope, false);

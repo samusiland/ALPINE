@@ -621,7 +621,14 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         lastSteering = 0;
         // (jogging: knees bent more to spring, leaning into it)
         const jog = jogAmount();
-        return { ankle: 6 + 6 * jog, thighBack: 6 + 9 * jog, spine: 5 + 7 * jog, armForward: 8, armOut: 9, elbow: 22 + 40 * jog, poleAngle: 0 };
+        // (climbing steep rock: knees bent, leaning in to the mountain;
+        // pressed flat against it when stones come down)
+        const k = player.climbing ? (player.pressedToRock ? 1 : player.scramble) : 0;
+        const press = player.climbing && player.pressedToRock ? 1 : 0;
+        return {
+            ankle: 6 + 6 * jog + 20 * k, thighBack: 6 + 9 * jog + 34 * k + 10 * press, spine: 5 + 7 * jog + 34 * k + 12 * press,
+            armForward: 8, armOut: 9, elbow: 22 + 40 * jog, poleAngle: 0
+        };
     }
 
     // Under the speed-flying wing: hanging in the harness, legs a little
@@ -999,12 +1006,13 @@ export function updateSkierModel(
     // swing, and a bounce (a moment with both feet off the snow), so the
     // body is lowest as each foot lands and highest in between
     const jog = jogAmount();
-    const stepLength = (skins ? Math.min(0.42, 0.2 + player.speed * 0.1) : Math.min(0.34 + 0.03 * jog, 0.12 + player.speed * 0.09)) * walkAmount;
+    const climbK = player.climbing ? player.scramble : 0;      // (high, short steps up the rock)
+    const stepLength = (skins ? Math.min(0.42, 0.2 + player.speed * 0.1) : Math.min(0.34 + 0.03 * jog, 0.12 + player.speed * 0.09)) * walkAmount * (1 - 0.4 * climbK);
     const phase = player.walkCycle * Math.PI * 2;
     const footZ = legs.map(leg => stepLength * Math.sin(phase + (leg.side > 0 ? 0 : Math.PI)) - 0.04 * jog * walkAmount);
     legs.forEach((leg, i) => {
         const swing = phase + (leg.side > 0 ? 0 : Math.PI) + 0.7 * jog;
-        footLift[i] += Math.max(0, Math.cos(swing)) * (skins ? 0.012 : 0.09 + 0.13 * jog) * walkAmount;
+        footLift[i] += Math.max(0, Math.cos(swing)) * (skins ? 0.012 : 0.09 + 0.13 * jog + 0.16 * climbK) * walkAmount;
         if (player.gearChange) footLift[i] += gearFootLift(leg.side);
     });
     hipY -= jog * walkAmount * 0.03 * (1 - Math.cos(2 * phase)) / 2;     // (lowest as a foot lands in front)
@@ -1124,6 +1132,22 @@ export function updateSkierModel(
             elbow = 22 + 10 * walkAmount;
             armOut = 8;
             poleAngle = 18 - 14 * swing * walkAmount;
+        } else if (player.climbing && !player.riding) {
+            // Climbing (skis on the back, both hands free): on easy ground
+            // the arms swing; on steep rock each hand reaches up to the
+            // next hold in turn, with the opposite foot, and pulls down
+            // past the chest; pressed against the rock: both hands flat
+            // on it, up by the head
+            const swing = Math.sin(player.walkCycle * Math.PI * 2 + (arm.side > 0 ? Math.PI : 0));
+            const reach = 0.5 + 0.5 * swing;          // 1 = reaching up, 0 = pulling down
+            const k = player.scramble;
+            const walkF = 8 + 22 * swing * walkAmount, walkE = 22 + 10 * walkAmount;
+            const rockF = 62 + 58 * reach * Math.max(0.35, walkAmount), rockE = 70 - 50 * reach * Math.max(0.35, walkAmount);
+            armForward = walkF + (rockF - walkF) * k;
+            elbow = walkE + (rockE - walkE) * k;
+            armOut = 9 + 10 * k;
+            poleAngle = 0;
+            if (player.pressedToRock) { armForward = 105; elbow = 55; armOut = 22; }
         } else if (player.onFoot && !player.riding) {
         // On foot: the right hand holds the skis on the shoulder, the
         // left arm swings with the steps

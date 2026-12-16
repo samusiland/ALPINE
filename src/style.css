@@ -1666,6 +1666,14 @@ body.piste-map-open .now-playing {
 
 /* The Matterhorn climb: the story told on a dark screen (the night at
    the hut, the way down) */
+/* (the climb's hint: low and small, so your climber stays in view) */
+.climb-hint {
+    bottom: 14px;
+    font-size: 12px;
+    padding: 7px 16px;
+    letter-spacing: 1.5px;
+}
+
 .climb-card {
     position: absolute;
     inset: 0;

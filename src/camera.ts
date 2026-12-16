@@ -42,7 +42,7 @@ let flyAmount = 0;              // 0 = chase view, 1 = pulled back to show the w
 let suitAmount = 0;             // 0 = chase view, 1 = pulled back behind the wingsuit
 let footAmount = 0;             // 0 = chase view, 1 = closer, at walking height
 let heliAmount = 0;             // 0 = chase view, 1 = well back, to see the whole helicopter
-let climbAmount = 0;            // 0 = chase view, 1 = back and above, the ridge and your guide in view
+let climbAmount = 0;            // 0 = chase view, 1 = low behind you, looking up the ridge at you and your guide
 let snapNextFrame = true;
 
 const chasePosition = new pc.Vec3();
@@ -126,8 +126,8 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     // ridge past you to your guide (and the drop on both sides)
     climbAmount = approach(climbAmount, player.climbing ? 1 : 0, 1.5, dt === 0 ? 1 : dt);
     const climb = easeInOut(climbAmount);
-    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly + 4 * suit - 3.3 * foot + 15 * heli + 4.5 * climb) * settings.cameraDistance;
-    const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly + 1.0 * suit - 1.1 * foot + 3.5 * heli + 3.2 * climb) * settings.cameraDistance;
+    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly + 4 * suit - 3.3 * foot + 15 * heli + 3.5 * climb) * settings.cameraDistance;
+    const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly + 1.0 * suit - 1.1 * foot + 3.5 * heli + 1.3 * climb) * settings.cameraDistance;
 
     const x = player.x - forwardX * distance;
     const z = player.z - forwardZ * distance;
@@ -143,7 +143,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     chasePosition.set(x, cameraY, z);
     chaseTarget.set(
         player.x + forwardX * LOOK_AHEAD * (1 - 0.5 * foot),
-        focusY + 0.3 + 2.2 * fly + 0.4 * foot + 1.2 * heli + 1.6 * climb,
+        focusY + 0.3 + 2.2 * fly + 0.4 * foot + 1.2 * heli + 0.7 * climb,
         player.z + forwardZ * LOOK_AHEAD * (1 - 0.5 * foot)
     );
 

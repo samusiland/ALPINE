@@ -293,3 +293,32 @@ export function addSummitCross(macro: MacroMaps, x: number, y: number, z: number
     e.setPosition(x, y, z);
     e.setEulerAngles(0, heading, 0);
 }
+
+// ---------- FALLING STONES (rockfall on the ridge) ----------
+// Lumpy grey-brown gneiss stones, a few sizes; hidden until they fall
+export function createFallingRocks(macro: MacroMaps, count = 6): pc.Entity[] {
+    const mat = material(macro, 0.18);
+    const rocks: pc.Entity[] = [];
+    for (let i = 0; i < count; i++) {
+        const b = new MeshBuilder();
+        const size = 0.18 + 0.12 * (i % 3);
+        // (a few squashed lumps together make one angular stone)
+        for (let k = 0; k < 3; k++) {
+            const a = (i * 3 + k) * 2.39;
+            b.transform = new pc.Mat4().setTRS(
+                new pc.Vec3(Math.cos(a) * size * 0.3, Math.sin(a * 1.7) * size * 0.2, Math.sin(a) * size * 0.3),
+                new pc.Quat().setFromEulerAngles(a * 40, a * 70, a * 25), pc.Vec3.ONE);
+            const tone = 0.85 + 0.15 * Math.sin(a * 3);
+            b.addEllipsoid([0, 0, 0], [size * (0.9 + 0.3 * Math.sin(a)), size * 0.7, size * (0.8 + 0.2 * Math.cos(a))], {
+                color: [Math.round(104 * tone), Math.round(92 * tone), Math.round(80 * tone)], sides: 5, stacks: 3
+            });
+        }
+        b.transform = null;
+        const root = new pc.Entity('Falling Stone');
+        app.root.addChild(root);
+        entityFrom('Stone', b, mat, root, false);
+        root.enabled = false;
+        rocks.push(root);
+    }
+    return rocks;
+}
