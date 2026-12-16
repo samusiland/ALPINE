@@ -1100,19 +1100,19 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         }
     }
     // K: climbing skins on (ski touring: walk uphill on the skis) or off
-    // B: the rocket on your back. One burn a flight (refuelled when you
-    // land); not on a lift, on foot, under the wing or in the wingsuit
+    // B: the rocket on your back. Endless fuel: press again for another
+    // burn, even in the air; not on a lift, on foot, under the wing or in the wingsuit
     const rocketPressed = input.rocket && !rocketWasPressed;
     rocketWasPressed = input.rocket;
     if (rocketPressed && !crashed) {
         if (player.onFoot || player.skinning || player.climbing) showTrick('PUT YOUR SKIS ON FIRST (F)', 1.4);
         else if (player.gliding || player.wingsuit || player.sliding >= 0) { /* (not now) */ }
-        else if (player.rocketUsed) showTrick('THE ROCKET IS EMPTY · REFUELLED WHEN YOU LAND', 1.6);
         else {
+            // (never runs out: every press is a fresh burn, in the air too)
+            if (!player.rocketFlight) rocketTop = 0;
             player.rocketUsed = true;
             player.rocketFlight = true;
             player.rocketBurn = ROCKET_BURN;
-            rocketTop = 0;
             if (!player.airborne) {
                 player.airborne = true;
                 player.airTime = 0;
