@@ -23,6 +23,7 @@ import { ResortRailways } from './resortRailways.ts';
 import { ResortCarpets } from './resortCarpets';
 import { PisteMarkers } from './resortMarkers.ts';
 import { ResortSkiers } from './resortSkiers.ts';
+import { LiftQueues } from './liftQueues.ts';
 import { ResortLifts } from './resortLifts.ts';
 import { ResortRaces } from './resortRaces.ts';
 import { ResortShops } from './resortShops.ts';
@@ -53,6 +54,7 @@ import { weatherAt, updateWeatherCycle, takeOvernightSnow } from '../weatherCycl
 import { dangerLabel } from '../avalanche';
 import { showTrick } from '../hud';
 import * as pc from 'playcanvas';
+import { setYardSaleBlocked } from '../yardSale';
 
 // --------------------------------------------------
 // A REAL SKI RESORT
@@ -69,6 +71,7 @@ export function createResortWorld(slug: string): World {
     let railways: ResortRailways;
     let markers: PisteMarkers;
     let skiers: ResortSkiers;
+    let queues: LiftQueues;
     let carpets: ResortCarpets;
     let lifts: ResortLifts;
     let village: VillageData;
@@ -202,6 +205,7 @@ export function createResortWorld(slug: string): World {
             onProgress('Setting the race courses');
             await nextFrame();
             races = new ResortRaces(ground, macro);
+            setYardSaleBlocked(() => races.active);
             shops = new ResortShops(village.places);
             properties = new ResortProperties(ground, macro, streets.index, village.places, middle);
             onProgress('Drawing the piste map');
@@ -213,6 +217,7 @@ export function createResortWorld(slug: string): World {
             map.setTaxis(() => taxis.mapTaxis());
             miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
+            queues = new LiftQueues(ground, lifts, skiers);
             jobs = new ResortJobs(ground, skiers, village.places, middle);
             // (the helicopter: after the village, so it lands clear of the houses)
             // roads and stations are bare ground: no skiing on them (a
@@ -295,6 +300,7 @@ export function createResortWorld(slug: string): World {
             const busy = slopeCrowd();
             skiers.setTimeOfDay(busy.crowd, busy.classes);
             skiers.update(dt);
+            queues.update(dt);
             jobs.update(dt, races.active);
             heli.update(dt, races.active);
             avalanche.update(dt, races.active);
@@ -324,7 +330,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { daylight, sounds, snowcats, ground, terrain, forest, skiers, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

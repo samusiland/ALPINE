@@ -1606,6 +1606,31 @@ export class ResortLifts {
     // For the piste map and tests
     get all(): readonly LiftLine[] { return this.lines; }
 
+    // Where a queue forms at a lift's bottom (liftQueues.ts): the front of
+    // it, the way it grows back from there, and how many abreast
+    queueAt(line: LiftLine): { x: number; z: number; backX: number; backZ: number; abreast: number; open: boolean } {
+        const open = isOpen(this.hoursOf(line));
+        if (line.kind === 'chair') {
+            // in the net funnel, facing the gates beside the carpet (you
+            // come in from the side), growing out towards the piste
+            const access = this.accesses.find(a => a.line === line);
+            if (access) {
+                const p = line.at((access.carpetStart + access.carpetEnd - 0.4) / 2, access.gateOut + 1.3);
+                return { x: p.x, z: p.z, backX: line.rightX, backZ: line.rightZ, abreast: 3, open };
+            }
+            const p = line.at(-1.2, 3);
+            return { x: p.x, z: p.z, backX: -line.dirX, backZ: -line.dirZ, abreast: 3, open };
+        }
+        if (line.spec.enclosed) {
+            // out from the station's door
+            const p = line.at(line.loadAt, this.stationWidth(line) / 2 + 3);
+            return { x: p.x, z: p.z, backX: line.rightX, backZ: line.rightZ, abreast: 2, open };
+        }
+        // a drag lift: back down the track from where the bar picks you up
+        const p = line.at(line.loadAt - 3, line.gauge / 2);
+        return { x: p.x, z: p.z, backX: -line.dirX, backZ: -line.dirZ, abreast: 1, open };
+    }
+
     // Where to stand to get on a lift
     loadingSpot(line: LiftLine): { x: number; z: number } {
         if (line.kind === 'tram') {

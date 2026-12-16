@@ -431,14 +431,35 @@ class Rider {
     swing = 0.5;                  // how far out to the side (share of the piste half-width)
     stopped = false;
     stoppedFor = 0;               // seconds standing at the bottom
+    // now and then: pull over to the side of the piste and stop for a
+    // while (to wait for friends, look at the view, fix a boot)
+    pauses = true;
+    pauseIn = 20 + Math.random() * 60;   // seconds of skiing until the next stop
+    pausing = 0;                  // seconds of standing left
+    pauseBlend = 0;               // 0 skiing .. 1 standing at the side
+    pauseSide = 1;                // which side
 
     // Moves along the line and returns the new spot
     step(dt: number, lines: Line[]): { x: number; z: number } | null {
         const line = this.line;
         if (!line) return null;
         if (!this.stopped) {
-            this.at += line.downhill * this.speed * dt;
-            this.phase += dt * this.turnRate;
+            if (this.pausing > 0) {
+                this.pausing -= dt;
+                this.pauseBlend = Math.min(1, this.pauseBlend + dt * 0.45);
+            } else {
+                this.pauseBlend = Math.max(0, this.pauseBlend - dt * 0.6);
+                if (this.pauses) this.pauseIn -= dt;
+                if (this.pauseIn <= 0) {
+                    this.pauseIn = 40 + Math.random() * 90;
+                    this.pausing = 6 + Math.random() * 14;
+                    this.pauseSide = Math.random() < 0.5 ? -1 : 1;
+                }
+            }
+            // (slowing down into the stop, curving over to the side)
+            const going = 1 - this.pauseBlend * this.pauseBlend * (3 - 2 * this.pauseBlend);
+            this.at += line.downhill * this.speed * dt * going;
+            this.phase += dt * this.turnRate * going;
         } else {
             this.stoppedFor += dt;
         }
@@ -456,7 +477,10 @@ class Rider {
             }
         }
         const p = pointOnLine(this.line!.path, this.at);
-        const side = Math.sin(this.phase) * Math.min(p.half * this.swing, 9);
+        const turns = Math.sin(this.phase) * Math.min(p.half * this.swing, 9);
+        const edge = this.pauseSide * Math.min(p.half * 0.8, 14);
+        const b = this.pauseBlend * this.pauseBlend * (3 - 2 * this.pauseBlend);
+        const side = turns + (edge - turns) * b;
         // right-hand side of the direction of travel
         const sx = -p.dirZ * this.line!.downhill, sz = p.dirX * this.line!.downhill;
         return { x: p.x + sx * side, z: p.z + sz * side };
@@ -619,6 +643,11 @@ export class ResortSkiers {
         return this.lines;
     }
 
+    // Someone waiting in a lift queue (liftQueues.ts)
+    makeAdult(i: number): Person {
+        return new Person('adult', this.adultMeshes[i % this.adultMeshes.length]);
+    }
+
     // A ski-school kid of your own (for the ski-school job)
     makeKid(i: number): Person {
         return new Person('kid', this.kidMeshes[i % this.kidMeshes.length]);
@@ -676,6 +705,8 @@ export class ResortSkiers {
             rider.at = at;
             rider.stopped = false;
             rider.stoppedFor = 0;
+            rider.pausing = 0;
+            rider.pauseBlend = 0;
             return true;
         }
         rider.line = null;
@@ -753,6 +784,7 @@ export class ResortSkiers {
             group.trail = [];
             group.trailLength = 0;
             const back = new Rider();
+            back.pauses = false;
             Object.assign(back, { line: rider.line, phase: rider.phase, turnRate: rider.turnRate, swing: rider.swing, speed: rider.speed });
             const behind = (KIDS_PER_CLASS + 1) * KID_SPACING / rider.speed;
             back.at = rider.at - rider.line!.downhill * rider.speed * behind;

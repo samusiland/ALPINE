@@ -133,7 +133,7 @@ const arms: Arm[] = [];
 // A real ski shape: wide at the tip and tail, narrow under the boot
 // ("sidecut"), the tip curving up ("rocker"), a dark base and steel edges.
 
-function buildSki(builder: MeshBuilder) {
+export function buildSki(builder: MeshBuilder) {
     //   z (forward), half-width, half-thickness, height of the base above the snow
     const profile: [number, number, number, number][] = [
         [-0.78, 0.028, 0.004, 0.032],
@@ -926,7 +926,7 @@ export function updateSkierModel(
 
     // (under the wing the body swings out with the bank)
     flyRoll = approach(flyRoll, player.gliding ? -player.glideBank * 0.9 : 0, 4, dt);
-    const roll = onSnow ? player.carvingLean * (1 - crash) + fallen.roll : flyRoll;
+    const roll = onSnow ? player.carvingLean * (1 - crash) + fallen.roll + crashSide * tumbleRoll : flyRoll;
 
     yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation + slideStance + fallen.spin, 0);
     pitchRotation.setFromEulerAngles(slopePitch, 0, 0);
@@ -946,7 +946,7 @@ export function updateSkierModel(
         const p = skier.getPosition();
         skier.setPosition(
             p.x - hipTurned.x * crash,
-            p.y + (HIP_LOCAL.y - hipTurned.y + (HIP_RESTING - HIP_LOCAL.y) + rise) * crash,
+            p.y + (HIP_LOCAL.y - hipTurned.y + (HIP_RESTING - HIP_LOCAL.y) + rise) * crash + 0.35 * Math.abs(Math.sin(tumbleRoll * Math.PI / 180)),
             p.z - hipTurned.z * crash);
     }
 
@@ -1220,10 +1220,24 @@ let onBack = false;            // skis strapped on the back (the wingsuit)
 function showGear() {
     skiParts ??= skier.find(node => SKI_PARTS.includes(node.name)) as pc.Entity[];
     poleParts ??= skier.find(node => POLE_PARTS.includes(node.name)) as pc.Entity[];
-    const skisOn = !inCabin && !walking && !onBack;
+    const skisOn = !inCabin && !walking && !onBack && !scattered;
     for (const part of skiParts) part.enabled = skisOn;
     for (const part of poleParts) part.enabled = skisOn && !polesFlying;
-    if (carried) carried.enabled = (walking || onBack) && !inCabin;
+    if (carried) carried.enabled = (walking || onBack) && !inCabin && !scattered;
+}
+
+// A yard sale (yardSale.ts): skis and poles torn off, lying on the slope
+let scattered = false;
+export function scatterGear(on: boolean) {
+    if (on === scattered) return;
+    scattered = on;
+    showGear();
+}
+
+// ...and the body cartwheeling down the slope meanwhile (degrees)
+let tumbleRoll = 0;
+export function setTumble(degrees: number) {
+    tumbleRoll = degrees;
 }
 
 export function stowSkis(off: boolean) {

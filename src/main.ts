@@ -5,6 +5,7 @@ import { createPostEffects, cameraFrame } from './postEffects';
 import { showSpeed, showPiste, showAltitude, showControls } from './hud';
 import { updateGlider } from './glider';
 import { updateRocket } from './rocket';
+import { updateYardSale } from './yardSale';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { rideName } from './hud';
@@ -102,6 +103,7 @@ app.on('update', (dt: number) => {
         snapCamera();
     }
 
+    updateYardSale(dt);
     updateSkierModel(dt, frame.steering, frame.braking, frame.hockeyStopping);
     updateGlider(dt);
     updateRocket(dt);

@@ -187,6 +187,7 @@ export const player = {
     scramble: 0,              // 0 walking .. 1 climbing hand over hand (steep rock, while climbing)
     pressedToRock: false,     // stopped and pressed against the rock (rockfall)
     digging: false,           // digging someone out of avalanche debris (resort/avalancheRescue.ts)
+    gearScattered: false,     // a yard sale: skis and poles lying around the slope (yardSale.ts)
     rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
     rocketFlight: false,      // up on the rocket, until you land
     rocketUsed: false,        // fired this flight (it's refuelled when you land)
@@ -360,6 +361,7 @@ export function resetPlayer() {
     player.rocketBurn = 0;
     player.rocketFlight = false;
     player.rocketUsed = false;
+    player.gearScattered = false;
     player.airRotation = 0;
     player.landedRotation = 0;
     player.carvingLean = 0;
@@ -1077,7 +1079,9 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         if (!bareWarned) showTrick(`NO SNOW ON ${bare}`, 1.2);
     }
     bareWarned = !!bare;
-    if (feetPressed && player.onFoot && player.onDeck) {
+    if (feetPressed && player.gearScattered) {
+        showTrick('PICK UP YOUR SKIS AND POLES FIRST', 1.4);
+    } else if (feetPressed && player.onFoot && player.onDeck) {
         showTrick('WALK DOWN THE STAIRS FIRST: NO SKIING ON THE PLATFORM', 1.6);
     } else if (feetPressed && player.onFoot && bare) {
         showTrick(`NO SNOW ON ${bare}: WALK TO THE SNOW`, 1.4);
