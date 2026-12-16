@@ -606,6 +606,17 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         }
     }
 
+    // Ski jumping: down the in-run in a low crouch, arms back along the
+    // body; in the flight stretched out, leaning far forward over the
+    // skis, arms back by the sides (the body is a wing)
+    if (player.skiJumper && !player.onFoot) {
+        if (player.airborne && player.flipInput === 0 && !player.grabbing) {
+            pose = { ankle: 36, thighBack: 2, spine: 14, armForward: -28, armOut: 16, elbow: 4, poleAngle: 0 };
+        } else if (!player.airborne && tuckAmount > 0.3) {
+            pose = { ankle: 30, thighBack: 72, spine: 72, armForward: -22, armOut: 8, elbow: 8, poleAngle: 0 };
+        }
+    }
+
     // Skis coming off or going on: crouching down to the bindings
     if (player.gearChange) {
         poleplantTimer = 0;
@@ -879,8 +890,9 @@ export function updateSkierModel(
     suitTilt = approach(suitTilt, suitTarget, player.wingsuit ? 3 : 5, dt);
     suitBankShown = approach(suitBankShown, player.wingsuit ? -player.suitBank : 0, 5, dt);
     suitSpread = approach(suitSpread, player.wingsuit ? player.suitOpen : 0, 6, dt);
-    if (suitPoles !== player.wingsuit) {
-        suitPoles = player.wingsuit;
+    // (ski jumpers have no poles either)
+    if (suitPoles !== (player.wingsuit || player.skiJumper)) {
+        suitPoles = player.wingsuit || player.skiJumper;
         showPoles(!suitPoles);
     }
     if (player.airborne) {

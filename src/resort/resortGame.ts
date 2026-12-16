@@ -31,6 +31,7 @@ import { ResortProperties } from './resortProperties.ts';
 import { ResortHeli } from './resortHeli.ts';
 import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
+import { ResortSkiJump } from './skiJump.ts';
 import { Wildlife } from './wildlife.ts';
 import { SkiTours } from './skiTours.ts';
 import { AvalancheRescue } from './avalancheRescue.ts';
@@ -85,6 +86,7 @@ export function createResortWorld(slug: string): World {
     let heli: ResortHeli;
     let avalanche: ResortAvalanche;
     let parks: ResortParks;
+    let skiJump: ResortSkiJump | null = null;
     let restaurants: ResortRestaurants;
     let climb: MatterhornClimb;
     let wildlife: Wildlife;
@@ -117,6 +119,8 @@ export function createResortWorld(slug: string): World {
             ground.levelStreets(village.streets.filter(s => nearHouses(ground, s.points)));
             // the parks' kickers, rails and boxes (before the terrain: the kickers are snow)
             parks = new ResortParks(ground);
+            // the ski jump's event hill at Sunnegga (its snow too, before the terrain)
+            skiJump = resort.slug === 'zermatt' ? new ResortSkiJump(ground) : null;
 
             onProgress('Building the mountains');
             await nextFrame();
@@ -205,12 +209,14 @@ export function createResortWorld(slug: string): World {
             onProgress('Setting the race courses');
             await nextFrame();
             races = new ResortRaces(ground, macro);
+            skiJump?.build(macro);
             setYardSaleBlocked(() => races.active);
             shops = new ResortShops(village.places);
             properties = new ResortProperties(ground, macro, streets.index, village.places, middle);
             onProgress('Drawing the piste map');
             await nextFrame();
             map = new ResortMap(ground, forest.density);
+            if (skiJump) { const jump = skiJump; map.setJump({ point: jump.mapPoint, label: () => jump.mapLabel(), goToStart: () => jump.goToStart() }); }
             map.setVillage(streets.index.streets, village.places);
             map.setRaces(races);
             map.setProperties(properties);
@@ -306,6 +312,7 @@ export function createResortWorld(slug: string): World {
             avalanche.update(dt, races.active);
             rescue.update(dt, races.active);
             races.update(dt);
+            skiJump?.update(dt, races.active);
             shops.update(races.active);
             restaurants.update(races.active || properties.atOwnDoor());
             climb.update(dt, races.active);
@@ -330,7 +337,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

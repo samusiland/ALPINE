@@ -194,7 +194,7 @@ export class ResortTerrain {
         // Small bumps only where points are close enough to show them
         const detailed = spacing <= 5;
         const heightAt = detailed
-            ? (x: number, z: number) => ground.surfaceHeight(x, z)
+            ? (x: number, z: number) => ground.snowHeight(x, z)
             : (x: number, z: number) => ground.landHeight(x, z);
 
         // Heights with a ring of extra points around (for the lighting)

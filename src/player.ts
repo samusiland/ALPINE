@@ -187,8 +187,9 @@ export const player = {
     scramble: 0,              // 0 walking .. 1 climbing hand over hand (steep rock, while climbing)
     pressedToRock: false,     // stopped and pressed against the rock (rockfall)
     digging: false,           // digging someone out of avalanche debris (resort/avalancheRescue.ts)
-    gearScattered: false,
-    indoors: false,           // inside your home (resort/homeInterior.ts)     // a yard sale: skis and poles lying around the slope (yardSale.ts)
+    gearScattered: false,     // a yard sale: skis and poles lying around the slope (yardSale.ts)
+    indoors: false,           // inside your home (resort/homeInterior.ts)
+    skiJumper: false,         // on the ski jump: no poles, a jumper's crouch and flight (resort/skiJump.ts)
     rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
     rocketFlight: false,      // up on the rocket, until you land
     rocketUsed: false,        // fired this flight (it's refuelled when you land)

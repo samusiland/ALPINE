@@ -51,6 +51,7 @@ type Hover =
     | { kind: 'piste'; shape: PisteShape; x: number; z: number; dirX: number; dirZ: number }
     | { kind: 'lift'; lift: Lift; x: number; z: number }
     | { kind: 'race'; race: Race; x: number; z: number }
+    | { kind: 'jump'; x: number; z: number }
     | { kind: 'property'; property: Property; x: number; z: number };
 
 export class ResortMap {
@@ -77,6 +78,7 @@ export class ResortMap {
     private taxis: () => MapTaxi[] = () => [];
     private jobTarget: () => { x: number; z: number } | null = () => null;
     private guidePoint: () => { x: number; z: number } | null = () => null;
+    private jump: { point: { x: number; z: number }; label: () => string; goToStart: () => void } | null = null;
     private dragging = false;
     private dragMoved = 0;
     private lastPointer = [0, 0];
@@ -139,6 +141,11 @@ export class ResortMap {
     // Where your job says to go (a pin)
     setJob(target: () => { x: number; z: number } | null) {
         this.jobTarget = target;
+    }
+
+    // The ski jump's event hill (resort/skiJump.ts)
+    setJump(jump: { point: { x: number; z: number }; label: () => string; goToStart: () => void }) {
+        this.jump = jump;
     }
 
     // Where the Matterhorn guide waits (Schwarzsee)
@@ -239,6 +246,10 @@ export class ResortMap {
             const [px, py] = this.toScreen(property.x, property.z);
             if (Math.hypot(px - sx, py - sy) < 13) return { kind: 'property', property, x: property.x, z: property.z };
         }
+        if (this.jump) {
+            const [jx, jy] = this.toScreen(this.jump.point.x, this.jump.point.z);
+            if (Math.hypot(jx - sx, jy - sy) < 13) return { kind: 'jump', x: this.jump.point.x, z: this.jump.point.z };
+        }
         for (const race of this.races?.races ?? []) {
             const [sx0, sy0] = this.toScreen(race.start.x, race.start.z);
             if (Math.hypot(sx0 - sx, sy0 - sy) < 13) return { kind: 'race', race, x: race.start.x, z: race.start.z };
@@ -271,6 +282,11 @@ export class ResortMap {
     private goTo(hit: Hover) {
         if (hit.kind === 'race') {
             this.races?.goToStart(hit.race);
+            this.setOpen(false);
+            return;
+        }
+        if (hit.kind === 'jump') {
+            this.jump?.goToStart();
             this.setOpen(false);
             return;
         }
@@ -489,6 +505,7 @@ export class ResortMap {
         this.drawProperties();
         this.drawTaxis();
         this.drawGuide();
+        this.drawJump();
         this.drawJob();
         this.drawPlayer();
         this.drawHover();
@@ -907,6 +924,28 @@ export class ResortMap {
         ctx.restore();
     }
 
+    // The ski jump: a blue dot with SKI JUMP beside it
+    private drawJump() {
+        if (!this.jump) return;
+        const [sx, sy] = this.toScreen(this.jump.point.x, this.jump.point.z);
+        if (sx < -20 || sy < -20 || sx > this.canvas.width + 20 || sy > this.canvas.height + 20) return;
+        const ctx = this.ctx;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#1d3f8f';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.font = 'bold 11px Arial, Helvetica, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(20, 20, 20, 0.85)';
+        ctx.strokeText('SKI JUMP', sx + 10, sy);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('SKI JUMP', sx + 10, sy);
+    }
+
     private drawJob(size = 1) {
         const target = this.jobTarget();
         if (!target) return;
@@ -1049,6 +1088,8 @@ export class ResortMap {
             const p = hit.property;
             const mine = ownsProperty(p.id);
             text = `<b>${p.name}</b> <span>${p.kind}</span><br>${p.where} · ${mine ? `YOURS${career.home === p.id ? ' · HOME' : ''}` : formatChf(p.price)}<br>${mine ? 'CLICK TO GO THERE' : 'FOR SALE · CLICK TO GO AND SEE IT'}`;
+        } else if (hit.kind === 'jump') {
+            text = `<b>Ski jump</b> <span>Event hill · Sunnegga</span><br>${this.jump?.label() ?? ''}<br>CLICK TO GO TO THE START`;
         } else if (hit.kind === 'race') {
             const info = this.races!.mapRaces().find(r => r.race === hit.race)!;
             const record = info.record ? `<br>YOUR BEST ${formatTime(info.record.best)} · ${placeName(info.record.place).toUpperCase()}` : '';

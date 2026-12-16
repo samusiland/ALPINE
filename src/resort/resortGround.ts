@@ -774,14 +774,14 @@ export class ResortGround {
         const i = Math.floor(fx), j = Math.floor(fz);
         const u = fx - i, v = fz - j;
         const x0 = g.minX + i * DRAWN_SPACING, z0 = g.minZ + j * DRAWN_SPACING;
-        const b = this.surfaceHeight(x0 + DRAWN_SPACING, z0);
-        const c = this.surfaceHeight(x0, z0 + DRAWN_SPACING);
+        const b = this.snowHeight(x0 + DRAWN_SPACING, z0);
+        const c = this.snowHeight(x0, z0 + DRAWN_SPACING);
         // (each square is split along the diagonal from b to c, as in resortTerrain.ts)
         if (u + v <= 1) {
-            const a = this.surfaceHeight(x0, z0);
+            const a = this.snowHeight(x0, z0);
             return a + (b - a) * u + (c - a) * v;
         }
-        const d = this.surfaceHeight(x0 + DRAWN_SPACING, z0 + DRAWN_SPACING);
+        const d = this.snowHeight(x0 + DRAWN_SPACING, z0 + DRAWN_SPACING);
         return d + (c - d) * (1 - u) + (b - d) * (1 - v);
     }
 
@@ -812,7 +812,33 @@ export class ResortGround {
     // resort/resortAvalanche.ts), in metres; null = nothing
     extraHeight: ((x: number, z: number) => number) | null = null;
 
+    // Built structures you ski on that aren't snow (the ski jump's
+    // wooden in-run, high on its scaffold): part of the surface you stand
+    // on, but not of the drawn terrain (it would pull the mountain up
+    // into a thin wall under them). `top` is the deck's height at a
+    // point, or -Infinity where it isn't.
+    private readonly decks: { minX: number; maxX: number; minZ: number; maxZ: number; top: (x: number, z: number) => number }[] = [];
+
+    addDeck(deck: { minX: number; maxX: number; minZ: number; maxZ: number; top: (x: number, z: number) => number }) {
+        this.decks.push(deck);
+    }
+
+    deckTop(x: number, z: number): number {
+        let top = -Infinity;
+        for (const d of this.decks) {
+            if (x >= d.minX && x <= d.maxX && z >= d.minZ && z <= d.maxZ) top = Math.max(top, d.top(x, z));
+        }
+        return top;
+    }
+
+    // What you stand on: the snow, or a deck above it
     surfaceHeight(x: number, z: number): number {
+        const snow = this.snowHeight(x, z);
+        return this.decks.length ? Math.max(snow, this.deckTop(x, z)) : snow;
+    }
+
+    // The snow alone (the drawn terrain)
+    snowHeight(x: number, z: number): number {
         const base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0) + (this.extraHeight ? this.extraHeight(x, z) : 0);
         const powder = 1 - this.groomedAmount(x, z);
         if (powder <= 0) return base;
