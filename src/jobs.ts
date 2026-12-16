@@ -10,8 +10,13 @@ import { career, formatChf, levelOf } from './career';
 //                  your tracks at their own (slow) speed: ski too fast
 //                  and you lose them, knock one over and the parents
 //                  complain. You're paid by the stars you keep.
-//   PISTE PATROL   check a piste from top to bottom: pass every
-//                  checkpoint (the nets, signs and poles along it).
+//   SKI PATROL     three kinds of work:
+//                  RESCUE: find the injured skier (crossed skis), load
+//                  them into the akja (ENTER) and tow it gently down;
+//                  paid by how smooth the ride was.
+//                  CLOSE A PISTE: rope and sign at the top, sweep it
+//                  down, close the bottom; closed until the morning.
+//                  MORNING CHECK: pass every checkpoint top to bottom.
 //   COURIER        take a delivery from the village up to a mountain
 //                  restaurant. Quick delivery pays a bonus.
 //

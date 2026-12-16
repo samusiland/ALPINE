@@ -296,6 +296,8 @@ export function createResortWorld(slug: string): World {
             if (day !== groomedDay) {
                 groomedDay = day;
                 resetSkiTracks();
+                // (the patrol opens the closed pistes again)
+                jobs.openPistes();
                 // a snowy night: a powder day
                 const cm = takeOvernightSnow();
                 if (cm >= 10) showTrick(`POWDER DAY! ${Math.round(cm)} CM OF FRESH SNOW · AVALANCHE DANGER ${dangerLabel().toUpperCase()}`, 5);
@@ -307,7 +309,10 @@ export function createResortWorld(slug: string): World {
             // the sounds around you: lifts, groomers, bells, restaurants
             sounds.update(dt, cameraEntity);
             // (your race's piste is closed to everyone else)
-            skiers.setClosed(races.active ? (x, z) => races.onClosedCourse(x, z) : null);
+            // (and the pistes the ski patrol has closed)
+            skiers.setClosed(races.active || jobs.anyClosed
+                ? (x, z) => (races.active && races.onClosedCourse(x, z)) || jobs.closedAt(x, z)
+                : null);
             // (busy by day, empty at night)
             const busy = slopeCrowd();
             skiers.setTimeOfDay(busy.crowd, busy.classes);

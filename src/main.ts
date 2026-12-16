@@ -96,6 +96,12 @@ function checkPlayer() {
     }
     console.error('ALPINE: the skier\'s position went wrong; put back');
     Object.assign(player, { x: lastGood.x, y: lastGood.y, z: lastGood.z, heading: lastGood.heading, speed: 0, verticalVelocity: 0, walkSpeed: 0, airRotation: 0, flipRotation: 0 });
+    // (and any other number of theirs that went wrong with it, or it
+    // would go wrong again next frame)
+    const numbers = player as unknown as Record<string, unknown>;
+    for (const key of Object.keys(numbers)) {
+        if (typeof numbers[key] === 'number' && !Number.isFinite(numbers[key])) numbers[key] = 0;
+    }
     snapCamera();
 }
 
