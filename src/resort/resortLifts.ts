@@ -134,6 +134,7 @@ const SEAT: RGB = [40, 46, 58];
 const WOOD: RGB = [120, 82, 54];
 const GLASS: RGB = [54, 72, 92];
 const ROOF: RGB = [70, 72, 76];
+const ROOF_SNOW: RGB = [236, 240, 246];         // snow lying on the roofs
 
 // Fade for skipping a ride
 const FADE_OUT = 0.6, BLACK = 0.5, FADE_IN = 0.8;
@@ -572,6 +573,8 @@ function buildTerminal(b: MeshBuilder, line: LiftLine, top: boolean, ground: Res
     box(front, 0, (ropeY + 1.2 + roofY) / 2, [width, roofY - ropeY - 1.2, 0.35], tram ? CONCRETE : WOOD);
     placed(b, mid.x, roofY + 0.2, mid.z, line.heading, () => {
         b.addRoundedBox([0, 0, 0], [width + 1.2, 0.4, length + 1.2], 0.1, ROOF);
+        // (snow on the flat roof, blown off the edges)
+        b.addRoundedBox([0, 0.38, 0], [width + 0.4, 0.38, length + 0.4], 0.45, ROOF_SNOW);
     });
     // the doorway's dark steel frame, and a ramp up to the floor
     for (const end of [-1, 1]) box(line.loadAt + end * DOOR_HALF, width / 2 + 0.05, floorY + DOOR_HEIGHT / 2, [0.45, DOOR_HEIGHT, 0.14], DARK);
@@ -632,11 +635,13 @@ function buildStation(b: MeshBuilder, line: LiftLine, top: boolean, ground: Reso
         placed(b, housing.x, y + 1.25, housing.z, line.heading, () => {
             b.addRoundedBox([0, 0, 0], [line.gauge + 1.8, 1.4, 6.5], 0.25, RED);
             b.addRoundedBox([0, 0.8, 0], [line.gauge + 2.0, 0.25, 6.8], 0.3, ROOF);
+            b.addRoundedBox([0, 0.98, 0], [line.gauge + 1.5, 0.2, 6.3], 0.45, ROOF_SNOW);
         });
         const roofMiddle = line.at(a + inward * (STATION_LENGTH / 2 + 0.25), 0);
         const roofY = y + 2.7;
         placed(b, roofMiddle.x, roofY, roofMiddle.z, line.heading, () => {
             b.addRoundedBox([0, 0, 0], [line.gauge + 3.4, 0.35, STATION_LENGTH + 3], 0.2, ROOF);
+            b.addRoundedBox([0, 0.28, 0], [line.gauge + 2.8, 0.25, STATION_LENGTH + 2.4], 0.45, ROOF_SNOW);
         });
         // its columns, outside both ropes
         for (const side of [-1, 1]) {
@@ -665,6 +670,7 @@ function buildStation(b: MeshBuilder, line: LiftLine, top: boolean, ground: Reso
         b.addRoundedBox([0, 0.9, 0], [2.6, 2.4, 2.6], 0.05, WOOD);
         b.addRoundedBox([0, 1.5, 0], [2.65, 0.9, 2.2], 0.05, GLASS);
         b.addRoundedBox([0, 2.35, 0], [3.2, 0.25, 3.2], 0.1, ROOF);
+        b.addRoundedBox([0, 2.52, 0], [2.8, 0.2, 2.8], 0.45, ROOF_SNOW);
     });
     addObstacle(hut.x, hut.z, 1.6, 'THE LIFT HUT');
 }
@@ -912,6 +918,99 @@ function buildEmptyHanger(b: MeshBuilder, kind: Kind) {
     b.transform = null;
 }
 
+// The stations' surfaces: the lifts' plain colours, and where a colour
+// is a building's (concrete, wood, glass, roof) the detail real ones
+// have, worked out from where on the wall it is (so no textures needed):
+//   - concrete: the formwork's panel joints and board marks, rain
+//     streaks down from the top, darker splashes near the ground
+//   - wood: vertical boards, each a little different, with grain
+//   - glass: window frames, the sky and the snow reflected in the panes
+//   - roofs: the metal's standing seams
+const BUILDING_SURFACES = `
+uniform vec3 material_diffuse;
+float bHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float bNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(bHash(i), bHash(i + vec2(1.0, 0.0)), f.x), mix(bHash(i + vec2(0.0, 1.0)), bHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float bIs(vec3 c, vec3 ref) { return 1.0 - step(0.01, distance(c, ref / 255.0)); }
+// a thin line every \`every\` metres (soft-edged, fading where it'd shimmer)
+float bLine(float x, float every, float width) {
+    float d = abs(fract(x / every + 0.5) - 0.5) * every;
+    float w = fwidth(x);
+    return (1.0 - smoothstep(width * 0.5, width * 0.5 + w, d)) * (1.0 - smoothstep(width, width * 4.0, w));
+}
+void getAlbedo() {
+    vec3 c = saturate(vVertexColor.rgb);
+    vec3 col = c;
+    vec3 n = normalize(vNormalW);
+    vec3 p = vPositionW;
+    float along = abs(n.x) > abs(n.z) ? p.z : p.x;      // (along the wall)
+    float wall = 1.0 - smoothstep(0.4, 0.75, abs(n.y));
+    float concrete = bIs(c, vec3(${CONCRETE.join('.0, ')}.0));
+    float wood = bIs(c, vec3(${WOOD.join('.0, ')}.0));
+    float glass = bIs(c, vec3(${GLASS.join('.0, ')}.0));
+    float roof = bIs(c, vec3(${ROOF.join('.0, ')}.0));
+    if (concrete > 0.5) {
+        float tone = 0.9 + 0.12 * bNoise(p.xz * 0.4 + p.y * 0.3);
+        float streaks = mix(1.0, 0.82 + 0.18 * bNoise(vec2(along * 2.3, p.y * 0.12)), wall);
+        float joints = max(bLine(along, 2.4, 0.025), bLine(p.y, 1.2, 0.025)) * wall;
+        float boards = bLine(p.y, 0.15, 0.012) * wall;
+        float grime = 1.0 - 0.08 * wall * bNoise(vec2(along * 0.7, p.y * 1.5));
+        // (real concrete is a mid grey, a little warm: the plain colour
+        // reads almost white in the mountain sun)
+        col *= 0.8 * tone * streaks * (1.0 - 0.25 * joints) * (1.0 - 0.06 * boards) * grime;
+    } else if (wood > 0.5) {
+        float board = floor(along / 0.16);
+        float shade = 0.82 + 0.3 * bHash(vec2(board, 3.7));
+        float grain = 0.9 + 0.1 * bNoise(vec2(along * 45.0, p.y * 1.6 + board * 7.0));
+        float seam = bLine(along, 0.16, 0.012) * wall;
+        col *= mix(1.0, shade * grain, wall) * (1.0 - 0.45 * seam);
+    } else if (glass > 0.5) {
+        // the frames: a dark mullion every 1.5 m, a rail across
+        float frame = max(bLine(along, 1.5, 0.07), bLine(p.y, 1.5, 0.06)) * wall;
+        // the panes reflect: sky when you look up into them, the bright
+        // snow when you look down
+        vec3 v = normalize(view_position - p);
+        vec3 r = reflect(-v, n);
+        vec3 sky = mix(vec3(0.55, 0.6, 0.62), vec3(0.32, 0.45, 0.62), smoothstep(0.0, 0.5, r.y));
+        float fresnel = 0.25 + 0.6 * pow(1.0 - max(dot(v, n), 0.0), 3.0);
+        vec3 pane = mix(c * 0.7, sky, fresnel);
+        col = mix(pane, vec3(0.13, 0.135, 0.14), frame);
+    } else if (roof > 0.5) {
+        float seam = bLine(along, 0.5, 0.03);
+        col *= (1.0 + 0.25 * seam) * (0.92 + 0.12 * bNoise(p.xz * 0.3));
+    }
+    dAlbedo = material_diffuse.rgb * col;
+}
+`;
+const BUILDING_GLOSS = `
+uniform float material_gloss;
+void getGlossiness() {
+    vec3 c = saturate(vVertexColor.rgb);
+    dGlossiness = material_gloss;
+    if (distance(c, vec3(${GLASS.join('.0, ')}.0) / 255.0) < 0.01) dGlossiness = 0.92;
+    else if (distance(c, vec3(${CONCRETE.join('.0, ')}.0) / 255.0) < 0.01) dGlossiness = 0.18;
+    else if (distance(c, vec3(${WOOD.join('.0, ')}.0) / 255.0) < 0.01) dGlossiness = 0.22;
+    else if (distance(c, vec3(${ROOF_SNOW.join('.0, ')}.0) / 255.0) < 0.01) dGlossiness = 0.3;
+    dGlossiness += 0.0000001;
+}
+`;
+
+let stationMaterialMade: pc.StandardMaterial | null = null;
+function stationMaterial(): pc.StandardMaterial {
+    if (stationMaterialMade) return stationMaterialMade;
+    const material = liftMaterial.clone();
+    const chunks = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
+    chunks.set('diffusePS', BUILDING_SURFACES);
+    chunks.set('glossPS', BUILDING_GLOSS);
+    material.shaderChunksVersion = '2.8';
+    material.update();
+    stationMaterialMade = material;
+    return material;
+}
+
 function makeEntity(name: string, mesh: pc.Mesh, material: pc.Material, shadows: boolean): pc.Entity {
     const entity = new pc.Entity(name);
     entity.addComponent('render', {
@@ -1112,7 +1211,8 @@ export class ResortLifts {
             line.movers.addComponent('render', { meshInstances: instances, castShadows: line.spec.seated });
         }
 
-        for (const [key, b] of cells) makeEntity(`Lift structures ${key}`, b.toMesh(device), liftMaterial, true);
+        const buildings = stationMaterial();
+        for (const [key, b] of cells) makeEntity(`Lift structures ${key}`, b.toMesh(device), buildings, true);
 
         // the netting and the carpets
         const netMaterial = makeMaterial(new pc.Color(1, 1, 1), 15);
