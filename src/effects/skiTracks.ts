@@ -397,3 +397,52 @@ function trackTexture(): pc.Texture {
     texture.unlock();
     return texture;
 }
+
+// A track someone else left in deep snow (a freerider on a powder day,
+// resort/freeriders.ts): a trench for each ski along `path` (points about
+// a metre apart), with the same look as your own. Fades in and out at
+// its ends. One mesh per track, made once (or again as it grows).
+export function powderTrackMesh(path: { x: number; z: number }[]): pc.Mesh {
+    const n = path.length;
+    const look = POWDER;
+    const count = SKIS * n * 2;
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3);
+    const col = new Uint8Array(count * 4), uv = new Float32Array(count * 2);
+    const index: number[] = [];
+    let along = 0;
+    for (let i = 0; i < n; i++) {
+        const a = path[Math.max(0, i - 1)], b = path[Math.min(n - 1, i + 1)];
+        const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const fx = (b.x - a.x) / len, fz = (b.z - a.z) / len;
+        const rx = fz, rz = -fx;
+        if (i > 0) along += Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
+        const fade = Math.min(1, i / 4, (n - 1 - i) / 4);
+        for (let ski = 0; ski < SKIS; ski++) {
+            const sign = ski === 0 ? -1 : 1;
+            const cx = path[i].x + rx * look.offset * sign, cz = path[i].z + rz * look.offset * sign;
+            for (let side = 0; side < 2; side++) {
+                const v = (ski * n + i) * 2 + side;
+                const s = side === 0 ? -1 : 1;
+                const ex = cx + rx * look.halfWidth * s, ez = cz + rz * look.halfWidth * s;
+                pos[v * 3] = ex; pos[v * 3 + 1] = groundHeight(ex, ez) + LIFT; pos[v * 3 + 2] = ez;
+                nor[v * 3 + 1] = 1;
+                col[v * 4] = look.color[0]; col[v * 4 + 1] = look.color[1]; col[v * 4 + 2] = look.color[2];
+                col[v * 4 + 3] = Math.round(look.alpha * fade * 255);
+                uv[v * 2] = (look.profile * PROFILE_PIXELS + PAD + side * (PROFILE_PIXELS - 2 * PAD)) / (PROFILES * PROFILE_PIXELS);
+                uv[v * 2 + 1] = along / REPEAT;
+            }
+            if (i > 0) {
+                const p = (ski * n + i - 1) * 2, q = (ski * n + i) * 2;
+                index.push(p, p + 1, q, q, p + 1, q + 1);
+            }
+        }
+    }
+    const m = new pc.Mesh(app.graphicsDevice);
+    m.setPositions(pos);
+    m.setNormals(nor);
+    m.setColors32(col);
+    m.setUvs(0, uv);
+    m.setIndices(index);
+    m.update();
+    return m;
+}

@@ -46,6 +46,7 @@ import { Encounters } from './encounters.ts';
 import { Terraces } from './terraces.ts';
 import { Paragliders } from './paragliders.ts';
 import { Snowmobiles } from './snowmobiles.ts';
+import { Freeriders } from './freeriders.ts';
 import { SunShadows, KEY_MINUTES } from './sunShadows.ts';
 import { Daylight } from './daylight.ts';
 import { slopeCrowd } from './liftHours.ts';
@@ -104,6 +105,7 @@ export function createResortWorld(slug: string): World {
     let terraces: Terraces;
     let paragliders: Paragliders;
     let snowmobiles: Snowmobiles;
+    let freeriders: Freeriders;
     let daylight: Daylight;
     let snowcats: Snowcats;
     let sounds: WorldSounds;
@@ -272,6 +274,8 @@ export function createResortWorld(slug: string): World {
                 const c = Math.round((x - grid.minX) / grid.spacing), r = Math.round((z - grid.minZ) / grid.spacing);
                 return c < 0 || r < 0 || c >= grid.columns || r >= grid.rows ? 0 : forest.density[r * grid.columns + c];
             };
+            // (on a powder day: skiers in the fresh snow between the pistes)
+            freeriders = new Freeriders(ground, skiers, forestAt);
             wildlife = new Wildlife(ground, macro, forestAt, [
                 ...restaurants.list.map(r => ({ name: r.name, x: r.x, z: r.z })),
                 ...resort.stations.map(st => ({ name: st.name, x: st.point[0], z: st.point[1] }))
@@ -295,7 +299,7 @@ export function createResortWorld(slug: string): World {
         beforePlayer(dt, input) {
             // the time of day: the sun, the sky and the mountains' shadows
             // (the weather first: after a skip ahead the sky shows the new one at once)
-            if (updateWeatherCycle()) resetSkiTracks();
+            if (updateWeatherCycle()) { resetSkiTracks(); freeriders.clearTracks(); }
             climb.beforePlayer(input);
             rescue.beforePlayer(input);
             daylight.update(dt);
@@ -310,6 +314,7 @@ export function createResortWorld(slug: string): World {
             terraces.update(dt, cameraEntity.getPosition());
             paragliders.update(dt, cameraEntity.getPosition());
             snowmobiles.update(dt, cameraEntity.getPosition());
+            freeriders.update(dt, cameraEntity.getPosition());
             // a new morning: the pistes were groomed in the night, the
             // old tracks are gone (fresh corduroy)
             const day = groomingDay();
@@ -375,7 +380,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }
