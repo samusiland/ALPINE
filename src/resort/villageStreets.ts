@@ -1,6 +1,7 @@
 import * as pc from 'playcanvas';
 import { glowsAtNight, setLampPositions } from './nightLights.ts';
 import { app } from '../engine';
+import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { findTreeCollision } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
@@ -379,6 +380,7 @@ export class VillageStreets {
                 receiveShadows: true
             });
             root.addChild(e);
+            drawOnlyWhenSeen(e);
         };
         for (const g of groups.values()) {
             add(g.road, street, false, 'Footpath');

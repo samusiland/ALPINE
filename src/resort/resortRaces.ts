@@ -45,12 +45,17 @@ const DISCIPLINE_NAMES: Record<Discipline, string> = { slalom: 'Slalom', gs: 'Gi
 // between gates, how far left/right of the line they go, how wide they are
 // (`measured`: a clean run by a good racer, against the simple model
 // below; measured on real runs through the gates in the game)
+// Each gate stands well out to its side of the line, the next one out to
+// the other side, with a gap between them in the middle: you can't ski
+// straight through, you turn round every one. (`measured` allows for
+// the longer, curving line through them.)
 const COURSE: Record<Discipline, { first: number; spacing: number; offset: number; width: number; speedCap: number; drag: number; measured: number }> = {
-    slalom: { first: 25, spacing: 15, offset: 2.2, width: 5.5, speedCap: 15, drag: 0.0018, measured: 1.3 },
-    gs: { first: 35, spacing: 30, offset: 2.6, width: 7, speedCap: 19, drag: 0.0016, measured: 1.22 },
-    superg: { first: 50, spacing: 52, offset: 5, width: 8, speedCap: 26, drag: 0.0012, measured: 1.07 },
-    downhill: { first: 70, spacing: 110, offset: 3.5, width: 11, speedCap: 34, drag: 0.0009, measured: 0.96 }
+    slalom: { first: 25, spacing: 18, offset: 4.8, width: 5, speedCap: 15, drag: 0.0018, measured: 1.45 },
+    gs: { first: 35, spacing: 36, offset: 6.5, width: 6, speedCap: 19, drag: 0.0016, measured: 1.31 },
+    superg: { first: 50, spacing: 62, offset: 8, width: 7, speedCap: 26, drag: 0.0012, measured: 1.11 },
+    downhill: { first: 70, spacing: 125, offset: 7, width: 9, speedCap: 34, drag: 0.0009, measured: 0.98 }
 };
+const GAP = 3;                      // metres: at least this gap in the middle, between a left and a right gate
 
 const MISSED_GATE = 5;              // seconds added for each gate missed
 const DISQUALIFIED = 2;             // ...and this many missed: disqualified (as in a real race, where one is enough)
@@ -315,9 +320,14 @@ export class ResortRaces {
         for (let d = set.first; d < length - 30; d += set.spacing * (0.88 + random() * 0.24)) {
             const p = pointAt(line, along, d);
             const half = halfAt(c.line, c.halves, p.x, p.z);
-            const offset = side * Math.min(set.offset, Math.max(0, half - set.width / 2 - 2));
+            // (on a narrow piste the gates get narrower, not closer to
+            // the middle: the gap between left and right stays)
+            const room = Math.max(GAP / 2 + 3, half - 2);           // from the line to the outer pole
+            const width = Math.min(set.width, room - GAP / 2);
+            const out = set.offset * (0.8 + random() * 0.3);       // (not all in a row)
+            const offset = side * Math.max(GAP / 2 + width / 2, Math.min(out, room - width / 2));
             gates.push({
-                along: d, offset, width: set.width, red: slot.discipline === 'downhill' || gates.length % 2 === 0,
+                along: d, offset, width, red: slot.discipline === 'downhill' || gates.length % 2 === 0,
                 x: p.x + p.rx * offset, z: p.z + p.rz * offset, rx: p.rx, rz: p.rz, result: 'ahead'
             });
             side = -side;

@@ -29,6 +29,8 @@ const DRAW_DISTANCE = 2600;         // trees further than this: only the terrain
 const NEAR_DISTANCE = 90;           // closer than this: full 3D trees
 const SHADOW_DISTANCE = 450;        // trees closer than this cast shadows
 const BUILD_BUDGET_MS = 4;
+const GROUP = 4;                    // far away, 4 x 4 squares (400 m) are drawn as one...
+const GROUP_FROM = 700;             // ...when the whole group is further than this
 const TRUNK_RADIUS = 0.3;
 const LIFT_CLEARING = 11;           // metres cleared each side of a lift line
 const PISTE_CLEARING = 6;           // extra metres beyond a piste's edge
@@ -46,6 +48,8 @@ export class ResortForest {
     private readonly ground: ResortGround;
     private kit: TreeKit | null = null;
     private readonly cells = new Map<number, ForestCell>();
+    // far groups of squares, drawn as one (see update)
+    private readonly groups = new Map<number, { entity: pc.Entity | null; empty: boolean }>();
     private readonly root = new pc.Entity('Forests');
 
     constructor(ground: ResortGround) {
@@ -253,12 +257,65 @@ export class ResortForest {
             return Math.hypot(dx, dz);
         };
 
+        // Far away, a group of 4 x 4 squares is drawn as one: one draw per
+        // kind of tree instead of sixteen. (Drawing every 100 m square on
+        // its own, ~2000 draws a frame from the village, was what made the
+        // game slow.) The squares close by are drawn one by one as before
+        // (full trees close up, shadows).
+        const span = CELL * GROUP;
+        const groupDistance = (gx: number, gz: number) => {
+            const dx = Math.max(gx * span - camera.x, 0, camera.x - (gx + 1) * span);
+            const dz = Math.max(gz * span - camera.z, 0, camera.z - (gz + 1) * span);
+            return Math.hypot(dx, dz);
+        };
+        const grouped = (cx: number, cz: number) =>
+            groupDistance(Math.floor(cx / GROUP), Math.floor(cz / GROUP)) > GROUP_FROM;
+        const start = performance.now();
+        const greach = Math.ceil(DRAW_DISTANCE / span) + 1;
+        const gcx = Math.floor(camera.x / span), gcz = Math.floor(camera.z / span);
+        const groupsWanted: [number, number, number][] = [];
+        for (let gz = gcz - greach; gz <= gcz + greach; gz++) {
+            for (let gx = gcx - greach; gx <= gcx + greach; gx++) {
+                const distance = groupDistance(gx, gz);
+                if (distance <= GROUP_FROM || distance > DRAW_DISTANCE) continue;
+                const group = this.groups.get(this.key(gx, gz));
+                if (!group) groupsWanted.push([distance, gx, gz]);
+            }
+        }
+        groupsWanted.sort((a, b) => a[0] - b[0]);
+        for (const [, gx, gz] of groupsWanted) {
+            if (performance.now() - start > BUILD_BUDGET_MS / 2) break;
+            const trees: TreePlacement[] = [];
+            for (let cz = gz * GROUP; cz < (gz + 1) * GROUP; cz++) {
+                for (let cx = gx * GROUP; cx < (gx + 1) * GROUP; cx++) {
+                    const cell = this.cell(cx, cz);
+                    for (const tree of cell.trees) trees.push(tree);
+                }
+            }
+            const entity = trees.length ? this.entity(trees, kit, false, false) : null;
+            this.groups.set(this.key(gx, gz), { entity, empty: !entity });
+            // the group's own squares aren't needed now
+            for (let cz = gz * GROUP; cz < (gz + 1) * GROUP; cz++) {
+                for (let cx = gx * GROUP; cx < (gx + 1) * GROUP; cx++) {
+                    const cell = this.cells.get(this.key(cx, cz))!;
+                    cell.far?.destroy(); cell.far = null;
+                    cell.near?.destroy(); cell.near = null;
+                }
+            }
+        }
+        const groupReady = (cx: number, cz: number) => {
+            const group = this.groups.get(this.key(Math.floor(cx / GROUP), Math.floor(cz / GROUP)));
+            return group !== undefined;
+        };
+
         // Squares that need building, closest first
         const wanted: [number, number, number][] = [];
         for (let cz = ccz - reach; cz <= ccz + reach; cz++) {
             for (let cx = ccx - reach; cx <= ccx + reach; cx++) {
                 const distance = distanceTo(cx, cz);
                 if (distance > DRAW_DISTANCE) continue;
+                // (drawn by its group; until that's built, by itself)
+                if (grouped(cx, cz) && groupReady(cx, cz)) continue;
                 const existing = this.cells.get(this.key(cx, cz));
                 if (existing?.empty) continue;
                 const needsNear = distance < NEAR_DISTANCE;
@@ -272,7 +329,6 @@ export class ResortForest {
             }
         }
         wanted.sort((a, b) => a[0] - b[0]);
-        const start = performance.now();
         for (const [distance, cx, cz] of wanted) {
             if (performance.now() - start > BUILD_BUDGET_MS) break;
             const cell = this.cell(cx, cz);
@@ -286,6 +342,30 @@ export class ResortForest {
             if (distance < NEAR_DISTANCE && !cell.near) cell.near = this.entity(cell.trees, kit, true, true);
             if (cell.near) cell.near.enabled = distance < NEAR_DISTANCE;
             cell.far.enabled = !(distance < NEAR_DISTANCE && cell.near);
+        }
+
+        // A group that's come close: thrown away once its squares are
+        // drawn one by one again (and when far behind)
+        for (const [key, group] of this.groups) {
+            const gx = (key % 20000) - 10000, gz = Math.floor(key / 20000) - 10000;
+            const distance = groupDistance(gx, gz);
+            if (distance > DRAW_DISTANCE + 300) {
+                group.entity?.destroy();
+                this.groups.delete(key);
+            } else if (distance <= GROUP_FROM) {
+                let ready = true;
+                for (let cz = gz * GROUP; cz < (gz + 1) * GROUP && ready; cz++) {
+                    for (let cx = gx * GROUP; cx < (gx + 1) * GROUP && ready; cx++) {
+                        if (distanceTo(cx, cz) > DRAW_DISTANCE) continue;
+                        const cell = this.cells.get(this.key(cx, cz));
+                        if (!cell || (!cell.empty && !cell.far)) ready = false;
+                    }
+                }
+                if (ready) {
+                    group.entity?.destroy();
+                    this.groups.delete(key);
+                }
+            }
         }
 
         // Remove squares far behind

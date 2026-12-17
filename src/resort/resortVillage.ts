@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
+import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { glowsAtNight } from './nightLights.ts';
 import { addObstacle } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
@@ -287,6 +288,7 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
                 receiveShadows: true
             });
             root.addChild(entity);
+            drawOnlyWhenSeen(entity);
         }
     }
     console.log(`ALPINE: ${plans.length} buildings (${cleared} left out at lift stations), ${signed.length} signs: ` +

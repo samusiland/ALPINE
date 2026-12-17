@@ -319,8 +319,12 @@ export class ResortTerrain {
         const instance = new pc.MeshInstance(mesh, this.material);
         entity.addComponent('render', {
             meshInstances: [instance],
-            // only nearby ground casts shadows (on the skier, trees...)
-            castShadows: spacing <= 10,
+            // only nearby ground casts shadows (on the skier, trees...):
+            // the smallest squares, which already cover the sun's shadow
+            // reach (~400 m). (Bigger squares casting too cost hundreds
+            // of draws a frame for nothing; the mountains' own big
+            // shadows are drawn separately, see sunShadows.ts)
+            castShadows: spacing <= DRAWN_SPACING,
             receiveShadows: true
         });
         entity.enabled = false;
