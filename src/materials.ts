@@ -54,16 +54,23 @@ export const vertexColorMaterial = makeMaterial(new pc.Color(1, 1, 1), 10);
 vertexColorMaterial.diffuseVertexColor = true;
 vertexColorMaterial.update();
 
-// Ski tracks: colour and see-through-ness come from the track's vertex colours
+// Ski tracks: not a colour of their own but shading laid over the snow
+// (see effects/skiTracks.ts). The colour is multiplied onto what is
+// already drawn, doubled: a vertex colour of 0.5 leaves the snow as it
+// is, darker shades it (a wall in the shade), lighter brightens it (a
+// wall turned to the sun). Unlit and without haze: it only changes how
+// bright the snow underneath already is.
 export const trackMaterial = new pc.StandardMaterial();
-trackMaterial.diffuse = new pc.Color(1, 1, 1);
-trackMaterial.diffuseVertexColor = true;
-trackMaterial.opacityVertexColor = true;
-trackMaterial.opacityVertexColorChannel = 'a';
-trackMaterial.blendType = pc.BLEND_NORMAL;
+trackMaterial.useLighting = false;
+trackMaterial.useSkybox = false;
+trackMaterial.useFog = false;
+trackMaterial.diffuse = new pc.Color(0, 0, 0);
+trackMaterial.emissive = new pc.Color(1, 1, 1);
+trackMaterial.emissiveVertexColor = true;
+trackMaterial.emissiveVertexColorChannel = 'rgb';
+trackMaterial.blendType = pc.BLEND_MULTIPLICATIVE2X;
 trackMaterial.depthWrite = false;
 trackMaterial.cull = pc.CULLFACE_NONE;   // visible whichever way the ribbon faces
-trackMaterial.specular = new pc.Color(0.15, 0.15, 0.15);
 trackMaterial.update();
 
 

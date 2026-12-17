@@ -283,15 +283,21 @@ export class ResortSkiJump {
 
     private blocked(x: number, z: number): boolean {
         const r = this.ground.resort;
-        for (const lift of r.lifts) {
-            if (lift.underground) continue;
+        // (the search for the place asks this tens of thousands of
+        // times: a lift or lake whose box is far away can't be in the way)
+        const boxes = blockBoxes(r.lifts, r.water);
+        for (const { lift, box } of boxes.lifts) {
+            if (x < box[0] - 25 || x > box[2] + 25 || z < box[1] - 25 || z > box[3] + 25) continue;
             for (let i = 1; i < lift.points.length; i++) if (segmentDistance(x, z, lift.points[i - 1], lift.points[i]) < 25) return true;
         }
         for (const b of r.buildings) {
             const [bx, bz] = b.outline[0];
             if (Math.abs(bx - x) < 40 && Math.abs(bz - z) < 40 && Math.hypot(bx - x, bz - z) < 22) return true;
         }
-        for (const w of r.water) if (inside(w.outer, x, z) || nearOutline(w.outer, x, z, 12)) return true;
+        for (const { water, box } of boxes.water) {
+            if (x < box[0] - 12 || x > box[2] + 12 || z < box[1] - 12 || z > box[3] + 12) continue;
+            if (inside(water.outer, x, z) || nearOutline(water.outer, x, z, 12)) return true;
+        }
         return false;
     }
 
@@ -1306,6 +1312,22 @@ export class ResortSkiJump {
         this.fans?.cheerFinish();
         showTrick(`${distance.toFixed(1)} M · ${points.toFixed(1)} POINTS${fell ? ' · FALL' : distance >= this.hs ? ' · HILL SIZE!' : distance >= this.k ? ' · BEYOND K!' : ''}${record}`, 4.5);
     }
+}
+
+// The box round each lift line and lake (minX, minZ, maxX, maxZ), worked out once
+type Box = [number, number, number, number];
+let boxCache: { lifts: { lift: { points: Point[] }; box: Box }[]; water: { water: { outer: Point[] }; box: Box }[] } | null = null;
+function blockBoxes(lifts: { points: Point[]; underground?: boolean }[], water: { outer: Point[] }[]) {
+    const box = (pts: Point[]): Box => {
+        const b: Box = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const [x, z] of pts) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], z); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], z); }
+        return b;
+    };
+    boxCache ??= {
+        lifts: lifts.filter(l => !l.underground).map(lift => ({ lift, box: box(lift.points) })),
+        water: water.map(w => ({ water: w, box: box(w.outer) }))
+    };
+    return boxCache;
 }
 
 function segmentDistance(x: number, z: number, a: Point, b: Point): number {

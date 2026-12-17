@@ -1,6 +1,6 @@
 import * as pc from 'playcanvas';
-import { app } from '../engine';
-import { groundHeight, offPisteAmount } from '../world/ground';
+import { app, sun } from '../engine';
+import { groundHeight, drawnLift, offPisteAmount } from '../world/ground';
 import { player } from '../player';
 import { trackMaterial } from '../materials';
 
@@ -8,13 +8,28 @@ import { trackMaterial } from '../materials';
 // SKI TRACKS
 //
 // Each ski leaves "ribbons": long thin strips of triangles lying on the
-// snow. All of them live in ONE mesh that is updated every frame, so the
-// tracks cost a single draw call however long they are.
+// snow. All of them live in ONE mesh, so the tracks cost a single draw
+// call however long they are.
+//
+// A real track is a dent in the snow, not a line painted on it: the snow
+// is the same white, only its shape changes. So the ribbons don't have a
+// colour of their own. They are SHADING laid over the snow (multiplied
+// onto it, see trackMaterial): across each track, seven points:
+//
+//     edge   lip   wall   floor   wall   lip   edge
+//      |      /\     \     ___     /     /\     |
+//
+// and each is lit as its slope faces the sun: the wall turned to the sun
+// a little brighter, the one turned away in shade, the floor a touch
+// darker (less sky reaches into it), the lip of pushed-up snow catching
+// the light. The snow underneath keeps its own colour, its corduroy, the
+// mountains' shadows, the evening light: the tracks match it everywhere.
+// In flat light (cloud, dusk) they all but disappear, as real ones do.
 //
 // The look depends on what the skis are doing:
-//   carving      -> two thin, crisp grooves
-//   skidding     -> a wider scraped band (braking, sliding turns)
-//   hockey stop  -> a broad sideways scrape
+//   carving      -> two narrow, steep-walled grooves
+//   skidding     -> a wide, shallow pressed band (braking, sliding turns)
+//   hockey stop  -> a broad sideways scrape, a pile of snow at its edge
 //   deep powder  -> two deep trenches side by side, one per ski
 //
 // Each ski draws three LAYERS on top of each other: the carved groove,
@@ -22,112 +37,88 @@ import { trackMaterial } from '../materials';
 // seen, but they fade into each other over a metre or two (skiing from
 // the piste into powder the grooves sink into trenches, rather than
 // changing on the spot).
-//
-// Old track fades out gradually at the far end.
-//
-// What makes them look real: a small texture holds a cross-section of
-// each kind of track (the carved groove with its shadowed wall and bright
-// lip, the skid's fine scrape lines, the powder trench with its banks),
-// so the edges are soft and shaded instead of a flat painted stripe, and
-// it varies a little along the way, as real snow does. A carve gets
-// wider and deeper the harder you're on edge.
 // --------------------------------------------------
 
 const POINTS_PER_TRACK = 2400;      // track points kept per ribbon (about 700 m)
 const POINT_SPACING = 0.3;          // metres between track points
 const TAIL_OFFSET = 0.8;            // the track starts at the ski tails, this far behind the boots
 const LIFT = 0.025;                 // how far above the snow (avoids flickering)
-const FADE_POINTS = 250;            // the oldest points fade out over this many
 
-// Appearance of each kind of track: half-width (m), colour (0-255; the
-// texture's shading goes on top), opacity, each ski's distance from the
-// skier's middle, and which cross-section (see trackTexture: 0 groove,
-// 1 scrape, 2 trench)
-interface Look { halfWidth: number; color: number[]; alpha: number; offset: number; profile: number }
-const CARVE: Look = { halfWidth: 0.04, color: [160, 178, 208], alpha: 0.95, offset: 0.12, profile: 0 };
-const SKID: Look = { halfWidth: 0.17, color: [226, 233, 244], alpha: 0.6, offset: 0.12, profile: 1 };
-const HOCKEY: Look = { halfWidth: 0.6, color: [222, 230, 242], alpha: 0.7, offset: 0.1, profile: 1 };
+// The shape of each kind of track: half-width (m), each ski's distance
+// from the skier's middle, how steep its walls and its lips are
+// (degrees), how much darker its floor is (1 = not at all), how strong
+// it is, and a tint (rock: pale scratches, a dark smear)
+interface Look { halfWidth: number; offset: number; wall: number; lip: number; floor: number; strength: number; tint: number }
+const CARVE: Look = { halfWidth: 0.055, offset: 0.12, wall: 55, lip: 18, floor: 0.9, strength: 1, tint: 1 };
+const SKID: Look = { halfWidth: 0.17, offset: 0.12, wall: 13, lip: 8, floor: 0.97, strength: 1, tint: 1 };
+const HOCKEY: Look = { halfWidth: 0.6, offset: 0.1, wall: 7, lip: 16, floor: 0.98, strength: 0.9, tint: 1 };
 // deep powder: a trench for each ski, close together (feet together in
 // powder), a thin ridge of snow left between them
-const POWDER: Look = { halfWidth: 0.115, color: [170, 188, 222], alpha: 0.9, offset: 0.12, profile: 2 };
+const POWDER: Look = { halfWidth: 0.13, offset: 0.12, wall: 58, lip: 22, floor: 0.78, strength: 1, tint: 1 };
 // on rock: the edges scratch thin pale lines; falling leaves a scuffed smear
-const ROCK_SCRATCH: Look = { halfWidth: 0.012, color: [196, 190, 182], alpha: 0.5, offset: 0.12, profile: 0 };
-const ROCK_SMEAR: Look = { halfWidth: 0.32, color: [150, 144, 136], alpha: 0.28, offset: 0.12, profile: 1 };
+const ROCK_SCRATCH: Look = { halfWidth: 0.012, offset: 0.12, wall: 0, lip: 0, floor: 1, strength: 0.5, tint: 1.3 };
+const ROCK_SMEAR: Look = { halfWidth: 0.32, offset: 0.12, wall: 0, lip: 0, floor: 1, strength: 0.3, tint: 0.85 };
+const CARVE_WIDEST = 1.8;           // a carve at full lean is this much wider (and deeper)
 
 // How quickly the layers fade into each other (metres skied)
 const GROOVE_BLEND = 1.0, SCRAPE_BLEND = 0.5, TRENCH_BLEND = 2.5;
 const BLEND_METRES = [GROOVE_BLEND, SCRAPE_BLEND, TRENCH_BLEND];
 
-// The texture: PROFILES cross-sections side by side (across the track),
-// and REPEAT metres of track from top to bottom (along it)
-const PROFILES = 4;
-const PROFILE_PIXELS = 64, PAD = 5;
-const TEXTURE_HEIGHT = 256;
-const REPEAT = 6;
-const CARVE_WIDEST = 2.2;           // a carve at full lean is this much wider
+// Across a track: where its seven points are (edge to edge, -1..1)
+const ACROSS = [-1, -0.74, -0.44, 0, 0.44, 0.74, 1];
+const COLUMNS = ACROSS.length;
+const NEUTRAL = 128;                // the colour that leaves the snow as it is (x2: see trackMaterial)
 
 const SKIS = 2;
 const LAYERS = 3;                   // groove, scrape, trench
 const RIBBONS = SKIS * LAYERS;      // ribbon = layer * SKIS + ski
-const VERTEX_COUNT = RIBBONS * POINTS_PER_TRACK * 2;
+const VERTEX_COUNT = RIBBONS * POINTS_PER_TRACK * COLUMNS;
 
-// Stored data for every track point (left and right edge of the ribbon)
-const edgePositions = new Float32Array(VERTEX_COUNT * 3);
-const pointColors = new Float32Array(RIBBONS * POINTS_PER_TRACK * 4);   // r, g, b, alpha
-const pointUv = new Float32Array(RIBBONS * POINTS_PER_TRACK * 2);       // profile, metres along
-
-// Arrays sent to the graphics card each frame
+// What is sent to the graphics card (written as the points are laid)
 const positions = new Float32Array(VERTEX_COUNT * 3);
-const colors = new Uint8Array(VERTEX_COUNT * 4);
-const uvs = new Float32Array(VERTEX_COUNT * 2);
-let travelled = 0;                    // metres of track laid (for the texture along it)
+const colors = new Uint8Array(VERTEX_COUNT * 4).fill(NEUTRAL);
+let travelled = 0;                    // metres of track laid (for its irregularity)
 
 let mesh: pc.Mesh;
 let head = 0;                         // newest point (the same for every ribbon)
 let pointCount = 0;
 let breakPending = true;              // start a fresh track (after a jump or restart)
+let changed = false;
 const lastCentre = new pc.Vec3();     // where the last point was laid
 const weights = [1, 0, 0];            // how much of each layer shows now
 const lastPosition = new pc.Vec3();   // (for the blending: how far you moved)
 
-function vertexIndex(ribbon: number, point: number, side: number): number {
-    return (ribbon * POINTS_PER_TRACK + point) * 2 + side;
+function vertexIndex(ribbon: number, point: number, column: number): number {
+    return (ribbon * POINTS_PER_TRACK + point) * COLUMNS + column;
+}
+
+// The triangles between two rows of points across a track
+function stripIndices(indices: Uint32Array | number[], k: number, a: number, b: number): number {
+    for (let col = 0; col < COLUMNS - 1; col++) {
+        const p = a + col, q = a + col + 1, r = b + col, s = b + col + 1;
+        indices[k++] = p; indices[k++] = q; indices[k++] = r;
+        indices[k++] = r; indices[k++] = q; indices[k++] = s;
+    }
+    return k;
 }
 
 export function createSkiTracks() {
     // The triangles never change: each point connects to the next one
-    const indices = new Uint32Array(RIBBONS * POINTS_PER_TRACK * 6);
+    const indices = new Uint32Array(RIBBONS * POINTS_PER_TRACK * (COLUMNS - 1) * 6);
     let k = 0;
-
     for (let ribbon = 0; ribbon < RIBBONS; ribbon++) {
         for (let point = 0; point < POINTS_PER_TRACK; point++) {
             const next = (point + 1) % POINTS_PER_TRACK;
-            const a = vertexIndex(ribbon, point, 0);
-            const b = vertexIndex(ribbon, point, 1);
-            const c = vertexIndex(ribbon, next, 0);
-            const d = vertexIndex(ribbon, next, 1);
-
-            indices[k++] = a; indices[k++] = b; indices[k++] = c;
-            indices[k++] = c; indices[k++] = b; indices[k++] = d;
+            k = stripIndices(indices, k, vertexIndex(ribbon, point, 0), vertexIndex(ribbon, next, 0));
         }
     }
 
-    const normals = new Float32Array(VERTEX_COUNT * 3);
-    for (let i = 0; i < VERTEX_COUNT; i++) normals[i * 3 + 1] = 1;
-
     mesh = new pc.Mesh(app.graphicsDevice);
     mesh.setPositions(positions);
-    mesh.setNormals(normals);
     mesh.setColors32(colors);
-    mesh.setUvs(0, uvs);
     mesh.setIndices(indices);
     mesh.update();
 
-    const texture = trackTexture();
-    trackMaterial.diffuseMap = texture;
-    trackMaterial.opacityMap = texture;
-    trackMaterial.opacityMapChannel = 'a';
-    trackMaterial.update();
     const meshInstance = new pc.MeshInstance(mesh, trackMaterial);
     meshInstance.cull = false;        // the tracks can be anywhere: always draw them
 
@@ -137,6 +128,8 @@ export function createSkiTracks() {
         castShadows: false
     });
     app.root.addChild(entity);
+    // (sent to the graphics card once a frame at most, as the game draws)
+    app.on('prerender', upload);
 }
 
 // Start a fresh track (e.g. after landing a jump or restarting)
@@ -144,47 +137,111 @@ export function resetSkiTracks() {
     breakPending = true;
 }
 
-// Stores one point of one ribbon
-function writePoint(
-    ribbon: number, slot: number,
-    x: number, z: number,
-    sideX: number, sideZ: number,
-    look: Look,
-    alpha: number
-) {
-    // (a carve: wider the harder you're on edge)
-    const halfWidth = look === CARVE ? look.halfWidth * (1 + (CARVE_WIDEST - 1) * Math.min(1, Math.abs(player.carvingLean) / 35)) : look.halfWidth;
-    for (let side = 0; side < 2; side++) {
-        const sign = side === 0 ? -1 : 1;
-        const ex = x + sideX * halfWidth * sign;
-        const ez = z + sideZ * halfWidth * sign;
-        const v = vertexIndex(ribbon, slot, side) * 3;
+// ---------- THE SHADING ----------
+// The light on a bit of the track's slope, against the light on the flat
+// snow around it: the sky's light all round (less down in a groove) and
+// the sun's, by how squarely the slope faces it
 
-        edgePositions[v] = ex;
-        edgePositions[v + 1] = groundHeight(ex, ez) + LIFT;
-        edgePositions[v + 2] = ez;
+const SKY = 0.55;                    // the sky's light, against full sun's 1
+const toSun = new pc.Vec3();
+let sunlight = 0;
+let sunCheckedAt = -1;
+
+function readSun() {
+    // (once a second is plenty: the sun moves slowly)
+    const now = performance.now();
+    if (now - sunCheckedAt < 1000) return;
+    sunCheckedAt = now;
+    toSun.copy(sun.up).normalize();
+    const intensity = sun.light?.enabled === false ? 0 : sun.light?.intensity ?? 0;
+    sunlight = Math.min(1.2, intensity / 3.2) * Math.max(0, Math.min(1, toSun.y / 0.08));
+}
+
+// A smooth, repeating wobble along the track (snow is never even)
+function wobble(along: number): number {
+    const i = Math.floor(along), f = along - i, s = f * f * (3 - 2 * f);
+    const h = (k: number) => { const x = Math.sin(k * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+    return h(i) + (h(i + 1) - h(i)) * s;
+}
+
+// The shading at each of the seven points across a track at (x, z):
+// right = (rx, rz), the ground's slope there = (nx, ny, nz), fills `out`
+// with the brightness (1 = the snow as it is)
+const shade = new Float32Array(COLUMNS);
+function shadeAcross(look: Look, depth: number, rx: number, rz: number, nx: number, ny: number, nz: number) {
+    const flat = SKY + sunlight * Math.max(0, nx * toSun.x + ny * toSun.y + nz * toSun.z);
+    const lit = (tilt: number, toward: number, sky: number) => {
+        // the slope turned `tilt` degrees about the track's line, its
+        // face turned towards +right (toward 1) or -right (toward -1)
+        const t = Math.tan(tilt * depth * Math.PI / 180) * toward;
+        const ax = nx + rx * t, ay = ny, az = nz + rz * t;
+        const length = Math.hypot(ax, ay, az);
+        return (SKY * sky + sunlight * Math.max(0, (ax * toSun.x + ay * toSun.y + az * toSun.z) / length)) / Math.max(0.05, flat);
+    };
+    const floor = 1 - (1 - look.floor) * depth;
+    const wallSky = (1 + floor) / 2;
+    shade[0] = shade[6] = 1;
+    // the lips: snow pushed up, their outer side turned away from the track
+    shade[1] = lit(look.lip, -1, 1);
+    shade[5] = lit(look.lip, 1, 1);
+    // the walls, turned in towards the middle
+    shade[2] = lit(look.wall, 1, wallSky);
+    shade[4] = lit(look.wall, -1, wallSky);
+    // the floor: as flat as the snow around, but less of the sky reaches it
+    shade[3] = lit(0, 1, floor);
+    for (let c = 0; c < COLUMNS; c++) shade[c] = Math.max(0.35, Math.min(1.6, shade[c])) * (c === 0 || c === 6 ? 1 : look.tint);
+}
+
+// Writes one row across a track into the arrays: centre (x, z), right
+// = (rx, rz), how visible (0..1)
+function writeRow(pos: Float32Array, col: Uint8Array, first: number, x: number, z: number, rx: number, rz: number, look: Look, visible: number, along: number) {
+    const amount = Math.max(0, Math.min(1, visible * look.strength));
+    if (amount < 0.004) {
+        // (a layer that isn't showing now: only somewhere to be, for its
+        // ribbon to carry on from, plain snow)
+        const y = groundHeight(x, z) + drawnLift(x, z) + LIFT;
+        for (let c = 0; c < COLUMNS; c++) {
+            const v = (first + c) * 3, k = (first + c) * 4;
+            pos[v] = x; pos[v + 1] = y; pos[v + 2] = z;
+            col[k] = col[k + 1] = col[k + 2] = NEUTRAL;
+        }
+        return;
     }
-
-    const c = (ribbon * POINTS_PER_TRACK + slot) * 4;
-    pointColors[c] = look.color[0];
-    pointColors[c + 1] = look.color[1];
-    pointColors[c + 2] = look.color[2];
-    pointColors[c + 3] = alpha;
-    const u = (ribbon * POINTS_PER_TRACK + slot) * 2;
-    pointUv[u] = look.profile;
-    pointUv[u + 1] = travelled;
+    // a carve: wider and deeper the harder you're on edge
+    const lean = look === CARVE ? Math.min(1, Math.abs(player.carvingLean) / 35) : 0;
+    const halfWidth = look.halfWidth * (1 + (CARVE_WIDEST - 1) * lean);
+    // the slope of the snow there
+    const e = 0.5;
+    const dx = groundHeight(x + e, z) - groundHeight(x - e, z), dz = groundHeight(x, z + e) - groundHeight(x, z - e);
+    const length = Math.hypot(dx, 2 * e, dz);
+    // (a little deeper and shallower along the way)
+    const depth = (0.75 + 0.5 * wobble(along * 0.8)) * (0.85 + 0.3 * lean);
+    shadeAcross(look, Math.min(1.25, depth), rx, rz, -dx / length, 2 * e / length, -dz / length);
+    for (let c = 0; c < COLUMNS; c++) {
+        const ex = x + rx * halfWidth * ACROSS[c], ez = z + rz * halfWidth * ACROSS[c];
+        const v = (first + c) * 3;
+        pos[v] = ex;
+        // (on the snow as it is drawn: its flat triangles can be a few
+        // centimetres above the smooth surface, and would hide the track)
+        pos[v + 1] = groundHeight(ex, ez) + drawnLift(ex, ez) + LIFT;
+        pos[v + 2] = ez;
+        const value = Math.round(NEUTRAL * (1 + (shade[c] - 1) * amount));
+        const k = (first + c) * 4;
+        col[k] = col[k + 1] = col[k + 2] = Math.max(0, Math.min(255, value));
+        col[k + 3] = 255;
+    }
 }
 
 // Copies a point into another slot, invisible (used to break the ribbon)
 function copyPointInvisible(ribbon: number, from: number, to: number) {
-    for (let side = 0; side < 2; side++) {
-        const a = vertexIndex(ribbon, from, side) * 3;
-        const b = vertexIndex(ribbon, to, side) * 3;
-        edgePositions[b] = edgePositions[a];
-        edgePositions[b + 1] = edgePositions[a + 1];
-        edgePositions[b + 2] = edgePositions[a + 2];
+    for (let c = 0; c < COLUMNS; c++) {
+        const a = vertexIndex(ribbon, from, c) * 3, b = vertexIndex(ribbon, to, c) * 3;
+        positions[b] = positions[a];
+        positions[b + 1] = positions[a + 1];
+        positions[b + 2] = positions[a + 2];
+        const k = vertexIndex(ribbon, to, c) * 4;
+        colors[k] = colors[k + 1] = colors[k + 2] = NEUTRAL;
     }
-    pointColors[(ribbon * POINTS_PER_TRACK + to) * 4 + 3] = 0;
 }
 
 function nextSlot(slot: number): number {
@@ -212,6 +269,7 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
         // Standing still: nothing new to draw
         return;
     }
+    readSun();
 
     const headingRadians = player.heading * Math.PI / 180;
     const forwardX = Math.sin(headingRadians);
@@ -237,9 +295,10 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
             const look = looks[layer];
             for (let ski = 0; ski < SKIS; ski++) {
                 const sign = ski === 0 ? -1 : 1;
-                writePoint(layer * SKIS + ski, slot,
+                const ribbon = layer * SKIS + ski;
+                writeRow(positions, colors, vertexIndex(ribbon, slot, 0),
                     trackX + rightX * look.offset * sign, trackZ + rightZ * look.offset * sign,
-                    rightX, rightZ, look, visible ? look.alpha * weights[layer] : 0);
+                    rightX, rightZ, look, visible ? weights[layer] : 0, travelled + ski * 3.7);
             }
         }
     };
@@ -274,128 +333,39 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
             writeAll(head, true);
         }
     }
-
-    uploadTracks();
+    hideRingJoin();
+    changed = true;
 }
 
-// Builds the arrays for the graphics card, fading out the oldest track
-function uploadTracks() {
-    // The slot just after the newest point is the oldest one. Hide it so
-    // the ribbon doesn't connect the newest point to the oldest.
-    const oldest = nextSlot(head);
-
+// The ring of points is drawn as one ribbon, so the newest point is
+// always joined to the oldest slot. Move that slot onto the newest point
+// (a strip of zero length draws nothing) and leave it plain snow, and
+// the slot after it too: otherwise a long strip would stretch from the
+// skier back to wherever the oldest slot is (before the ring fills up,
+// the world origin). (The oldest track, about 700 m back, just ends.)
+function hideRingJoin() {
+    const oldest = nextSlot(head), afterOldest = nextSlot(oldest);
     for (let ribbon = 0; ribbon < RIBBONS; ribbon++) {
-        for (let point = 0; point < POINTS_PER_TRACK; point++) {
-            const age = (head - point + POINTS_PER_TRACK) % POINTS_PER_TRACK;
-            const fromEnd = POINTS_PER_TRACK - 1 - age;
-            const fade = point === oldest ? 0 : Math.min(1, fromEnd / FADE_POINTS);
-
-            const c = (ribbon * POINTS_PER_TRACK + point) * 4;
-            const alpha = pointColors[c + 3] * fade * 255;
-            const t = (ribbon * POINTS_PER_TRACK + point) * 2;
-            const profile = pointUv[t], along = pointUv[t + 1] / REPEAT;
-
-            for (let side = 0; side < 2; side++) {
-                const v = vertexIndex(ribbon, point, side);
-                positions[v * 3] = edgePositions[v * 3];
-                positions[v * 3 + 1] = edgePositions[v * 3 + 1];
-                positions[v * 3 + 2] = edgePositions[v * 3 + 2];
-
-                colors[v * 4] = pointColors[c];
-                colors[v * 4 + 1] = pointColors[c + 1];
-                colors[v * 4 + 2] = pointColors[c + 2];
-                colors[v * 4 + 3] = alpha;
-                // across: this kind's cross-section, edge to edge
-                uvs[v * 2] = (profile * PROFILE_PIXELS + PAD + side * (PROFILE_PIXELS - 2 * PAD)) / (PROFILES * PROFILE_PIXELS);
-                uvs[v * 2 + 1] = along;
-            }
-        }
-    }
-
-    // The ring of points is drawn as one ribbon, so the newest point is
-    // always joined to the oldest slot. Move that slot onto the newest
-    // point (a strip of zero length draws nothing), and hide the slot
-    // after it, otherwise a long line would stretch from the skier back
-    // to wherever the oldest slot is (before the ring fills up, that's
-    // the world origin near the start of the run).
-    const afterOldest = nextSlot(oldest);
-    for (let ribbon = 0; ribbon < RIBBONS; ribbon++) {
-        for (let side = 0; side < 2; side++) {
-            const from = vertexIndex(ribbon, head, side) * 3;
-            const to = vertexIndex(ribbon, oldest, side) * 3;
+        for (let c = 0; c < COLUMNS; c++) {
+            const from = vertexIndex(ribbon, head, c) * 3, to = vertexIndex(ribbon, oldest, c) * 3;
             positions[to] = positions[from];
             positions[to + 1] = positions[from + 1];
             positions[to + 2] = positions[from + 2];
-            colors[vertexIndex(ribbon, oldest, side) * 4 + 3] = 0;
-            colors[vertexIndex(ribbon, afterOldest, side) * 4 + 3] = 0;
+            for (const slot of [oldest, afterOldest]) {
+                const k = vertexIndex(ribbon, slot, c) * 4;
+                colors[k] = colors[k + 1] = colors[k + 2] = NEUTRAL;
+            }
         }
     }
-
-    mesh.setPositions(positions);
-    mesh.setColors32(colors);
-    mesh.setUvs(0, uvs);
-    mesh.update(pc.PRIMITIVE_TRIANGLES, false);
 }
 
-// ---------- THE TEXTURE ----------
-// Brightness (the shading of the snow's shape) and opacity across each
-// kind of track, with a little irregularity along it:
-//   0 GROOVE  a carved edge: a narrow cut, its far wall in shadow, the
-//             snow it pushed up a bright lip beside it
-//   1 SCRAPE  a skid: a smooth band of fine lines along the way you slid,
-//             fading out at the sides
-//   2 TRENCH  powder: a deep furrow, dark in the bottom, with bright
-//             banks of thrown-up snow at the edges
-function trackTexture(): pc.Texture {
-    const width = PROFILES * PROFILE_PIXELS, height = TEXTURE_HEIGHT;
-    const data = new Uint8Array(width * height * 4);
-    // smooth random numbers (repeating) for the irregularity
-    const noise = (n: number, period: number, seed: number) => {
-        const i = Math.floor(n), f = n - i, s = f * f * (3 - 2 * f);
-        const h = (k: number) => { const x = Math.sin(((k % period + period) % period) * 127.1 + seed * 311.7) * 43758.5453; return x - Math.floor(x); };
-        return h(i) + (h(i + 1) - h(i)) * s;
-    };
-    const lines = Array.from({ length: PROFILE_PIXELS }, (_, i) => noise(i * 0.9, PROFILE_PIXELS, 7));
-    for (let y = 0; y < height; y++) {
-        const along = y / height;
-        // (wobbles along the track: a few per repeat, and fine grain)
-        const slow = noise(along * 6, 6, 1), grain = noise(along * 90, 90, 2);
-        for (let x = 0; x < width; x++) {
-            const profile = Math.floor(x / PROFILE_PIXELS);
-            const t = Math.max(0, Math.min(1, (x % PROFILE_PIXELS - PAD) / (PROFILE_PIXELS - 2 * PAD)));   // 0..1 across
-            const d = Math.abs(t - 0.5) * 2;                                // 0 middle .. 1 edge
-            let light = 1, alpha = 0;
-            if (profile === 0) {
-                // groove: dark cut a little off-centre, shadow wall, lip
-                const cut = Math.exp(-(((t - 0.45) / 0.16) ** 2));
-                const lip = Math.exp(-(((t - 0.78) / 0.12) ** 2));
-                light = 1 - 0.5 * cut + 0.22 * lip;
-                alpha = Math.max(cut, lip * 0.7) * (0.85 + 0.15 * slow);
-            } else if (profile === 1) {
-                // scrape: fine lines along, soft sides
-                light = 0.92 + 0.1 * lines[x % PROFILE_PIXELS] + 0.04 * grain;
-                alpha = (1 - d ** 3) * (0.7 + 0.3 * slow) * (0.8 + 0.2 * lines[(x * 7) % PROFILE_PIXELS]);
-            } else if (profile === 2) {
-                // trench: shadowed bottom, walls, bright banks
-                const bottom = 1 - d * d;
-                const bank = Math.exp(-(((d - 0.85) / 0.14) ** 2));
-                light = 0.62 + 0.25 * d + 0.35 * bank - 0.05 * grain;
-                alpha = Math.min(1, bottom * 0.95 + bank * 0.8) * (0.9 + 0.1 * slow);
-            }
-            const i = (y * width + x) * 4;
-            const v = Math.max(0, Math.min(255, Math.round(light * 230)));
-            data[i] = data[i + 1] = data[i + 2] = v;
-            data[i + 3] = Math.max(0, Math.min(255, Math.round(alpha * 255)));
-        }
-    }
-    const texture = new pc.Texture(app.graphicsDevice, {
-        width, height, format: pc.PIXELFORMAT_RGBA8, mipmaps: true,
-        minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR,
-        addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_REPEAT, anisotropy: 8
-    });
-    texture.lock().set(data);
-    texture.unlock();
-    return texture;
+// Sends the tracks to the graphics card (when they changed)
+function upload() {
+    if (!changed || !mesh) return;
+    changed = false;
+    mesh.setPositions(positions);
+    mesh.setColors32(colors);
+    mesh.update(pc.PRIMITIVE_TRIANGLES, false);
 }
 
 // A track someone else left in deep snow (a freerider on a powder day,
@@ -403,11 +373,12 @@ function trackTexture(): pc.Texture {
 // a metre apart), with the same look as your own. Fades in and out at
 // its ends. One mesh per track, made once (or again as it grows).
 export function powderTrackMesh(path: { x: number; z: number }[]): pc.Mesh {
+    readSun();
     const n = path.length;
     const look = POWDER;
-    const count = SKIS * n * 2;
-    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3);
-    const col = new Uint8Array(count * 4), uv = new Float32Array(count * 2);
+    const count = SKIS * n * COLUMNS;
+    const pos = new Float32Array(count * 3);
+    const col = new Uint8Array(count * 4).fill(NEUTRAL);
     const index: number[] = [];
     let along = 0;
     for (let i = 0; i < n; i++) {
@@ -416,32 +387,17 @@ export function powderTrackMesh(path: { x: number; z: number }[]): pc.Mesh {
         const fx = (b.x - a.x) / len, fz = (b.z - a.z) / len;
         const rx = fz, rz = -fx;
         if (i > 0) along += Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
-        const fade = Math.min(1, i / 4, (n - 1 - i) / 4);
+        const fade = Math.max(0, Math.min(1, i / 4, (n - 1 - i) / 4));
         for (let ski = 0; ski < SKIS; ski++) {
             const sign = ski === 0 ? -1 : 1;
-            const cx = path[i].x + rx * look.offset * sign, cz = path[i].z + rz * look.offset * sign;
-            for (let side = 0; side < 2; side++) {
-                const v = (ski * n + i) * 2 + side;
-                const s = side === 0 ? -1 : 1;
-                const ex = cx + rx * look.halfWidth * s, ez = cz + rz * look.halfWidth * s;
-                pos[v * 3] = ex; pos[v * 3 + 1] = groundHeight(ex, ez) + LIFT; pos[v * 3 + 2] = ez;
-                nor[v * 3 + 1] = 1;
-                col[v * 4] = look.color[0]; col[v * 4 + 1] = look.color[1]; col[v * 4 + 2] = look.color[2];
-                col[v * 4 + 3] = Math.round(look.alpha * fade * 255);
-                uv[v * 2] = (look.profile * PROFILE_PIXELS + PAD + side * (PROFILE_PIXELS - 2 * PAD)) / (PROFILES * PROFILE_PIXELS);
-                uv[v * 2 + 1] = along / REPEAT;
-            }
-            if (i > 0) {
-                const p = (ski * n + i - 1) * 2, q = (ski * n + i) * 2;
-                index.push(p, p + 1, q, q, p + 1, q + 1);
-            }
+            const first = (ski * n + i) * COLUMNS;
+            writeRow(pos, col, first, path[i].x + rx * look.offset * sign, path[i].z + rz * look.offset * sign, rx, rz, look, fade, along + ski * 3.7);
+            if (i > 0) stripIndices(index, index.length, first - COLUMNS, first);
         }
     }
     const m = new pc.Mesh(app.graphicsDevice);
     m.setPositions(pos);
-    m.setNormals(nor);
     m.setColors32(col);
-    m.setUvs(0, uv);
     m.setIndices(index);
     m.update();
     return m;

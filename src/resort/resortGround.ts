@@ -358,18 +358,33 @@ export class ResortGround {
     }
 
     private areaHit(shape: PisteShape, x: number, z: number): PisteHit | null {
-        const inside = insidePolygon([x, z], shape.points);
-        // distance to the outline, for a soft edge
-        const p = shape.points;
-        let edge = Infinity;
-        for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
-            const ax = p[j][0], az = p[j][1], dx = p[i][0] - ax, dz = p[i][1] - az;
-            const length2 = dx * dx + dz * dz || 1;
-            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
-            edge = Math.min(edge, Math.hypot(x - ax - dx * t, z - az - dz * t));
+        // (asked for every point of the terrain while grooming: the box
+        // round the area answers most of them at once)
+        const box = areaBox(shape.points);
+        if (x < box[0] - EDGE_FEATHER || x > box[2] + EDGE_FEATHER || z < box[1] - EDGE_FEATHER || z > box[3] + EDGE_FEATHER) return null;
+        // (and its squares: one well inside or well outside answers at once)
+        const grid = areaGrid(shape.points, box);
+        const square = grid.cells[Math.floor((z - grid.minZ) / AREA_CELL) * grid.columns + Math.floor((x - grid.minX) / AREA_CELL)];
+        if (square === OUTSIDE) return null;
+        const inside = square === INSIDE || (x >= box[0] && x <= box[2] && z >= box[1] && z <= box[3] && insidePolygon([x, z], shape.points));
+        let coverage = 1;
+        if (!inside) {
+            // outside: the distance to the outline, for a soft edge
+            // (inside, the snow is all groomed whatever the distance)
+            const p = shape.points;
+            let edge = Infinity;
+            for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+                const ax = p[j][0], az = p[j][1], bx = p[i][0], bz = p[i][1];
+                // (a piece of the outline 3 m or more away can't matter)
+                if (x < Math.min(ax, bx) - EDGE_FEATHER || x > Math.max(ax, bx) + EDGE_FEATHER
+                    || z < Math.min(az, bz) - EDGE_FEATHER || z > Math.max(az, bz) + EDGE_FEATHER) continue;
+                const dx = bx - ax, dz = bz - az;
+                const length2 = dx * dx + dz * dz || 1;
+                const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
+                edge = Math.min(edge, Math.hypot(x - ax - dx * t, z - az - dz * t));
+            }
+            coverage = 1 - smoothStep(edge / EDGE_FEATHER);
         }
-        const signed = inside ? -edge : edge;
-        const coverage = 1 - smoothStep(signed / EDGE_FEATHER);
         if (coverage <= 0) return null;
         // (areas have no direction: grooming lines follow the fall line,
         // worked out where needed)
@@ -978,6 +993,49 @@ export class ResortGround {
             name: this.resort.name
         });
     }
+}
+
+// A piste area cut into 16 m squares: each well inside it, well outside
+// it (3 m or more from its outline), or near the outline (EDGE: those
+// points are worked out exactly)
+const AREA_CELL = 16;
+const OUTSIDE = 0, INSIDE = 1, EDGE = 2;
+interface AreaGrid { minX: number; minZ: number; columns: number; cells: Uint8Array }
+const areaGrids = new WeakMap<Point[], AreaGrid>();
+function areaGrid(points: Point[], box: [number, number, number, number]): AreaGrid {
+    let grid = areaGrids.get(points);
+    if (grid) return grid;
+    const pad = EDGE_FEATHER + 1;
+    const minX = box[0] - pad, minZ = box[1] - pad;
+    const columns = Math.ceil((box[2] + pad - minX) / AREA_CELL) + 1, rows = Math.ceil((box[3] + pad - minZ) / AREA_CELL) + 1;
+    const cells = new Uint8Array(columns * rows);
+    // the squares the outline passes near (each piece's box, widened)
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+        const [ax, az] = points[j], [bx, bz] = points[i];
+        const c0 = Math.floor((Math.min(ax, bx) - pad - minX) / AREA_CELL), c1 = Math.floor((Math.max(ax, bx) + pad - minX) / AREA_CELL);
+        const r0 = Math.floor((Math.min(az, bz) - pad - minZ) / AREA_CELL), r1 = Math.floor((Math.max(az, bz) + pad - minZ) / AREA_CELL);
+        for (let r = Math.max(0, r0); r <= Math.min(rows - 1, r1); r++) for (let c = Math.max(0, c0); c <= Math.min(columns - 1, c1); c++) cells[r * columns + c] = EDGE;
+    }
+    // the rest are wholly on one side: their middle says which
+    for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) {
+        const k = r * columns + c;
+        if (cells[k] !== EDGE) cells[k] = insidePolygon([minX + (c + 0.5) * AREA_CELL, minZ + (r + 0.5) * AREA_CELL], points) ? INSIDE : OUTSIDE;
+    }
+    grid = { minX, minZ, columns, cells };
+    areaGrids.set(points, grid);
+    return grid;
+}
+
+// The box round a piste area's outline (minX, minZ, maxX, maxZ), worked out once
+const areaBoxes = new WeakMap<Point[], [number, number, number, number]>();
+function areaBox(points: Point[]): [number, number, number, number] {
+    let box = areaBoxes.get(points);
+    if (!box) {
+        box = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const [x, z] of points) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], z); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], z); }
+        areaBoxes.set(points, box);
+    }
+    return box;
 }
 
 export function smoothStep(t: number): number {
