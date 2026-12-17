@@ -896,6 +896,11 @@ export class ResortJobs {
         this.hud.classList.toggle('open', !!html);
     }
 
+    // A job is on (someone asking for help waits: encounters.ts)
+    get busy(): boolean {
+        return this.job !== null;
+    }
+
     // For the maps: where to go (null without a job)
     mapTarget(): { x: number; z: number } | null {
         return this.job ? this.job.target : null;

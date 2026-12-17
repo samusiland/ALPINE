@@ -42,6 +42,7 @@ import { ResortBorder } from './resortBorder.ts';
 import { initBorder } from './border.ts';
 import { ResortTaxis } from './resortTaxis.ts';
 import { ResortJobs } from './resortJobs.ts';
+import { Encounters } from './encounters.ts';
 import { SunShadows, KEY_MINUTES } from './sunShadows.ts';
 import { Daylight } from './daylight.ts';
 import { slopeCrowd } from './liftHours.ts';
@@ -96,6 +97,7 @@ export function createResortWorld(slug: string): World {
     let rescue: AvalancheRescue;
     let border: ResortBorder;
     let jobs: ResortJobs;
+    let encounters: Encounters;
     let daylight: Daylight;
     let snowcats: Snowcats;
     let sounds: WorldSounds;
@@ -231,6 +233,8 @@ export function createResortWorld(slug: string): World {
             skiJump?.setPeople(() => skiers.makeAdult(7));
             queues = new LiftQueues(ground, lifts, skiers);
             jobs = new ResortJobs(ground, skiers, village.places, middle);
+            // (people on the pistes who need a hand)
+            encounters = new Encounters(ground, skiers, village.places);
             // (the helicopter: after the village, so it lands clear of the houses)
             // roads and stations are bare ground: no skiing on them (a
             // piste that runs along a road still can be skied)
@@ -244,7 +248,7 @@ export function createResortWorld(slug: string): World {
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot(), macro);
             rescue = new AvalancheRescue(ground, avalanche, macro);
             jobs.setAvalanche(rescue, avalanche);
-            map.setJob(() => rescue.mapTarget() ?? jobs.mapTarget() ?? heli.mapTarget());
+            map.setJob(() => rescue.mapTarget() ?? jobs.mapTarget() ?? encounters.mapTarget() ?? heli.mapTarget());
             restaurants = new ResortRestaurants(ground, village.places);
             // (the Hörnli hut: where the climb up the Matterhorn starts)
             climb = new MatterhornClimb(ground, macro, restaurants.list.find(r => /hörnli/i.test(r.name)) ?? null);
@@ -320,6 +324,11 @@ export function createResortWorld(slug: string): World {
             skiers.update(dt);
             queues.update(dt);
             jobs.update(dt, races.active);
+            // (someone needing a hand: not during a race, a job or a rescue;
+            // starting one of those ends helping them)
+            const tied = races.active || jobs.busy || rescue.active;
+            if (tied && encounters.busy) encounters.clear();
+            encounters.update(dt, tied);
             heli.update(dt, races.active);
             avalanche.update(dt, races.active);
             rescue.update(dt, races.active);
@@ -350,7 +359,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }
