@@ -8,6 +8,8 @@ import { career, earn, formatChf, spend } from '../career';
 import { avalancheDanger, hasKit, RESCUE_PRICE } from '../avalanche';
 import { playWhumpf, setAvalancheSound } from '../audio';
 import { snapCamera } from '../camera';
+import { applyMountainLight } from './terrainMaterial.ts';
+import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 
 // --------------------------------------------------
@@ -37,7 +39,8 @@ const DRAG = 0.0042;                // ...and its drag: about 30 m/s at most on 
 const BODY = 28;                    // metres of flowing snow behind each stream's front
 const SAMPLE = 3;                   // metres between the points of a stream's path
 const ROWS = 56;                    // the debris mesh: rows along each stream (closer together at the pile)
-const BLOCKS = 45;                  // snow blocks in the pile, for each stream
+const BLOCKS = 16;                  // chunks of hard snow in the pile, for each stream
+const SUB = 3;                      // the debris mesh: columns from one stream to the next
 const CARRIED = 6;                  // seconds swept along at most, before it buries you
 const RESCUE_KIT = 6;               // seconds buried, with a transceiver
 const RESCUE_SEARCH = 10;           // ...without
@@ -102,8 +105,9 @@ export class ResortAvalanche {
     private readonly puffColors = new Uint8Array(PUFFS * 16);
     private top: number[] = [];                  // the debris sheet's thickness at each point
     private sheet: number[] = [];                // ...and the points themselves
+    private columns = 0;                         // ...in rows of this many
 
-    constructor(ground: ResortGround, rescueSpot: () => { x: number; z: number; heading: number }) {
+    constructor(ground: ResortGround, rescueSpot: () => { x: number; z: number; heading: number }, macro: MacroMaps) {
         this.ground = ground;
         this.rescueSpot = rescueSpot;
         const m = new pc.StandardMaterial();
@@ -111,7 +115,12 @@ export class ResortAvalanche {
         m.diffuseVertexColor = true;
         m.useMetalness = true;
         m.metalness = 0;
-        m.gloss = 0.3;
+        m.gloss = 0.25;
+        // (lit like the mountain's own snow, in its sun and shadow; and
+        // drawn just in front of the snow it lies on, never through it)
+        m.depthBias = -4;
+        m.slopeDepthBias = -4;
+        applyMountainLight(m, macro);
         m.update();
         this.debrisMaterial = m;
         this.puffMesh = this.createCloud();
@@ -512,12 +521,7 @@ export class ResortAvalanche {
         const slide = this.slide!;
         const g = this.ground;
         const list = slide.streams;
-        const columns = list.length + 2;
         const positions: number[] = [], colors: number[] = [], indices: number[] = [];
-        const hash = (a: number, b: number) => {
-            const h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
-            return h - Math.floor(h);
-        };
         // a point along a stream's path, a share of the way to its front
         const along = (s: Stream, share: number): [number, number] => {
             const p = [...s.path, s.x, s.z], n = p.length / 2;      // (the path, and the front now)
@@ -536,32 +540,57 @@ export class ResortAvalanche {
             return [p[p.length - 2], p[p.length - 1]];
         };
         const running = this.running();
+        const n = list.length;
+        const inner = (n - 1) * SUB + 1;
+        const columns = inner + 4;
+        this.columns = columns;
+        // (a few metres out from a side point a, away from its neighbour b)
+        const out = (a: [number, number], b: [number, number], d: number): [number, number] => {
+            const dx = a[0] - b[0], dz = a[1] - b[1], l = Math.hypot(dx, dz) || 1;
+            return [a[0] + dx / l * d, a[1] + dz / l * d];
+        };
         for (let j = 0; j < ROWS; j++) {
             const share = rowShare(j);
             const row: [number, number][] = list.map(s => along(s, share));
-            // (the thin edges, a few metres out either side)
-            const out = (a: [number, number], b: [number, number]): [number, number] => {
-                const dx = a[0] - b[0], dz = a[1] - b[1], l = Math.hypot(dx, dz) || 1;
-                return [a[0] + dx / l * 3, a[1] + dz / l * 3];
-            };
-            const full = [out(row[0], row[1]), ...row, out(row[row.length - 1], row[row.length - 2])];
+            // the streams, with SUB columns between each two
+            const points: [number, number][] = [];
+            for (let i = 0; i < n - 1; i++) {
+                for (let k = 0; k < SUB; k++) {
+                    const t = k / SUB;
+                    points.push([row[i][0] + (row[i + 1][0] - row[i][0]) * t, row[i][1] + (row[i + 1][1] - row[i][1]) * t]);
+                }
+            }
+            points.push(row[n - 1]);
+            const last = points.length - 1;
+            // and the thin edges either side, thinning out to the snow
+            const full = [out(points[0], points[1], 5), out(points[0], points[1], 2.5), ...points, out(points[last], points[last - 1], 2.5), out(points[last], points[last - 1], 5)];
             for (let i = 0; i < columns; i++) {
                 const [x, z] = full[i];
-                const edge = i === 0 || i === columns - 1;
-                const side = Math.min(i, columns - 1 - i) / 2;            // 0 at the edge .. 1 inside
-                const lump = hash(i * 7 + 1, j * 13 + 3);
-                // thin bed near the crown, the pile near the front, down to the snow at its toe
-                const pile = Math.exp(-Math.pow((share - 0.84) / 0.16, 2));
-                let thick = 0.18 + (running ? 0.5 : 1.3) * pile * slide.depth * (0.55 + lump * 0.9);
-                if (j === ROWS - 1) thick = 0.05;
-                if (edge) thick = 0.02;
-                else thick *= Math.min(1, side + 0.3);
+                // across: rounded, highest in the middle, thin at the sides
+                const across = i === 0 || i === columns - 1 ? 0
+                    : i === 1 || i === columns - 2 ? 0.12
+                    : Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * (i - 2) / (inner - 1))), 0.6);
+                // along: a thin bed below the crown (the slab gone, the old
+                // snow scoured), the deposit piled up near the front, and a
+                // rounded toe
+                const pile = Math.exp(-Math.pow((share - 0.82) / 0.15, 2));
+                const t = Math.min(1, Math.max(0, (1 - share) / 0.05));
+                const toe = t * t * (3 - 2 * t);
+                // lumpy, in metre-sized and smaller lumps (fixed to the ground,
+                // so they stay put while it's drawn again and again)
+                const lumps = 0.5 + 0.9 * valueNoise(x / 3.4, z / 3.4) + 0.4 * (valueNoise(x / 1.2 + 37, z / 1.2) - 0.5);
+                let thick = (0.07 + (running ? 0.5 : 1.45) * pile * slide.depth * lumps) * across * (0.15 + 0.85 * toe);
+                // (never closer to the snow than this, or the snow's own
+                // triangles poke through between its points)
+                thick = Math.max(thick, 0.1);
+                if (i === 0 || i === columns - 1 || j === ROWS - 1) thick = 0.03;
                 positions.push(x, g.drawnHeight(x, z) + thick, z);
                 this.top[j * columns + i] = thick;
-                // fresh debris is bright, the bed surface a little grey, lumps cast their own shade
-                const bed = 1 - Math.min(1, pile * 3);
-                const shade = 236 - bed * 14 - (1 - lump) * 18 * pile;
-                colors.push(shade - 6, shade - 2, Math.min(255, shade + 6), 255);
+                // fresh debris bright and a little blue; the bed a touch greyer
+                const deposit = Math.min(1, pile * 2.2);
+                const grain = valueNoise(x / 2.2 + 11, z / 2.2);
+                const shade = 226 + deposit * 18 + grain * 8;
+                colors.push(shade - 7, shade - 3, Math.min(255, shade + 5), 255);
             }
         }
         for (let j = 0; j < ROWS - 1; j++) {
@@ -590,8 +619,8 @@ export class ResortAvalanche {
             indices.push(a, b, a + 1, a + 1, b, b + 1);            // the wall
             indices.push(a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);    // the lip
         }
-        this.sheet = positions.slice(0, ROWS * columns * 3);
-        this.indexDebris(columns);
+        this.sheet = positions.slice(0, ROWS * this.columns * 3);
+        this.indexDebris(this.columns);
         const normals = pc.calculateNormals(positions, indices);
         const mesh = slide.mesh;
         mesh.clear(true, false);
@@ -614,21 +643,25 @@ export class ResortAvalanche {
     private placeBlocks() {
         this.blockCells = new Map();
         const slide = this.slide!;
-        const columns = slide.streams.length + 2;
+        const columns = this.columns;
         const positions: number[] = [], colors: number[] = [], indices: number[] = [];
         const first = ROWS - Math.round(ROWS * 0.45);
         const count = slide.streams.length * BLOCKS;
         const at = (i: number, j: number, k: number) => this.sheet[(j * columns + i) * 3 + k];
-        for (let n = 0; n < count; n++) {
-            const i = 1 + Math.floor(Math.random() * (columns - 3));
+        const deepest = Math.max(0.3, ...this.top);
+        // chunks of the broken slab, rolled round and dumped where the
+        // pile is deep: mostly small, now and then a big one
+        for (let tries = 0, placed = 0; placed < count && tries < count * 6; tries++) {
+            const i = 2 + Math.floor(Math.random() * (columns - 5));
             const j = first + Math.floor(Math.random() * (ROWS - 2 - first));
+            const thick = this.top[j * columns + i];
+            if (thick < 0.25 || Math.random() > thick / deepest) continue;
+            placed++;
             const u = Math.random(), v = Math.random();
             const mix = (k: number) => (at(i, j, k) * (1 - u) + at(i + 1, j, k) * u) * (1 - v) + (at(i, j + 1, k) * (1 - u) + at(i + 1, j + 1, k) * u) * v;
-            const thick = this.top[j * columns + i];
-            // (bigger blocks where it's piled deepest)
-            const size = (0.15 + Math.pow(Math.random(), 2.6) * 1.1) * (0.5 + Math.min(1, thick));
-            const block = addLump(positions, colors, indices, mix(0), mix(1) - size * 0.25, mix(2), size, Math.random() * Math.PI);
-            // (solid: its top above the sheet, a little inside its drawn shape)
+            const size = (0.12 + Math.pow(Math.random(), 3) * 0.8) * (0.7 + 0.5 * Math.min(1, thick));
+            const block = addLump(positions, colors, indices, mix(0), mix(1), mix(2), size, Math.random() * Math.PI);
+            // (solid to stand on: see blockHeight)
             if (block.top > 0.08) {
                 const key = cellKey(Math.floor(block.x / 4), Math.floor(block.z / 4));
                 const list = this.blockCells.get(key);
@@ -751,37 +784,56 @@ function rowShare(j: number): number {
     return 1 - Math.pow(1 - t, 1.8);
 }
 
-// One lump of hard snow: a squashed, knobbly ball (flat faces: chunks
-// of a broken slab), shaded a little darker underneath
 // A block lying on the debris, for standing on: its middle, its
 // footprint's radii (turned by c, s) and its top above the sheet
 interface Block { x: number; z: number; rx: number; rz: number; c: number; s: number; top: number }
 
+// One chunk of hard snow: a block of the broken slab, its corners
+// rounded off as it tumbled, lying tilted and half sunk in the pile (y:
+// the pile's surface), lit a little brighter on top
 function addLump(positions: number[], colors: number[], indices: number[], x: number, y: number, z: number, size: number, turn: number): Block {
     const base = positions.length / 3;
-    const RINGS = 6, SIDES = 9;
-    const sx = size * (0.8 + Math.random() * 0.5), sy = size * (0.45 + Math.random() * 0.3), sz = size * (0.7 + Math.random() * 0.5);
+    const RINGS = 8, SIDES = 12;
+    const sx = size * (0.8 + Math.random() * 0.5), sy = size * (0.5 + Math.random() * 0.3), sz = size * (0.7 + Math.random() * 0.5);
     const c = Math.cos(turn), s = Math.sin(turn);
-    // (the lump's bottom sits size/4 into the sheet; its top 2 sy above that)
-    const block: Block = { x, z, rx: sx * 0.9, rz: sz * 0.9, c, s, top: 2 * sy - size * 0.25 - 0.04 };
+    const tilt = (Math.random() - 0.5) * 0.6, tc = Math.cos(tilt), ts = Math.sin(tilt);
+    const seed = [Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3];
+    const middle = y + sy * 0.25;           // (the lower part in the pile)
+    // (squarer than a ball: a superellipsoid)
+    const square = (v: number) => Math.sign(v) * Math.pow(Math.abs(v), 0.6);
     for (let r = 0; r <= RINGS; r++) {
         const lat = (r / RINGS - 0.5) * Math.PI;
+        const cl = Math.cos(lat), sl = Math.sin(lat);
         for (let k = 0; k < SIDES; k++) {
             const lon = k / SIDES * Math.PI * 2;
-            const bump = r === 0 || r === RINGS ? 1 : 0.8 + Math.random() * 0.35;
-            const px = Math.cos(lat) * Math.cos(lon) * sx * bump, pz = Math.cos(lat) * Math.sin(lon) * sz * bump;
-            positions.push(x + px * c - pz * s, y + Math.sin(lat) * sy * bump + sy, z + px * s + pz * c);
-            const shade = 222 + r / RINGS * 26 + Math.random() * 6;
-            colors.push(shade - 8, shade - 3, Math.min(255, shade + 4), 255);
+            const co = Math.cos(lon), so = Math.sin(lon);
+            // its own broad dents and bulges
+            const bump = 1 + 0.12 * Math.sin(2 * lon + seed[0]) * cl + 0.08 * Math.sin(3 * lat + seed[1]) + 0.05 * Math.sin(5 * lon + seed[2]) * cl;
+            const px = square(cl) * square(co) * sx * bump, py = square(sl) * sy * bump, pz = square(cl) * square(so) * sz * bump;
+            const ty = py * tc - pz * ts, tz = py * ts + pz * tc;
+            positions.push(x + px * c - tz * s, middle + ty, z + px * s + tz * c);
+            const shade = 226 + (sl + 1) * 11 + Math.random() * 4;
+            colors.push(shade - 7, shade - 3, Math.min(255, shade + 4), 255);
         }
     }
     for (let r = 0; r < RINGS; r++) {
         for (let k = 0; k < SIDES; k++) {
             const a = base + r * SIDES + k, b = base + r * SIDES + (k + 1) % SIDES;
-            indices.push(a, b, a + SIDES, b, b + SIDES, a + SIDES);
+            // (wound so its faces look outwards)
+            indices.push(a, a + SIDES, b, b, a + SIDES, b + SIDES);
         }
     }
-    return block;
+    return { x, z, rx: sx * 0.85, rz: sz * 0.85, c, s, top: sy * 1.2 - 0.03 };
+}
+
+// Smooth noise 0..1 (for the debris' lumps)
+function valueNoise(x: number, z: number): number {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    const fx = x - ix, fz = z - iz;
+    const h = (a: number, b: number) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+    const a = h(ix, iz), b = h(ix + 1, iz), c = h(ix, iz + 1), d = h(ix + 1, iz + 1);
+    return (a + (b - a) * sx) * (1 - sz) + (c + (d - c) * sx) * sz;
 }
 
 // A billowing puff: lumpy round blobs, each lit from above and shaded
