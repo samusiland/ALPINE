@@ -64,6 +64,11 @@ function meshes() {
     pole.addBeam([0, 0, 0.6], [0, 0, 0.46], 0.017, [30, 30, 32], 8);
     pole.addCylinder(0, -0.006, -0.5, 0.045, 0.012, 10, [30, 30, 32]);
     poleMesh = pole.toMesh(app.graphicsDevice);
+    // (shared by the scattered skis and poles, every yard sale: picking
+    // the gear up removes them, and that must not destroy these. It did,
+    // and the next yard sale drew destroyed meshes: the game froze)
+    skiMesh.incRefCount();
+    poleMesh.incRefCount();
 }
 
 function makeItem(name: string, mesh: pc.Mesh, material: pc.Material, side: number): Item {
