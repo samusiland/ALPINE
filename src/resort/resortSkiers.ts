@@ -284,15 +284,15 @@ function buildFigure(look: Look): MeshBuilder {
 // People sitting in a chair or a cabin, as one shape: `seats` are where
 // each one sits (the seat surface under them) and which way they face
 // (degrees, 0 = +z). Different clothes for each, picked by `seed`.
-export function buildRiders(seats: { x: number; y: number; z: number; heading: number }[], cabin: boolean, seed: number): MeshBuilder {
+export function buildRiders(seats: { x: number; y: number; z: number; heading: number }[], cabin: boolean, seed: number, jacket?: RGB): MeshBuilder {
     const all = new MeshBuilder();
     let n = seed * 7 + 3;
     const random = () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
     const matrix = new pc.Mat4(), rotation = new pc.Quat();
     for (const seat of seats) {
-        const kid = random() < 0.15;
+        const kid = !jacket && random() < 0.15;
         const figure = buildFigure({
-            jacket: kid ? pick(KID_JACKETS, random) : pick(JACKETS, random), pants: pick(PANTS, random),
+            jacket: jacket ?? (kid ? pick(KID_JACKETS, random) : pick(JACKETS, random)), pants: pick(PANTS, random),
             helmet: pick(HELMETS, random), skis: pick(JACKETS, random), poles: false, seated: cabin ? 'cabin' : 'chair'
         });
         // (the figure's seat is 0.86 m up: its bottom on the seat)
