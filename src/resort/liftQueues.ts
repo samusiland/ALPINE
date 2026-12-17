@@ -12,6 +12,11 @@ import type { ResortSkiers, Person } from './resortSkiers.ts';
 // way in, shuffling forward a row each time a chair (or a cabin, or a
 // bar) takes the front ones. Long in the morning when everyone wants to
 // go up at once, short at lunchtime, gone once the lift closes.
+//
+// At a chairlift you queue with them (resortLifts.ts brings you in when
+// you ski into the funnel): you take the next place at the back, move up
+// a row each time the front row goes, and when your row is at the front
+// and the chair comes, the gate opens for you.
 // --------------------------------------------------
 
 const NEAR = 350;               // m: queues only at lifts this close
@@ -22,7 +27,7 @@ const STEP_TIME = 0.9;          // seconds to shuffle forward one row
 
 interface Queue {
     line: object;               // the lift
-    people: Person[];
+    people: (Person | null)[];  // front to back, in rows (null: your place)
     rows: number;               // how many rows now
     wait: number;               // seconds until the front row goes
     shift: number;              // 0..1 through shuffling forward a row
@@ -30,6 +35,7 @@ interface Queue {
     mix: number;                // this lift's share of the crowd
     most: number;               // rows at the busiest
     fresh: Set<Person>;         // just joined at the back: put straight there
+    you: { x: number; z: number; heading: number; ahead: number } | null;   // your place now
 }
 
 // How long the queues are at a time of day (0..1)
@@ -53,11 +59,45 @@ export class LiftQueues {
     private spare: Person[] = [];
     private made = 0;
     private checkIn = 0;
+    // (holding W in the queue: the lift's wait goes by faster)
+    hurry = false;
 
     constructor(ground: ResortGround, lifts: ResortLifts, skiers: ResortSkiers) {
         this.ground = ground;
         this.lifts = lifts;
         this.skiers = skiers;
+        lifts.setQueues(this);
+    }
+
+    // ---------- YOU IN THE QUEUE (resortLifts.ts asks) ----------
+
+    // How many rows are waiting at a lift now (0: nobody, walk straight up)
+    rows(line: object): number {
+        const queue = this.queues.find(q => q.line === line);
+        return queue ? Math.ceil(queue.people.filter(p => p).length / this.lifts.queueAt(line as Parameters<ResortLifts['queueAt']>[0]).abreast) : 0;
+    }
+
+    // Take the next place at the back
+    join(line: object): boolean {
+        const queue = this.queues.find(q => q.line === line);
+        if (!queue || queue.people.length === 0) return false;
+        this.leave();
+        queue.people.push(null);
+        return true;
+    }
+
+    leave() {
+        for (const queue of this.queues) {
+            const i = queue.people.indexOf(null);
+            if (i >= 0) queue.people.splice(i, 1);
+            queue.you = null;
+        }
+    }
+
+    // Where your place in the queue is now, and how many rows are ahead
+    spot(): { x: number; z: number; heading: number; ahead: number } | null {
+        for (const queue of this.queues) if (queue.you && queue.people.includes(null)) return queue.you;
+        return null;
     }
 
     private person(): Person {
@@ -66,10 +106,12 @@ export class LiftQueues {
 
     private release(queue: Queue) {
         for (const p of queue.people) {
+            if (!p) continue;
             p.root.enabled = false;
             this.spare.push(p);
         }
         queue.people = [];
+        queue.you = null;
     }
 
     update(dt: number) {
@@ -101,7 +143,7 @@ export class LiftQueues {
                 const mix = 0.6 + Math.random() * 0.4;
                 this.queues.push({
                     line, people: [], rows: Math.round(most * busy * mix), most, mix,
-                    wait: Math.random() * 3, shift: 0, fresh: new Set(),
+                    wait: Math.random() * 3, shift: 0, fresh: new Set(), you: null,
                     every: q.abreast === 3 ? 5 : q.abreast === 2 ? 7 : 4
                 });
             }
@@ -111,34 +153,54 @@ export class LiftQueues {
     }
 
     private updateQueue(queue: Queue, dt: number) {
-        const q = this.lifts.queueAt(queue.line as Parameters<ResortLifts['queueAt']>[0]);
+        const line = queue.line as Parameters<ResortLifts['queueAt']>[0];
+        const q = this.lifts.queueAt(line);
         const wanted = queue.rows * q.abreast;
-        while (queue.people.length < wanted) {
+        const youIn = queue.people.includes(null);
+        let count = queue.people.length - (youIn ? 1 : 0);
+        while (count < wanted) {
             const p = this.person();
             p.down = 0; p.standing = 1;
             queue.people.push(p);
             queue.fresh.add(p);
+            count++;
         }
-        while (queue.people.length > wanted) {
-            const p = queue.people.pop()!;
+        // (fewer now: the last ones go, never you)
+        for (let i = queue.people.length - 1; i >= 0 && count > wanted; i--) {
+            const p = queue.people[i];
+            if (!p) continue;
+            queue.people.splice(i, 1);
             p.root.enabled = false;
             this.spare.push(p);
+            count--;
         }
-        if (wanted === 0) return;
+        if (queue.people.length === 0) { queue.you = null; return; }
 
         // the front row goes up the lift, everyone shuffles forward, and
         // somebody new joins at the back
-        queue.wait -= dt;
-        if (queue.wait <= 0 && queue.shift === 0) queue.shift = 0.0001;
+        const pace = youIn && this.hurry ? 4 : 1;
+        queue.wait -= dt * pace;
+        if (queue.wait <= 0 && queue.shift === 0) {
+            queue.shift = 0.0001;
+            // (through the gates: they open for the front row)
+            if (queue.people.slice(0, q.abreast).some(p => p)) this.lifts.openGates(line);
+        }
         if (queue.shift > 0) {
-            queue.shift += dt / STEP_TIME;
+            queue.shift += dt * Math.min(2, pace) / STEP_TIME;
             if (queue.shift >= 1) {
                 queue.shift = 0;
                 queue.wait = queue.every * (0.8 + Math.random() * 0.4);
                 const front = queue.people.splice(0, q.abreast);
+                // your turn: through the gate (resortLifts.ts takes you on)
+                const yours = front.indexOf(null);
+                if (yours >= 0) {
+                    front.splice(yours, 1);
+                    queue.you = null;
+                    this.lifts.yourTurn(line);
+                }
                 queue.people.push(...front);
                 // (the new ones at the back: a fresh place, standing still)
-                for (const p of front) queue.fresh.add(p);
+                for (const p of front) if (p) queue.fresh.add(p);
             }
         }
 
@@ -150,6 +212,16 @@ export class LiftQueues {
         queue.people.forEach((p, i) => {
             const row = Math.floor(i / q.abreast);
             const seat = i % q.abreast - (q.abreast - 1) / 2;
+            if (!p) {
+                // your place: lined up straight in your row (the lane to your gate)
+                const along = (row - (row === 0 ? ease : 0)) * ROW_GAP;
+                queue.you = {
+                    x: q.x + q.backX * along + sideX * seat * SIDE_GAP,
+                    z: q.z + q.backZ * along + sideZ * seat * SIDE_GAP,
+                    heading, ahead: row
+                };
+                return;
+            }
             // a little untidy, like real people (fixed per person)
             const jitter = Math.sin(i * 12.9898 + queue.rows) * 0.25;
             const along = (row - ease) * ROW_GAP + jitter;

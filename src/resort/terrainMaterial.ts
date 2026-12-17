@@ -17,6 +17,8 @@ import type { RockTextures } from './rockTexture.ts';
 //   - rock and the shape of the ground from the mountain-wide "macro
 //     maps" (see macroMaps.ts), so distant mountains stay sharp
 // The vertex colour's red/green/blue can also tint rock (the backdrop).
+// Its blue, less than full, marks a frozen lake (resortGround.ts lakeIce):
+// level snow on the ice, swept bare by the wind in patches.
 //
 // This swaps four small pieces of PlayCanvas' standard shader ("chunks"):
 // the colour and the bumps (mixing several textures instead of one),
@@ -36,6 +38,15 @@ uniform sampler2D rockNormalMap;
 float tRock;            // how much bare rock shows here, 0..1
 float tDistance;        // metres from the camera
 float tCorduroy;        // how visible the corduroy ridges can be (0 where they'd flicker)
+float tLake;            // on a frozen lake, 0..1 (vertex blue)
+float tIce;             // ...and how much bare ice shows (the rest: snow on it)
+
+// Smooth random numbers (for the lakes' swept patches and their cracks)
+float lakeHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float lakeNoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(lakeHash(i), lakeHash(i + vec2(1.0, 0.0)), u.x), mix(lakeHash(i + vec2(0.0, 1.0)), lakeHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 vec3 tBlend;            // how much each of the three rock projections counts
 
 // Rock is laid on from three sides ("triplanar"), so cliffs don't
@@ -89,11 +100,41 @@ void getAlbedo() {
     // a little greyer or brighter, over tens of metres
     snow *= 1.0 + (rockFar.a - 0.5) * 0.06 + (rockVast.a - 0.5) * 0.07;
     snow = mix(snow, snow * vec3(0.96, 0.98, 1.02), smoothstep(0.55, 0.75, rockFar.a) * (1.0 - vVertexColor.a));
+
+    // A frozen lake: wind-packed snow on the ice, swept clear in long
+    // patches (the wind's way, down the valley) where the ice shows:
+    // dark blue-green, with pale cracks and frozen-in bubbles, the snow
+    // thin and grey-blue at the patches' edges
+    tLake = 1.0 - vVertexColor.b;
+    tIce = 0.0;
+    if (tLake > 0.002) {
+        vec2 lp = vPositionW.xz;
+        vec2 wind = vec2(lp.x * 0.8 + lp.y * 0.6, lp.y * 0.8 - lp.x * 0.6) * vec2(1.0, 2.6);
+        float sweep = lakeNoise(wind / 90.0) * 0.55 + lakeNoise(wind / 31.0 + 7.3) * 0.3 + lakeNoise(lp / 7.0 + 3.1) * 0.15;
+        float sw = fwidth(sweep) + 0.01;
+        float inner = smoothstep(0.35, 1.0, tLake);
+        tIce = smoothstep(0.6 - sw, 0.6 + sw, sweep) * inner;
+        float thin = smoothstep(0.48, 0.6, sweep) * inner;
+        // the ice: dark where it's clear and deep, lighter where milky
+        float milky = lakeNoise(lp / 13.0 + 1.7) * 0.6 + lakeNoise(lp / 3.1) * 0.4;
+        vec3 ice = mix(vec3(0.045, 0.085, 0.1), vec3(0.2, 0.28, 0.32), milky);
+        // cracks: thin pale lines, wandering
+        float c = lakeNoise(lp / 11.0 + 5.0) * 0.7 + lakeNoise(lp / 3.7) * 0.3;
+        // (hairline: a fixed fraction of a pixel's worth wide, so they never
+        // thicken into drawn lines; only close by, fading as they get small)
+        float cw = fwidth(c) * 0.6;
+        float crack = (1.0 - smoothstep(0.0, cw, abs(c - 0.5))) * smoothstep(0.004, 0.0015, cw);
+        ice = mix(ice, vec3(0.5, 0.58, 0.62), crack * 0.45 * (1.0 - smoothstep(15.0, 70.0, tDistance)));
+        // (frozen-in bubbles: tiny pale specks close by)
+        ice += vec3(0.18, 0.2, 0.21) * step(0.985, lakeHash(floor(lp / 0.09))) * (1.0 - smoothstep(4.0, 15.0, tDistance));
+        vec3 onLake = mix(snow * vec3(0.985, 0.995, 1.01), snow * vec3(0.8, 0.86, 0.92), thin);
+        snow = mix(snow, mix(onLake, ice, tIce), tLake);
+    }
     float rockHeight = rockNear.a * 0.12 + rockFar.a * 0.5 + rockVast.a * 0.38;
     // (the backdrop has no rock map: there, less red = more rock)
     float rockAmount = mix(1.0 - vVertexColor.r, macro.r, macroStrength);
     float edge = mix(0.04, 0.22, smoothstep(200.0, 5000.0, tDistance));
-    tRock = smoothstep(0.5 - edge, 0.5 + edge, rockAmount + (rockHeight - 0.5) * 1.3 * smoothstep(0.0, 0.25, rockAmount)) * (1.0 - vVertexColor.a);
+    tRock = smoothstep(0.5 - edge, 0.5 + edge, rockAmount + (rockHeight - 0.5) * 1.3 * smoothstep(0.0, 0.25, rockAmount)) * (1.0 - vVertexColor.a) * (1.0 - tLake);
 
     // Rock colour: the texture (stored brighter, squared back to real
     // values), weathered darker in places and on the sheerest cliffs
@@ -161,7 +202,7 @@ void getNormal() {
     // bigger (otherwise, past where the small lumps fade, the snow is
     // perfectly smooth)
     vec3 swell = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, {STD_NORMALDETAIL_TEXTURE_UV} * 0.13));
-    float swellAmount = (1.0 - smoothstep(250.0, 900.0, tDistance)) * mix(0.6, 0.3, vVertexColor.a);
+    float swellAmount = (1.0 - smoothstep(250.0, 900.0, tDistance)) * mix(0.6, 0.3, vVertexColor.a) * (1.0 - tLake * 0.8);
     // (close up: fine grain and little lumps, a few centimetres across)
     float grainNear = 1.0 - smoothstep(8.0, 45.0, tDistance);
     vec3 grainA = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, vPositionW.xz / 1.3));
@@ -178,6 +219,8 @@ void getNormal() {
 
     // the snow's little bumps, on top of the ground's shape
     vec3 snowN = normalize(base + (detailed - dVertexNormalW));
+    // (bare ice: smooth as glass)
+    snowN = normalize(mix(snowN, base, tIce));
 
     // Rock: the blocks' faces from the three sides ("whiteout" blend)
     vec3 p = vPositionW / 9.0;
@@ -208,6 +251,8 @@ void getGlossiness() {
     // (close up: tiny ice crystals glinting in the sun, a few centimetres apart)
     float glint = texture2D({STD_DIFFUSEDETAIL_TEXTURE_NAME}, vPositionW.xz / 0.6).a;
     dGlossiness = max(dGlossiness, glint * (1.0 - smoothstep(5.0, 30.0, tDistance)));
+    // (bare ice: glossy, it reflects the sky)
+    dGlossiness = mix(dGlossiness, 0.9, tIce);
     dGlossiness = mix(dGlossiness, 0.12, tRock) + 0.0000001;
 }
 `;

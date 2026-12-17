@@ -307,6 +307,26 @@ export function playTrickChime(sketchy: boolean) {
     });
 }
 
+// A lift gate reading your pass: a short electronic double beep
+export function playGateBeep() {
+    if (!context) return;
+    const ctx = context;
+    [0, 0.12].forEach(offset => {
+        const start = ctx.currentTime + offset;
+        const oscillator = ctx.createOscillator();
+        oscillator.type = 'square';
+        oscillator.frequency.value = 2100;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(0.025, start + 0.005);
+        gain.gain.setValueAtTime(0.025, start + 0.07);
+        gain.gain.linearRampToValueAtTime(0, start + 0.08);
+        oscillator.connect(gain).connect(master);
+        oscillator.start(start);
+        oscillator.stop(start + 0.1);
+    });
+}
+
 // ---- Avalanches ----
 
 // The snowpack collapsing under you: a deep, muffled "whumpf", then a

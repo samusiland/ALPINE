@@ -34,7 +34,8 @@ const CENTRE_STEP = 2;            // metres between the centre-line points bench
 const CENTRE_SPREAD = 3;          // metres: each this much further away counts e times less
 const CENTRE_REACH = 24;          // metres: points further than this (beyond the nearest) are ignored
 const BEND_REACH = 12;           // metres: nearby pieces of a piste line within this count in a bend
-const EDGE_FEATHER = 3;           // metres over which groomed snow fades into powder
+const EDGE_FEATHER = 3;
+const LAKE_SHORE = 6;             // metres of bank where a frozen lake's level meets the hillside           // metres over which groomed snow fades into powder
 const GROOM_SMOOTHING = 2;        // grid cells: how much the groomers even out the snow
 
 const DIFFICULTY_TO_COLOUR: Record<PisteDifficulty, Difficulty> = {
@@ -143,6 +144,107 @@ export class ResortGround {
         this.groomedMask = new Float32Array(this.terrain.columns * this.terrain.rows);
         this.groom();
         this.measureCentres();
+        this.prepareLakes();
+    }
+
+    // ---------- FROZEN LAKES ----------
+    // The lakes are high up (1,800-3,300 m): all winter they're frozen,
+    // under snow. Each one is dead level at its water level, with a short
+    // bank where the shore meets the hillside, no drifts on it, the
+    // snow wind-packed hard (it skis like a piste); the terrain shows
+    // the ice where the wind has swept it bare (vertex blue: see
+    // resortTerrain.ts and terrainMaterial.ts). (A lake whose shore
+    // climbs a lot, a glacier pond or a stream drawn as water, is left
+    // as it is: levelling it would dig a pit.)
+
+    private readonly lakes: { outer: Point[]; holes: Point[][]; level: number; box: [number, number, number, number]; grid: AreaGrid }[] = [];
+    private readonly lakeCells = new Map<number, number[]>();
+
+    private prepareLakes() {
+        for (const water of this.resort.water ?? []) {
+            const outer = water.outer;
+            if (outer.length < 3) continue;
+            let area = 0;
+            for (let i = 0, j = outer.length - 1; i < outer.length; j = i++) area += outer[j][0] * outer[i][1] - outer[i][0] * outer[j][1];
+            if (Math.abs(area) / 2 < 200) continue;
+            // the water level: the low side of the shore's heights
+            const heights: number[] = [];
+            for (let i = 0, j = outer.length - 1; i < outer.length; j = i++) {
+                const [ax, az] = outer[j], [bx, bz] = outer[i];
+                const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 3));
+                for (let k = 0; k < steps; k++) heights.push(this.baseHeight(ax + (bx - ax) * k / steps, az + (bz - az) * k / steps));
+            }
+            heights.sort((a, b) => a - b);
+            const low = heights[Math.floor(heights.length * 0.1)], high = heights[Math.floor(heights.length * 0.9)];
+            if (high - low > 12) continue;
+            const level = heights[Math.floor(heights.length * 0.2)];
+            const box = areaBox(outer);
+            const id = this.lakes.length;
+            this.lakes.push({ outer, holes: water.holes ?? [], level, box, grid: areaGrid(outer, box, LAKE_SHORE) });
+            for (let cz = Math.floor((box[1] - LAKE_SHORE) / CELL); cz <= Math.floor((box[3] + LAKE_SHORE) / CELL); cz++) {
+                for (let cx = Math.floor((box[0] - LAKE_SHORE) / CELL); cx <= Math.floor((box[2] + LAKE_SHORE) / CELL); cx++) {
+                    const key = this.cellKey(cx, cz);
+                    const list = this.lakeCells.get(key);
+                    if (list) list.push(id); else this.lakeCells.set(key, [id]);
+                }
+            }
+        }
+        if (this.lakes.length) console.log(`ALPINE: ${this.lakes.length} frozen lakes`);
+    }
+
+    // Is (x, z) on a lake? `amount` 1 on it, fading to 0 across the bank
+    // outside its shore; `inside` how far in from the shore (m, 0 outside)
+    private lastLake = { x: NaN, z: NaN, hit: null as { level: number; amount: number; inside: number } | null };
+    private lakeHit(x: number, z: number): { level: number; amount: number; inside: number } | null {
+        const list = this.lakeCells.get(this.cellKey(Math.floor(x / CELL), Math.floor(z / CELL)));
+        if (!list) return null;
+        // (the snow's height asks twice for the same spot: once for the land, once for the drifts)
+        const last = this.lastLake;
+        if (x === last.x && z === last.z) return last.hit;
+        last.x = x; last.z = z;
+        return last.hit = this.findLake(list, x, z);
+    }
+
+    private findLake(list: number[], x: number, z: number): { level: number; amount: number; inside: number } | null {
+        let best: { level: number; amount: number; inside: number } | null = null;
+        for (const id of list) {
+            const lake = this.lakes[id];
+            const box = lake.box;
+            if (x < box[0] - LAKE_SHORE || x > box[2] + LAKE_SHORE || z < box[1] - LAKE_SHORE || z > box[3] + LAKE_SHORE) continue;
+            const grid = lake.grid;
+            const square = grid.cells[Math.floor((z - grid.minZ) / AREA_CELL) * grid.columns + Math.floor((x - grid.minX) / AREA_CELL)];
+            if (square === OUTSIDE) continue;
+            let inside: boolean, edge: number;
+            if (square === INSIDE && lake.holes.length === 0) { inside = true; edge = LAKE_SHORE + 1; }
+            else {
+                inside = insidePolygon([x, z], lake.outer) && !lake.holes.some(h => insidePolygon([x, z], h));
+                edge = Infinity;
+                for (const ring of [lake.outer, ...lake.holes]) {
+                    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+                        const ax = ring[j][0], az = ring[j][1], bx = ring[i][0], bz = ring[i][1];
+                        if (x < Math.min(ax, bx) - edge || x > Math.max(ax, bx) + edge || z < Math.min(az, bz) - edge || z > Math.max(az, bz) + edge) continue;
+                        const dx = bx - ax, dz = bz - az;
+                        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+                        edge = Math.min(edge, Math.hypot(x - ax - dx * t, z - az - dz * t));
+                    }
+                }
+            }
+            const amount = inside ? 1 : 1 - smoothStep(edge / LAKE_SHORE);
+            if (amount <= 0) continue;
+            if (!best || amount > best.amount) best = { level: lake.level, amount, inside: inside ? edge : 0 };
+        }
+        return best;
+    }
+
+    // How much of a lake's ice shows through here (0..1; for the terrain's look)
+    lakeIce(x: number, z: number): number {
+        const hit = this.lakes.length ? this.lakeHit(x, z) : null;
+        return hit && hit.inside > 0 ? smoothStep(hit.inside / 4) : 0;
+    }
+
+    // How much of the snow here is a lake's (level, hard)
+    lakeAmount(x: number, z: number): number {
+        return this.lakes.length ? this.lakeHit(x, z)?.amount ?? 0 : 0;
     }
 
     // The satellite heights (a point every 10 m) round off a sharp peak's
@@ -759,7 +861,10 @@ export class ResortGround {
     // The land: satellite heights plus erosion (what the terrain shows)
     landHeight(x: number, z: number): number {
         const base = this.baseHeight(x, z);
-        return this.levelStreet(x, z, this.bench(x, z, base) + this.erosion(x, z));
+        const h = this.levelStreet(x, z, this.bench(x, z, base) + this.erosion(x, z));
+        // (a frozen lake: level, its bank blending into the hillside)
+        const lake = this.lakes.length ? this.lakeHit(x, z) : null;
+        return lake ? h + (lake.level - h) * lake.amount : h;
     }
 
     // How steep the satellite heights are (rise per metre east, south),
@@ -861,7 +966,8 @@ export class ResortGround {
     // The snow alone (the drawn terrain)
     snowHeight(x: number, z: number): number {
         const base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0) + (this.extraHeight ? this.extraHeight(x, z) : 0);
-        const powder = 1 - this.groomedAmount(x, z);
+        // (no drifts on a frozen lake: the wind sweeps it flat)
+        const powder = (1 - this.groomedAmount(x, z)) * (1 - this.lakeAmount(x, z));
         if (powder <= 0) return base;
         // wind-blown drifts and buried rocks (a few tens of cm)
         const bumps = this.noise.noise(x * 0.11, z * 0.11) * 0.28 + this.noise.noise(x * 0.27 + 40, z * 0.27) * 0.1;
@@ -974,7 +1080,8 @@ export class ResortGround {
                 // (rise per metre along the direction: negative = downhill,
                 // the same as the classic mountain's slopeAlong)
                 this.surfaceHeight(x + dirX * 0.5, z + dirZ * 0.5) - this.surfaceHeight(x - dirX * 0.5, z - dirZ * 0.5),
-            offPisteAmount: (x, z) => 1 - this.groomedAmount(x, z),
+            // (a frozen lake's snow is wind-packed hard: it skis like a piste)
+            offPisteAmount: (x, z) => (1 - this.groomedAmount(x, z)) * (1 - this.lakeAmount(x, z)),
             pisteAt: (x, z) => {
                 const hit = this.pisteHit(x, z);
                 return hit && hit.coverage > 0.5 ? hit.shape.info : null;
@@ -1002,10 +1109,10 @@ const AREA_CELL = 16;
 const OUTSIDE = 0, INSIDE = 1, EDGE = 2;
 interface AreaGrid { minX: number; minZ: number; columns: number; cells: Uint8Array }
 const areaGrids = new WeakMap<Point[], AreaGrid>();
-function areaGrid(points: Point[], box: [number, number, number, number]): AreaGrid {
-    let grid = areaGrids.get(points);
+function areaGrid(points: Point[], box: [number, number, number, number], feather = EDGE_FEATHER): AreaGrid {
+    let grid = feather === EDGE_FEATHER ? areaGrids.get(points) : undefined;
     if (grid) return grid;
-    const pad = EDGE_FEATHER + 1;
+    const pad = feather + 1;
     const minX = box[0] - pad, minZ = box[1] - pad;
     const columns = Math.ceil((box[2] + pad - minX) / AREA_CELL) + 1, rows = Math.ceil((box[3] + pad - minZ) / AREA_CELL) + 1;
     const cells = new Uint8Array(columns * rows);
@@ -1016,13 +1123,27 @@ function areaGrid(points: Point[], box: [number, number, number, number]): AreaG
         const r0 = Math.floor((Math.min(az, bz) - pad - minZ) / AREA_CELL), r1 = Math.floor((Math.max(az, bz) + pad - minZ) / AREA_CELL);
         for (let r = Math.max(0, r0); r <= Math.min(rows - 1, r1); r++) for (let c = Math.max(0, c0); c <= Math.min(columns - 1, c1); c++) cells[r * columns + c] = EDGE;
     }
-    // the rest are wholly on one side: their middle says which
-    for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) {
-        const k = r * columns + c;
-        if (cells[k] !== EDGE) cells[k] = insidePolygon([minX + (c + 0.5) * AREA_CELL, minZ + (r + 0.5) * AREA_CELL], points) ? INSIDE : OUTSIDE;
+    // the rest are wholly on one side: their middle says which (one
+    // sweep along each row: where it crosses the outline, in and out)
+    const crossings: number[] = [];
+    for (let r = 0; r < rows; r++) {
+        const z = minZ + (r + 0.5) * AREA_CELL;
+        crossings.length = 0;
+        for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+            const [xi, zi] = points[i], [xj, zj] = points[j];
+            if ((zi > z) !== (zj > z)) crossings.push((xj - xi) * (z - zi) / (zj - zi) + xi);
+        }
+        crossings.sort((a, b) => a - b);
+        let next = 0, inside = false;
+        for (let c = 0; c < columns; c++) {
+            const x = minX + (c + 0.5) * AREA_CELL;
+            while (next < crossings.length && crossings[next] < x) { inside = !inside; next++; }
+            const k = r * columns + c;
+            if (cells[k] !== EDGE) cells[k] = inside ? INSIDE : OUTSIDE;
+        }
     }
     grid = { minX, minZ, columns, cells };
-    areaGrids.set(points, grid);
+    if (feather === EDGE_FEATHER) areaGrids.set(points, grid);
     return grid;
 }
 

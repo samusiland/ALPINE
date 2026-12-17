@@ -263,7 +263,9 @@ export class ResortTerrain {
 
                 // (rock comes from the macro rock map; green: less = snow
                 // streaks in the gullies of a high rock face)
-                colors[v * 4] = colors[v * 4 + 2] = 255;
+                // (blue: less = a frozen lake's ice, see terrainMaterial.ts)
+                colors[v * 4] = 255;
+                colors[v * 4 + 2] = Math.round(255 * (1 - ground.lakeIce(x, z)));
                 colors[v * 4 + 1] = Math.round(255 * (1 - ground.faceSnow(x, z)));
                 colors[v * 4 + 3] = Math.round(groomed * 255);
             }

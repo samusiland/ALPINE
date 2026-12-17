@@ -161,6 +161,7 @@ export const player = {
     inTaxi: false,            // riding in a taxi (riding is true too)
     inHeli: false,            // flying in the helicopter (riding and inTaxi are true too)
     onCarpet: false,          // standing on the lift's moving carpet
+    queued: false,            // in the queue for a chairlift, or going through its gate (the lift moves you)
     chairWait: 0,             // seconds until the chair arrives (waiting at the loading line)
     towed: -1,                // which T-bar is pulling the skier up (-1 = none)
 
@@ -237,10 +238,11 @@ const WALKER_RADIUS = 0.3;
 // straight up a slope on the skis, sliding them forward a step at a
 // time. Steeper than about 35° the skins slip: you zig-zag up across
 // the slope instead, as real ski tourers do. Downhill they brake.
-// The rocket (B): 5 s of thrust straight up, about 1,000 m. On the way
-// up you're streamlined; falling you're a skydiver (about 200 km/h at most)
+// The rocket (B): a short boost straight up, 1.25 s of thrust (about
+// 120 m; press again in the air for another). On the way up you're
+// streamlined; falling you're a skydiver (about 200 km/h at most)
 const ROCKET_THRUST = 45;         // m/s² (about 4.6 g)
-const ROCKET_BURN = 5;            // seconds
+const ROCKET_BURN = 1.25;         // seconds
 const FALL_DRAG = 9.81 / (55 * 55);
 const RISE_DRAG = FALL_DRAG * 0.25;
 let rocketWasPressed = false;
@@ -404,6 +406,7 @@ export function resetPlayer() {
     player.inTaxi = false;
     player.inHeli = false;
     player.onCarpet = false;
+    player.queued = false;
     player.chairWait = 0;
     player.towed = -1;
     player.flipRotation = 0;
@@ -1065,7 +1068,7 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
 
     // On a lift (or the chairlift's loading carpet) the lift moves the
     // skier, not the physics
-    if (player.riding || player.onCarpet || player.towed >= 0) return frame;
+    if (player.riding || player.onCarpet || player.queued || player.towed >= 0) return frame;
 
     const crashed = player.crashTimer > 0;
 

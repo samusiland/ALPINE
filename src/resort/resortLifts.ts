@@ -35,6 +35,7 @@ import { slopeAlong } from '../world/ground';
 import { player } from '../player';
 import { stowSkis } from '../skier';
 import { showHint, showTrick, setFade, setRideControls } from '../hud';
+import { playGateBeep } from '../audio';
 import { snapCamera } from '../camera';
 import type { PlayerInput } from '../input';
 import type { ResortGround } from './resortGround.ts';
@@ -93,6 +94,11 @@ const CARPET_HEIGHT = 0.07;
 const NET_HEIGHT = 1.3;
 const NET_POST_SPACING = 3;
 const GATE_GAP = 1.6;               // gates: this far from the carpet's middle
+const GATE_LANE = 1.1;              // gates: one lane per person in a queue's row (liftQueues.ts SIDE_GAP)
+const GATE_LANES = 3;
+const GATE_POST_HALF = 0.21;        // half a gate post's length along the row
+const GATE_DOOR = GATE_LANE - 2 * GATE_POST_HALF - 0.04;
+const WALK_IN_SPEED = 1.4;          // m/s through the gate onto the carpet
 const POST: RGB = [40, 42, 46];
 const SIGN_BLUE: RGB = [24, 70, 150];
 const GREEN_LIGHT: RGB = [60, 230, 90];
@@ -104,6 +110,28 @@ interface Access {
     carpetStart: number;
     carpetEnd: number;
     gateOut: number;
+    lanes: number[];                // the gates' lanes: their middles (along)
+    doors: GateDoor[];              // the swinging door in each lane
+}
+
+// A gate's door: hinged on the post below its lane, it swings in
+// towards the carpet when the gate reads a pass
+interface GateDoor {
+    entity: pc.Entity;
+    hinge: number;                  // along, where it's hinged
+    open: number;                   // 0 shut .. 1 open
+    hold: number;                   // seconds it stays open
+    shutYaw: number;
+    openYaw: number;
+}
+
+// What resortLifts needs from the queues (liftQueues.ts)
+export interface QueueLink {
+    rows(line: LiftLine): number;
+    join(line: LiftLine): boolean;
+    leave(): void;
+    spot(): { x: number; z: number; heading: number; ahead: number } | null;
+    hurry: boolean;
 }
 
 interface NetSegment { ax: number; az: number; bx: number; bz: number }
@@ -1037,6 +1065,13 @@ export class ResortLifts {
     private readonly nets: NetSegment[] = [];
     private carpet: Access | null = null;   // the carpet you are on
     private carpetChair = -1;               // the chair it is timing you for
+    // queueing at a chairlift and its gates (see THE QUEUE AND THE GATES)
+    private queues: QueueLink | null = null;
+    private walkIn: { access: Access; lane: number; through: boolean } | null = null;
+    private queuedAt: Access | null = null;
+    private keepOut: Access | null = null;  // left its queue: not again until you've skied off
+    private queueBrakeWas = false;
+    private doorMesh: pc.Mesh | null = null;
     private carpetMaterial!: pc.StandardMaterial;
     private beltOffset = 0;
     private beltSpeed = CARPET_SPEED;
@@ -1370,7 +1405,8 @@ export class ResortLifts {
         const load = this.toStation(line, spot.x, spot.z);
         const access: Access = {
             line, loadAlong: load.along, loadOut: load.out,
-            carpetStart: 0.4, carpetEnd: load.along + 0.3, gateOut: load.out + GATE_GAP
+            carpetStart: 0.4, carpetEnd: load.along + 0.3, gateOut: load.out + GATE_GAP,
+            lanes: [], doors: []
         };
         this.accesses.push(access);
         const { loadOut, carpetStart, carpetEnd, gateOut } = access;
@@ -1393,17 +1429,20 @@ export class ResortLifts {
         solid.addSurface(1, 1, (row, column) => wp(carpetStart - (row ? 0 : 0.45), loadOut + (column ? half : -half), row ? CARPET_HEIGHT : 0),
             { color: () => STEEL, facing: [0, 1, 0] });
 
-        // --- access gates between the funnel and the carpet ---
+        // --- access gates between the funnel and the carpet: a lane for
+        // each person in a row of the queue, a door in each that opens
+        // when it reads your pass; netting either side of them ---
         const gateFrom = carpetStart, gateTo = carpetEnd - 0.4;
-        for (const along of [gateFrom, (gateFrom + gateTo) / 2, gateTo]) {
-            const base = line.at(along, gateOut);
-            placed(solid, base.x, this.ground.surfaceHeight(base.x, base.z), base.z, line.heading, () => {
-                solid.addRoundedBox([0, 0.55, 0], [0.32, 1.1, 0.42], 0.15, STEEL);
-                solid.addRoundedBox([0, 1.12, 0], [0.36, 0.08, 0.46], 0.3, POST);
-                solid.addRoundedBox([0, 1.0, 0], [0.34, 0.16, 0.2], 0.2, POST);          // card reader
-                solid.addEllipsoid([0, 1.19, 0.1], [0.05, 0.04, 0.05], { color: GREEN_LIGHT });
-            });
+        const middle = (gateFrom + gateTo) / 2;
+        const first = middle - (GATE_LANES / 2) * GATE_LANE;
+        for (let k = 0; k <= GATE_LANES; k++) this.addGatePost(solid, line, first + k * GATE_LANE, gateOut);
+        for (let k = 0; k < GATE_LANES; k++) {
+            const hinge = first + k * GATE_LANE + GATE_POST_HALF;
+            access.lanes.push(first + (k + 0.5) * GATE_LANE);
+            access.doors.push(this.makeDoor(line, hinge, gateOut));
         }
+        this.addNet(line, net, solid, gateFrom - 0.4, gateOut, first - GATE_POST_HALF, gateOut);
+        this.addNet(line, net, solid, first + GATE_LANES * GATE_LANE + GATE_POST_HALF, gateOut, gateTo + 0.4, gateOut);
 
         // --- a blue lift sign over the gates ---
         const signOut = gateOut + 0.6;
@@ -1470,6 +1509,33 @@ export class ResortLifts {
         });
     }
 
+    // A gate's door: a steel frame with a padded bar, hinged at `hinge`
+    private makeDoor(line: LiftLine, hinge: number, out: number): GateDoor {
+        if (!this.doorMesh) {
+            // (along +x from the hinge; one mesh for every door)
+            const b = new MeshBuilder();
+            const L = GATE_DOOR;
+            b.addBeam([0.02, 0.45, 0], [L, 0.45, 0], 0.022, STEEL, 8);
+            b.addBeam([0.02, 0.92, 0], [L, 0.92, 0], 0.03, [40, 42, 46], 8);
+            b.addBeam([L, 0.43, 0], [L, 0.94, 0], 0.022, STEEL, 8);
+            b.addBeam([0.02, 0.3, 0], [0.02, 1.0, 0], 0.03, STEEL, 8);
+            b.addRoundedBox([L * 0.55, 0.68, 0], [L * 0.8, 0.4, 0.025], 0.01, [205, 210, 214]);
+            this.doorMesh = b.toMesh(app.graphicsDevice);
+            this.doorMesh.incRefCount();
+        }
+        const p = line.at(hinge, out);
+        const entity = new pc.Entity(`${line.name} gate`);
+        entity.addComponent('render', { meshInstances: [new pc.MeshInstance(this.doorMesh, liftMaterial)], castShadows: true });
+        entity.setPosition(p.x, this.ground.surfaceHeight(p.x, p.z), p.z);
+        // (an entity's yaw h turns its +x to (cos h, -sin h))
+        const yaw = (x: number, z: number) => Math.atan2(-z, x) * 180 / Math.PI;
+        const shutYaw = yaw(line.dirX, line.dirZ), openYaw = yaw(-line.rightX, -line.rightZ);
+        entity.setEulerAngles(0, shutYaw, 0);
+        entity.enabled = false;
+        app.root.addChild(entity);
+        return { entity, hinge, open: 0, hold: 0, shutYaw, openYaw };
+    }
+
     // A blue lift sign on two posts over the way in. `facing` 1: it faces
     // out from the line (a lane coming from the side); 0: it faces down
     // the line (a corridor coming from below), its posts at outA and outB
@@ -1511,7 +1577,18 @@ export class ResortLifts {
         const h = player.heading * Math.PI / 180;
         let vx = Math.sin(h) * player.speed, vz = Math.cos(h) * player.speed;
         let touched = false;
-        for (const net of this.nets) {
+        // (and the gates' doors, while they're shut)
+        const doors: NetSegment[] = [];
+        for (const access of this.accesses) {
+            const line = access.line;
+            if (Math.abs(player.x - line.bx) > 40 || Math.abs(player.z - line.bz) > 40) continue;
+            for (const door of access.doors) {
+                if (door.open > 0.5) continue;
+                const a = line.at(door.hinge - GATE_POST_HALF, access.gateOut), b = line.at(door.hinge + GATE_DOOR + GATE_POST_HALF, access.gateOut);
+                doors.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z });
+            }
+        }
+        for (const net of doors.length ? [...this.nets, ...doors] : this.nets) {
             const dx = net.bx - net.ax, dz = net.bz - net.az;
             const length2 = dx * dx + dz * dz;
             const t = Math.max(0, Math.min(1, ((player.x - net.ax) * dx + (player.z - net.az) * dz) / length2));
@@ -1611,6 +1688,172 @@ export class ResortLifts {
         }
     }
 
+    // ---------- THE QUEUE AND THE GATES (chairlifts) ----------
+    // Ski into the funnel and you take your place at the back of the
+    // queue (liftQueues.ts): it moves you up a row each time the front
+    // row goes. At the front, your gate reads your pass (a beep, the
+    // door swings open) and you shuffle through onto the carpet. With
+    // nobody waiting you ski straight up to a gate. S leaves the queue,
+    // W hurries the wait.
+
+    setQueues(queues: QueueLink) { this.queues = queues; }
+
+    // The front row of the queue is going through: open the doors
+    openGates(line: LiftLine) {
+        const access = this.accesses.find(a => a.line === line);
+        if (access) for (const door of access.doors) door.hold = Math.max(door.hold, 1.6);
+    }
+
+    // Your row is at the front: through your gate
+    yourTurn(line: LiftLine) {
+        const access = this.accesses.find(a => a.line === line);
+        if (!access || !player.queued || this.queuedAt !== access) return;
+        this.startWalkIn(access);
+    }
+
+    private startWalkIn(access: Access) {
+        const here = this.toStation(access.line, player.x, player.z);
+        let lane = 0;
+        access.lanes.forEach((along, k) => { if (Math.abs(along - here.along) < Math.abs(access.lanes[lane] - here.along)) lane = k; });
+        this.walkIn = { access, lane, through: false };
+        this.queuedAt = null;
+        player.queued = true;
+        player.speed = 0;
+        playGateBeep();
+    }
+
+    // Where you are in a chairlift's funnel: (along, how far in front of
+    // the gates), or null if not inside it
+    private inFunnel(access: Access, x: number, z: number): { along: number; front: number } | null {
+        const here = this.toStation(access.line, x, z);
+        const front = here.out - access.gateOut;
+        if (front < 0.2 || front > 26) return null;
+        const spread = Math.tan(38 * Math.PI / 180) * front;
+        if (here.along < access.carpetStart - 0.4 - spread || here.along > access.carpetEnd + spread) return null;
+        return { along: here.along, front };
+    }
+
+    // In a queue, through a gate, or joining one: true while it moves you
+    private updateQueue(dt: number, input: PlayerInput, braked: boolean): boolean {
+        if (this.walkIn) {
+            if (!player.queued) { this.walkIn = null; return false; }   // (restart, map)
+            this.updateWalkIn(dt);
+            return true;
+        }
+        if (player.queued) {
+            const spot = this.queues?.spot();
+            const access = this.queuedAt;
+            // (the queue's gone: the lift closed, you were moved off)
+            if (!spot || !access) {
+                player.queued = false;
+                this.queuedAt = null;
+                return false;
+            }
+            if (braked) {
+                this.queues!.leave();
+                player.queued = false;
+                this.queuedAt = null;
+                this.keepOut = access;
+                this.setHint('');
+                return false;
+            }
+            this.queues!.hurry = input.accelerate;
+            // shuffle up to your place, facing the gates
+            const dx = spot.x - player.x, dz = spot.z - player.z, d = Math.hypot(dx, dz);
+            const step = Math.min(d, 2.2 * dt);
+            if (d > 0.001) { player.x += dx / d * step; player.z += dz / d * step; }
+            player.y = this.ground.surfaceHeight(player.x, player.z);
+            const turn = ((spot.heading - player.heading + 540) % 360) - 180;
+            player.heading += Math.sign(turn) * Math.min(Math.abs(turn), 150 * dt);
+            player.speed = 0;
+            const name = access.line.name;
+            this.setHint(spot.ahead > 0
+                ? `IN THE QUEUE FOR THE ${name} · ${spot.ahead} ROW${spot.ahead > 1 ? 'S' : ''} AHEAD · HOLD W TO HURRY · S TO LEAVE THE QUEUE`
+                : `IN THE QUEUE FOR THE ${name} · YOU'RE NEXT · S TO LEAVE THE QUEUE`);
+            return true;
+        }
+        // joining: skiing into a funnel, slowly, on skis
+        if (player.airborne || player.riding || player.onCarpet || player.towed >= 0 || player.onFoot || player.crashTimer > 0) return false;
+        for (const access of this.accesses) {
+            const line = access.line;
+            if (Math.abs(player.x - line.bx) > 45 || Math.abs(player.z - line.bz) > 45) continue;
+            const at = this.inFunnel(access, player.x, player.z);
+            if (!at) { if (this.keepOut === access) this.keepOut = null; continue; }
+            if (this.keepOut === access) continue;
+            const rows = this.queues?.rows(line) ?? 0;
+            const reach = rows > 0 ? 1.3 + rows * 1.7 + 4 : 1.6;
+            if (at.front > reach || player.speed > 9) continue;
+            // (closed, or the Italian pass not bought: the hint says how, offerRide)
+            if (!this.openNow(line) || this.needsPass(line)) return false;
+            if (rows > 0 && this.queues!.join(line)) {
+                this.queuedAt = access;
+                player.queued = true;
+                player.speed = 0;
+                return true;
+            }
+            // nobody waiting: straight up to a gate
+            if (rows === 0 && at.front <= 1.6 && at.along > access.lanes[0] - GATE_LANE && at.along < access.lanes[access.lanes.length - 1] + GATE_LANE) {
+                this.startWalkIn(access);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Through the gate (its door held open) and onto the carpet
+    private updateWalkIn(dt: number) {
+        const walk = this.walkIn!;
+        const { access, lane } = walk;
+        const line = access.line;
+        const door = access.doors[lane];
+        const along = access.lanes[lane];
+        const here = this.toStation(line, player.x, player.z);
+        // first lined up in front of the gate, then through it
+        if (!walk.through && Math.abs(here.along - along) < 0.08 && here.out < access.gateOut + 0.75) walk.through = true;
+        const target = walk.through ? line.at(along, access.loadOut) : line.at(along, access.gateOut + 0.7);
+        const dx = target.x - player.x, dz = target.z - player.z, d = Math.hypot(dx, dz);
+        const step = Math.min(d, WALK_IN_SPEED * dt);
+        if (d > 0.001) { player.x += dx / d * step; player.z += dz / d * step; }
+        player.y = this.ground.surfaceHeight(player.x, player.z) + (here.out < access.loadOut + CARPET_WIDTH / 2 ? CARPET_HEIGHT : 0);
+        player.speed = 0;
+        if (here.out > access.gateOut - 0.8) door.hold = Math.max(door.hold, 0.5);
+        // facing the gate, then turning up the lift as you step onto the carpet
+        const into = Math.atan2(-line.rightX, -line.rightZ) * 180 / Math.PI;
+        const want = walk.through && here.out < access.gateOut - 0.3 ? line.heading : into;
+        const turn = ((want - player.heading + 540) % 360) - 180;
+        player.heading += Math.sign(turn) * Math.min(Math.abs(turn), 200 * dt);
+        this.setHint(`${line.name} · THROUGH THE GATE ONTO THE CARPET`);
+        if (walk.through && d < 0.05) {
+            // on the carpet: it takes you to your chair
+            this.walkIn = null;
+            player.queued = false;
+            player.heading = line.heading;
+            player.onCarpet = true;
+            player.carvingLean = 0;
+            this.carpet = access;
+            this.carpetChair = -1;
+        }
+    }
+
+    // The doors swing open while held, and shut again; only near you
+    private updateDoors(dt: number) {
+        for (const access of this.accesses) {
+            const line = access.line;
+            const near = Math.abs(player.x - line.bx) < 200 && Math.abs(player.z - line.bz) < 200;
+            for (const door of access.doors) {
+                if (door.entity.enabled !== near) door.entity.enabled = near;
+                door.hold = Math.max(0, door.hold - dt);
+                const target = door.hold > 0 ? 1 : 0;
+                if (!near) { door.open = target; continue; }
+                if (door.open === target) continue;
+                door.open = target > door.open ? Math.min(1, door.open + dt * 2.5) : Math.max(0, door.open - dt * 1.6);
+                const e = door.open * door.open * (3 - 2 * door.open);
+                const turn = ((door.openYaw - door.shutYaw + 540) % 360) - 180;
+                door.entity.setEulerAngles(0, door.shutYaw + turn * e, 0);
+            }
+        }
+    }
+
     // For the piste map and tests
     get all(): readonly LiftLine[] { return this.lines; }
 
@@ -1690,6 +1933,9 @@ export class ResortLifts {
 
         const pressed = input.board && !this.boardWasPressed;
         this.boardWasPressed = input.board;
+        const braked = input.brake && !this.queueBrakeWas;
+        this.queueBrakeWas = input.brake;
+        this.updateDoors(dt);
 
         if (!this.ride) {
             if (this.carpet) {
@@ -1697,6 +1943,7 @@ export class ResortLifts {
                 this.carpet = null;           // (moved off it: restart, map)
                 this.beltSpeed = CARPET_SPEED;
             }
+            if (this.updateQueue(dt, input, braked)) return;
             if (!player.airborne && !player.riding && player.towed < 0 && !player.onCarpet && !player.onFoot) {
                 this.slideAlongNets();
                 if (this.enterCarpet(pressed)) return;
@@ -1818,9 +2065,11 @@ export class ResortLifts {
 
     // Near the bottom of a lift? Show the way on, or offer a ride (E).
     private offerRide(pressed: boolean) {
-        if (player.riding || player.onCarpet || player.towed >= 0 || player.airborne) return;
+        if (player.riding || player.onCarpet || player.queued || player.towed >= 0 || player.airborne) return;
         let best: LiftLine | null = null, bestD = BOARDING_DISTANCE;
         for (const line of this.lines) {
+            // (a chairlift with gates: only through them, in the queue)
+            if (this.accesses.some(a => a.line === line)) continue;
             const spot = this.boardingSpot(line);
             const d = Math.hypot(player.x - spot.x, player.z - spot.z);
             if (d < bestD) { bestD = d; best = line; }
@@ -1880,7 +2129,8 @@ export class ResortLifts {
             return;
         }
         if (gates && (!best || best === gates.line)) {
-            this.setHint(`${gates.line.name}: SKI THROUGH THE GATES ONTO THE MOVING CARPET`);
+            // (passOk: closed, or E buys the Italian pass; its own hint)
+            if (this.passOk(gates.line, pressed)) this.setHint(`${gates.line.name}: SKI INTO THE QUEUE · THE GATE OPENS WHEN IT'S YOUR TURN`);
         } else if (best) {
             this.setHint(canBoard ? `PRESS E TO TAKE THE ${best.name}` : `SLOW DOWN TO TAKE THE ${best.name}`);
         } else if (this.hint) {
