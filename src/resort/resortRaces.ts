@@ -20,6 +20,7 @@ import type { Point } from './types.ts';
 // start alone, against the clock: the other racers' times are on the
 // board, and you have to beat them.
 //
+//   SLALOM         the tightest: short gates close together, quick turns
 //   GIANT SLALOM   gates close together, left and right: turn, turn, turn
 //   SUPER-G        gates further apart, faster, longer turns
 //   DOWNHILL       the fastest: wide gates far apart, tuck and let it run
@@ -27,30 +28,33 @@ import type { Point } from './types.ts';
 // At each race's start stands a little start house with a START banner,
 // and at the bottom a finish arch. Ski up to the start and press ENTER.
 // The course's gates are put up for your run. Pass between the two
-// flags of every gate: a missed gate costs 5 seconds, and a third one
+// flags of every gate: a missed gate costs 5 seconds, and a second one
 // disqualifies you.
 //
 // Bigger races open up as your career level rises (club race, regional
-// cup, FIS race, Europa Cup, World Cup), with more prize money and
-// faster rivals.
+// cup, Swiss cup, FIS race, Swiss championships, Europa Cup, World Cup),
+// with more prize money and faster rivals. A race you've won is off
+// your calendar: it isn't put up again, and the others are still there.
 // --------------------------------------------------
 
-type Discipline = 'gs' | 'superg' | 'downhill';
+type Discipline = 'slalom' | 'gs' | 'superg' | 'downhill';
 
-const DISCIPLINE_NAMES: Record<Discipline, string> = { gs: 'Giant slalom', superg: 'Super-G', downhill: 'Downhill' };
+const DISCIPLINE_NAMES: Record<Discipline, string> = { slalom: 'Slalom', gs: 'Giant slalom', superg: 'Super-G', downhill: 'Downhill' };
 
 // How each discipline's course is set: metres to the first gate, metres
 // between gates, how far left/right of the line they go, how wide they are
 // (`measured`: a clean run by a good racer, against the simple model
 // below; measured on real runs through the gates in the game)
 const COURSE: Record<Discipline, { first: number; spacing: number; offset: number; width: number; speedCap: number; drag: number; measured: number }> = {
+    slalom: { first: 25, spacing: 15, offset: 2.2, width: 5.5, speedCap: 15, drag: 0.0018, measured: 1.3 },
     gs: { first: 35, spacing: 30, offset: 2.6, width: 7, speedCap: 19, drag: 0.0016, measured: 1.22 },
     superg: { first: 50, spacing: 52, offset: 5, width: 8, speedCap: 26, drag: 0.0012, measured: 1.07 },
     downhill: { first: 70, spacing: 110, offset: 3.5, width: 11, speedCap: 34, drag: 0.0009, measured: 0.96 }
 };
 
 const MISSED_GATE = 5;              // seconds added for each gate missed
-const DISQUALIFIED = 3;             // ...and this many missed: disqualified (as in a real race, where one is enough)
+const DISQUALIFIED = 2;             // ...and this many missed: disqualified (as in a real race, where one is enough)
+const FASTER = 0.94;                // the rivals: this much faster than the slots' paces say (made harder)
 const START_REACH = 14;             // metres: this close to a start you can enter
 const OFF_COURSE = 70;              // metres from the line: out of the race
 const IDLE_LIMIT = 25;              // seconds standing still: out of the race
@@ -70,7 +74,23 @@ const SLOTS: Slot[] = [
     { title: 'EUROPA CUP', discipline: 'gs', levels: ['black', 'red'], minLength: 650, maxLength: 1400, level: 6, pace: 1.0, prize: 1800, reputation: 1100 },
     { title: 'EUROPA CUP', discipline: 'superg', levels: ['black', 'red'], minLength: 1200, maxLength: 2600, level: 7, pace: 0.97, prize: 2600, reputation: 1500 },
     { title: 'WORLD CUP', discipline: 'gs', levels: ['black', 'red'], minLength: 700, maxLength: 1500, level: 8, pace: 0.94, prize: 5000, reputation: 2400 },
-    { title: 'WORLD CUP', discipline: 'downhill', levels: ['black', 'red'], minLength: 2000, maxLength: 4000, level: 9, pace: 0.91, prize: 8000, reputation: 3500 }
+    { title: 'WORLD CUP', discipline: 'downhill', levels: ['black', 'red'], minLength: 2000, maxLength: 4000, level: 9, pace: 0.91, prize: 8000, reputation: 3500 },
+    // (more, added later: after the first ten, so those keep their pistes)
+    { title: 'CLUB RACE', discipline: 'slalom', levels: ['blue'], minLength: 350, maxLength: 750, level: 1, pace: 1.28, prize: 120, reputation: 100 },
+    { title: 'CLUB RACE', discipline: 'superg', levels: ['blue'], minLength: 800, maxLength: 1500, level: 1, pace: 1.24, prize: 160, reputation: 130 },
+    { title: 'CLUB CHAMPIONSHIP', discipline: 'gs', levels: ['blue', 'red'], minLength: 600, maxLength: 1200, level: 2, pace: 1.2, prize: 260, reputation: 200 },
+    { title: 'REGIONAL CUP', discipline: 'slalom', levels: ['red', 'blue'], minLength: 400, maxLength: 850, level: 2, pace: 1.18, prize: 300, reputation: 230 },
+    { title: 'REGIONAL CUP', discipline: 'downhill', levels: ['red', 'blue'], minLength: 1400, maxLength: 2600, level: 3, pace: 1.14, prize: 500, reputation: 380 },
+    { title: 'SWISS CUP', discipline: 'gs', levels: ['red'], minLength: 650, maxLength: 1300, level: 4, pace: 1.1, prize: 700, reputation: 480 },
+    { title: 'SWISS CUP', discipline: 'slalom', levels: ['red', 'black'], minLength: 450, maxLength: 900, level: 4, pace: 1.1, prize: 650, reputation: 460 },
+    { title: 'FIS RACE', discipline: 'gs', levels: ['red', 'black'], minLength: 700, maxLength: 1400, level: 5, pace: 1.06, prize: 950, reputation: 650 },
+    { title: 'SWISS CHAMPIONSHIPS', discipline: 'superg', levels: ['red', 'black'], minLength: 1200, maxLength: 2400, level: 6, pace: 1.02, prize: 1500, reputation: 950 },
+    { title: 'SWISS CHAMPIONSHIPS', discipline: 'downhill', levels: ['red', 'black'], minLength: 1800, maxLength: 3500, level: 6, pace: 1.01, prize: 1700, reputation: 1050 },
+    { title: 'EUROPA CUP', discipline: 'slalom', levels: ['black', 'red'], minLength: 450, maxLength: 950, level: 7, pace: 0.98, prize: 2200, reputation: 1300 },
+    { title: 'EUROPA CUP', discipline: 'downhill', levels: ['black', 'red'], minLength: 2000, maxLength: 3800, level: 8, pace: 0.96, prize: 3000, reputation: 1700 },
+    { title: 'WORLD CUP', discipline: 'slalom', levels: ['black', 'red'], minLength: 500, maxLength: 1000, level: 8, pace: 0.95, prize: 4500, reputation: 2200 },
+    { title: 'WORLD CUP', discipline: 'superg', levels: ['black', 'red'], minLength: 1500, maxLength: 3000, level: 9, pace: 0.93, prize: 6500, reputation: 3000 },
+    { title: 'WORLD CUP FINAL', discipline: 'gs', levels: ['black', 'red'], minLength: 700, maxLength: 1500, level: 10, pace: 0.9, prize: 10000, reputation: 4500 }
 ];
 // Prize money and reputation by finishing place (share of the slot's)
 const PLACE_SHARE = [1, 0.6, 0.4, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06];
@@ -112,6 +132,7 @@ interface Race {
     posts: { x: number; z: number; radius: number; name: string }[];    // (their posts, solid while up)
     solidPosts: TreeTrunk[];
     course: pc.Entity | null;       // the gates, put up for your run
+    house: TreeTrunk | null;        // (the start house, solid)
 }
 
 const CLOSED_MARGIN = 25;          // metres beside the piste that are kept clear while you race
@@ -157,6 +178,9 @@ export class ResortRaces {
         this.fans = new RaceFans(ground, macro);
 
         this.chooseRaces();
+        // (the races you've already won are off your calendar)
+        const won = this.races.filter(r => career.races[r.id]?.place === 1);
+        for (const race of won) this.races.splice(this.races.indexOf(race), 1);
         for (const race of this.races) this.buildVenue(race);
 
         // On screen: the clock (top), messages (bottom), the results board
@@ -193,7 +217,7 @@ export class ResortRaces {
                 if (race) this.goToStart(race);
             }
         });
-        console.log(`ALPINE: ${this.races.length} races: ${this.races.map(r => `${r.slot.title} ${DISCIPLINE_NAMES[r.slot.discipline]} on ${r.name} (${Math.round(r.length)} m, ideal ${r.ideal[r.ideal.length - 1].toFixed(1)} s)`).join('; ')}`);
+        console.log(`ALPINE: ${this.races.length} races (${won.length} already won): ${this.races.map(r => `${r.slot.title} ${DISCIPLINE_NAMES[r.slot.discipline]} on ${r.name} (${Math.round(r.length)} m, ideal ${r.ideal[r.ideal.length - 1].toFixed(1)} s)`).join('; ')}`);
     }
 
     // For the career page and the piste map
@@ -319,14 +343,15 @@ export class ResortRaces {
             v = nv;
         }
         // The rivals: the winner's pace for this level of race, the rest behind
-        const winner = ideal[ideal.length - 1] * slot.pace;
+        const winner = ideal[ideal.length - 1] * slot.pace * FASTER;
         const names = RIVALS.slice();
         const field: Race['field'] = [];
         let t = winner;
         for (let k = 0; k < FIELD; k++) {
             const [name, nation] = names.splice(Math.floor(random() * names.length), 1)[0];
             field.push({ name, nation, time: t });
-            t += (0.08 + random() * 0.9) * winner / 60;
+            // (a tight field: the podium is close behind the winner)
+            t += (0.05 + random() * 0.55) * winner / 60;
         }
 
         const start = { x: line[0][0], z: line[0][1], heading: Math.atan2(line[3][0] - line[0][0], line[3][1] - line[0][1]) * 180 / Math.PI };
@@ -338,7 +363,7 @@ export class ResortRaces {
         return {
             id: `${slot.discipline}-${c.shape.piste.id}`,
             slot, name: c.shape.info.name || c.shape.piste.ref || 'Piste',
-            line, along, halves, length, drop, start, gates, ideal, field, venue, banners, posts: [], solidPosts: [], course: null
+            line, along, halves, length, drop, start, gates, ideal, field, venue, banners, posts: [], solidPosts: [], course: null, house: null
         };
     }
 
@@ -373,7 +398,7 @@ export class ResortRaces {
         solid.addRoundedBox([0, 1.05, 1.31], [1.6, 2.0, 0.04], 0.05, [26, 24, 22]);
         solid.addBeam([-0.8, 0.45, 1.5], [0.8, 0.45, 1.5], 0.025, [230, 40, 40], 6);
         solid.transform = null;
-        addObstacle(hx, hz, 2.2, 'the start house');
+        race.house = addObstacle(hx, hz, 2.2, 'the start house');
         // the START banner on two posts, across the start
         const bannerPosts = (b: MeshBuilder, cx: number, cz: number, ux: number, uz: number, w: number, top: number, text: MeshBuilder) => {
             const yl = g.surfaceHeight(cx - ux * w, cz - uz * w), yr = g.surfaceHeight(cx + ux * w, cz + uz * w);
@@ -565,7 +590,7 @@ export class ResortRaces {
         }
 
         if (this.state === 'finished' && race) {
-            if (keys.enter) return this.begin(race);
+            if (keys.enter && !this.won(race)) return this.begin(race);
             const far = Math.hypot(player.x - race.line[race.line.length - 1][0], player.z - race.line[race.line.length - 1][1]) > 250;
             if (keys.close || far) this.close();
         }
@@ -641,11 +666,28 @@ export class ResortRaces {
     }
 
     private close() {
+        const race = this.race;
         this.takeDownCourse(this.race);
+        if (race && this.won(race)) this.retire(race);
         this.state = 'idle';
         this.race = null;
         this.results.classList.remove('open');
         this.hud.classList.remove('open');
+    }
+
+    private won(race: Race): boolean {
+        return career.races[race.id]?.place === 1;
+    }
+
+    // A race won: off the calendar (its start house, banners and finish
+    // taken down)
+    private retire(race: Race) {
+        const i = this.races.indexOf(race);
+        if (i >= 0) this.races.splice(i, 1);
+        if (race.house) removeObstacle(race.house);
+        race.house = null;
+        race.venue.destroy();
+        if (this.retry === race) this.retry = null;
     }
 
     // Where you are along the course: the nearest point of the line
@@ -714,7 +756,7 @@ export class ResortRaces {
             <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}</div>
             <div class="race-board">${rows}</div>
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${repeat < 1 ? ' (repeat: half prize)' : ''}</div>
-            <div class="race-results-keys">ENTER RACE AGAIN  ·  X CLOSE</div>`;
+            <div class="race-results-keys">${place === 1 ? 'WON: THIS RACE IS OFF YOUR CALENDAR  ·  X CLOSE' : 'ENTER RACE AGAIN  ·  X CLOSE'}</div>`;
         this.results.classList.add('open');
         this.hud.classList.remove('open');
     }

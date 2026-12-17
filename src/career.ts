@@ -236,7 +236,8 @@ export function placeName(place: number): string {
 
 function racesHtml(): string {
     const rows = raceList?.rows() ?? [];
-    if (!rows.length) return '';
+    const won = Object.values(career.races).filter(r => r.place === 1).length;
+    if (!rows.length && !won) return '';
     const level = levelOf(career.reputation).level;
     const items = rows.map(r => {
         const record = career.races[r.id];
@@ -258,7 +259,8 @@ function racesHtml(): string {
     return `
         <div class="menu-section">
             <div class="menu-heading">RACES</div>
-            <div class="career-help">Race against the clock, one at a time, like a real ski race. Pass between the poles of every gate: a missed gate costs 5 seconds, and a third missed gate disqualifies you. Win to earn prize money and reputation; higher levels unlock bigger races.</div>
+            <div class="career-help">Race against the clock, one at a time, like a real ski race. Pass between the poles of every gate: a missed gate costs 5 seconds, and a second missed gate disqualifies you. Win to earn prize money and reputation; higher levels unlock bigger races. A race you've won is off your calendar.</div>
+            ${won ? `<div class="career-help">Races won: ${won}</div>` : ''}
             ${items}
         </div>`;
 }
