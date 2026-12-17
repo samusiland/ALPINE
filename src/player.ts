@@ -85,6 +85,17 @@ const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spi
 const FLIP_RATE = 380;            // degrees per second while flipping (W/S in the air)
 const AIR_SETTLE_MIN = 90;        // deg/s: slowest the skier straightens out after letting go of A/D or W/S
 const SKIER_RADIUS = 0.35;        // for bumping into trees
+
+// On a sled (a wooden Davos sled: ash runners shod with steel)
+const SLED_FRICTION = 0.035;      // on the packed sled run (steel on packed snow)
+const SLED_DEEP_FRICTION = 0.22;  // ...in deep snow off it: it ploughs in and slows hard
+const SLED_DRAG = 0.0045;         // sitting up in the wind
+const SLED_TURN = 0.95;           // rad/s: leaning and dragging a heel
+const SLED_TURN_SLOW = 0.3;       // ...a share of it when (nearly) stopped: shuffling round
+const SLED_HEEL_DRAG = 0.1;       // the dragging heel slows you (per m/s)
+const SLED_BRAKE = 4.5;           // both heels dug in (S)
+const SLED_PUSH = 2.8;            // pushing along with the hands (W; enough to get out of deep snow)...
+const SLED_PUSH_MAX = 2.5;        // ...only when slow
 export const CRASH_DURATION = 2.3; // seconds from falling to standing again after a crash
 
 // Where a rail/box is across the slope at a given z
@@ -192,6 +203,7 @@ export const player = {
     indoors: false,           // inside your home (resort/homeInterior.ts)
     skiJumper: false,         // on the ski jump: no poles, a jumper's crouch and flight (resort/skiJump.ts)
     akja: false,              // towing the patrol's rescue sled: a hand on each handle, no poles (resort/skiPatrol.ts)
+    sledding: false,          // sitting on a sled, skis on the back (resort/sledRuns.ts)
     rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
     rocketFlight: false,      // up on the rocket, until you land
     rocketUsed: false,        // fired this flight (it's refuelled when you land)
@@ -423,6 +435,7 @@ export function resetPlayer() {
     player.suitBank = 0;
     player.suitPitch = 0;
     player.skisOnBack = false;
+    player.sledding = false;
     player.skinning = false;
     player.onFoot = !!start.onFoot;
     player.walkSpeed = 0;
@@ -476,7 +489,8 @@ function land(groundY: number, frame: PlayerFrame) {
     // the hard groomed piste does not
     const cushion = 1 - 0.35 * offPisteAmount(player.x, player.z);
 
-    const quality = inSuit ? 'crash' : judgeLanding({
+    // (a sled over a bump: no trick to score; only a very hard landing throws you off)
+    const quality = inSuit ? 'crash' : player.sledding ? (impact * cushion > 9 ? 'crash' : 'clean') : judgeLanding({
         spin: player.airRotation,
         flip: player.flipRotation,
         grabTime: player.grabTime,
@@ -823,6 +837,34 @@ function settleRotation(angle: number, unit: number, maxRate: number, dt: number
 // ---------- ONE SMALL PHYSICS STEP ----------
 let bareWarned = false;          // (the 'no snow' warning is shown once on the way in)
 
+// On the sled: gravity, the runners' friction, the wind; you steer by
+// leaning and dragging the inside heel (which slows you a little), brake
+// with both heels dug in, and push along with your hands when slow
+function sledStep(dt: number, steering: number, braking: boolean, crashed: boolean) {
+    const h = player.heading * Math.PI / 180;
+    const slope = slopeAlong(player.x, player.z, Math.sin(h), Math.cos(h));
+    const slopeLength = Math.sqrt(1 + slope * slope);
+    let acceleration = -GRAVITY * slope / slopeLength;
+    const friction = SLED_FRICTION + SLED_DEEP_FRICTION * offPisteAmount(player.x, player.z);
+    acceleration -= friction * GRAVITY / slopeLength;
+    if (noSnowAt(player.x, player.z)) acceleration -= BARE_FRICTION * GRAVITY;
+    acceleration -= SLED_DRAG * player.speed * player.speed;
+    acceleration -= SLED_HEEL_DRAG * Math.abs(steering) * player.speed;
+    if (braking) acceleration -= SLED_BRAKE * Math.min(1, 0.3 + player.speed / 2);
+    if (player.tucking && player.speed < SLED_PUSH_MAX) acceleration += SLED_PUSH;
+    if (crashed) acceleration -= CRASH_BRAKE;
+    player.speed = clamp(player.speed + acceleration * dt, 0, settings.maxSpeedKmh / 3.6);
+
+    const turnRate = crashed ? 0 : steering * SLED_TURN * Math.max(SLED_TURN_SLOW, Math.min(1, player.speed / 4)) * (braking ? 1.4 : 1);
+    player.heading += turnRate * 180 / Math.PI * dt;
+    player.heading = ((player.heading % 360) + 540) % 360 - 180;
+    player.edge = 0;
+    player.skid = 0;
+    player.carveDirection = 0;
+    // (the body leans into the turn as far as it pulls you sideways)
+    player.turnForce = turnRate * player.speed * 0.6;
+}
+
 function physicsStep(dt: number, frame: PlayerFrame) {
     if (player.sliding >= 0) {
         slideStep(dt);
@@ -838,7 +880,9 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         player.turnForce = 0;
     }
 
-    if (!player.airborne) {
+    if (!player.airborne && player.sledding) {
+        sledStep(dt, steering, frame.braking, crashed);
+    } else if (!player.airborne) {
         // --- Forces along the direction of travel ---
         const headingRadians = player.heading * Math.PI / 180;
         const slope = slopeAlong(player.x, player.z, Math.sin(headingRadians), Math.cos(headingRadians));
@@ -943,7 +987,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         player.airTime += dt;
         player.carveDirection = 0;   // a jump breaks the chain of linked turns
 
-        if (!crashed) {
+        if (!crashed && !player.sledding) {
             const windup = Math.min(1, player.airTime / SPIN_WINDUP);
             if (steering !== 0) {
                 player.airRotation += steering * SPIN_RATE * windup * dt;
@@ -1071,6 +1115,15 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     if (player.riding || player.onCarpet || player.queued || player.towed >= 0) return frame;
 
     const crashed = player.crashTimer > 0;
+
+    // On a sled: none of the skis' keys (E gets off when you've stopped:
+    // resort/sledRuns.ts)
+    if (player.sledding) {
+        const tried = (input.feet && !feetWasPressed) || (input.skins && !skinsWasPressed) || (input.glide && !glideWasPressed)
+            || (input.wingsuit && !suitWasPressed) || (input.rocket && !rocketWasPressed);
+        if (tried) showTrick('ON THE SLED: STOP, THEN E TO GET OFF', 1.4);
+        input = { ...input, feet: false, skins: false, glide: false, wingsuit: false, rocket: false, jump: false };
+    }
 
     // F: skis off to walk, or back on (an animation: stand still meanwhile)
     const feetPressed = input.feet && !feetWasPressed;
@@ -1215,6 +1268,12 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     const back = input.brake && !backFlipLocked;
     player.flipInput = player.airborne && !crashed ? (front ? 1 : 0) - (back ? 1 : 0) : 0;
     player.grabbing = player.airborne && !crashed && input.grab;
+    // (on a sled: S brakes, W pushes; no hockey stops, flips or grabs)
+    if (player.sledding) {
+        frame.hockeyStopping = false;
+        player.flipInput = 0;
+        player.grabbing = false;
+    }
 
     // G: open the wing in the air (or let go of it)
     const glidePressed = input.glide && !glideWasPressed;
@@ -1272,11 +1331,11 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     const jumpReleased = !input.jump && jumpWasPressed;
     jumpWasPressed = input.jump;
 
-    if (input.jump && !crashed) {
+    if (input.jump && !crashed && !player.sledding) {
         player.jumpCharge = Math.min(1, player.jumpCharge + dt / POP_CHARGE_TIME);
     }
 
-    if (jumpReleased) {
+    if (jumpReleased && !player.sledding) {
         const pop = POP_MIN + (POP_MAX - POP_MIN) * player.jumpCharge;
 
         if (player.sliding >= 0) {

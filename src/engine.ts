@@ -47,6 +47,10 @@ app.scene.fog.density = 0.00011;
 app.root.addChild(cameraEntity);
 
 // Sunlight
+// How dark it is (0 day .. 1 night), kept by the daylight for things
+// drawn without lighting (the glider's lines) or glowing faintly at night
+export const lighting = { night: 0 };
+
 export const sun = new pc.Entity('Sun');
 
 sun.addComponent('light', {

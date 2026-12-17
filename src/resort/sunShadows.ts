@@ -127,7 +127,9 @@ export class SunShadows {
     // One keyframe for every area, a row at a time
     private *bake(key: number): Generator<void, void, void> {
         const result = this.areas.map(a => new Uint8Array(a.heights.length));
-        const night = sunAt(key % 1440).elevation < -0.5;
+        // (a peak 4,000 m up still sees the sun 2° below the horizon:
+        // the last of it lights only the summits, the alpenglow)
+        const night = sunAt(key % 1440).elevation < -2.2;
         if (!night) {
             const [sx, sy, sz] = sunDirection(key % 1440);
             const flat = Math.hypot(sx, sz) || 1;

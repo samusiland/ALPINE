@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { app, sun } from '../engine';
+import { app, sun, lighting } from '../engine';
 import { SkyPainter, setSky, type SkyLook, type RGB } from '../sky';
 import { advanceClock, clockJumps, clockMinutes, clockTotal, formatClock, moonAt, sunAt, sunDirection } from '../dayClock';
 import { showClock } from '../hud';
@@ -28,6 +28,7 @@ const STAR_AZIMUTH = 170, STAR_ELEVATION = 65;
 const MOON_COLOR: RGB = [0.8, 0.86, 1.0];
 const LOW_SUN: RGB = [1.0, 0.58, 0.34];         // the colour of a sun near the horizon
 const LOW_GLOW: RGB = [1.0, 0.52, 0.24];        // and the glow round it
+const ALPENGLOW: RGB = [1.0, 0.44, 0.4];        // the last light on the peaks, after the valley's sunset
 
 // The sky at night (clear): almost black overhead, a faint blue towards the horizon
 const NIGHT_SKY = { zenith: [0.005, 0.008, 0.017] as RGB, horizon: [0.022, 0.028, 0.042] as RGB, ground: [0.03, 0.033, 0.042] as RGB };
@@ -35,6 +36,7 @@ const NIGHT_FOG: RGB = [0.02, 0.025, 0.038];
 
 const BLEND_MINUTES = 25;       // game minutes for one weather to turn into the next
 const REPAINT_DEGREES = 1.5;    // repaint the sky when the sun has moved this far
+const TWILIGHT_REPAINT = 0.5;   // ...and in the twilight, when its colours change fastest
 const PAINT_BUDGET_MS = 3;      // per frame for painting the sky
 
 const smoothstep = (a: number, b: number, x: number) => {
@@ -43,6 +45,24 @@ const smoothstep = (a: number, b: number, x: number) => {
 };
 const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const scale = (a: RGB, k: number): RGB => [a[0] * k, a[1] * k, a[2] * k];
+
+// How bright a sky is overall (its horizon and overhead)
+function skyLevel(sky: SkyLook): number {
+    const lum = (c: RGB) => c[0] * 0.2 + c[1] * 0.7 + c[2] * 0.1;
+    return Math.max(0.002, lum(sky.horizon) * 0.6 + lum(sky.zenith) * 0.4);
+}
+
+// The same sky at an even brightness (the scene dims it back to `level`)
+function evenSky(sky: SkyLook, level: number): SkyLook {
+    const k = 1 / level;
+    return {
+        ...sky,
+        zenith: scale(sky.zenith, k), horizon: scale(sky.horizon, k), ground: scale(sky.ground, k),
+        cloudLit: scale(sky.cloudLit, k), cloudShade: scale(sky.cloudShade, k),
+        glow: scale(sky.glow ?? [1.0, 0.90, 0.72], k),
+        stars: (sky.stars ?? 0) * k
+    };
+}
 
 export class Daylight {
     private weather: WeatherLook | null = null;     // now (between `from` and `to` while it changes)
@@ -114,11 +134,13 @@ export class Daylight {
         this.shadowBlend.setValue(this.shadows.update(clockTotal(), jumped));
         showClock(formatClock(at));
 
-        // how much of the day is left in the light
-        const sunUp = smoothstep(-1.5, 8, e) * (0.7 + 0.3 * smoothstep(5, 30, e));
+        // how much of the day is left in the light (the last of it, below
+        // the horizon, only on the summits: the mountains' shadows decide)
+        const sunUp = smoothstep(-2.2, 8, e) * (0.7 + 0.3 * smoothstep(5, 30, e));
         const warm = 1 - smoothstep(3, 22, e);              // low sun: golden
-        const day = smoothstep(-8, 6, e);                    // the sky's brightness
+        const day = smoothstep(-11, 5, e);                   // the sky's brightness (a long twilight)
         this.night = 1 - smoothstep(-12, -1, e);
+        lighting.night = this.night;
         // the village's lights come on around sunset (nightLights.ts)
         setNightLights(1 - smoothstep(-3, 5, e));
         const clear = look.sky.overcast > 0.5 ? 0 : 1;       // (no golden hour under thick cloud)
@@ -141,7 +163,9 @@ export class Daylight {
             this.direction.set(x, Math.max(y, 0.02), z).normalize();   // (never quite flat: the shadows stay sane)
             this.orient(this.direction);
             light.intensity = look.sunIntensity * sunUp;
-            light.color = new pc.Color(...mix(look.sunColor, LOW_SUN, warm * 0.85 * clear));
+            // golden low down, and pink-red at the very end (the alpenglow)
+            const golden = mix(look.sunColor, LOW_SUN, warm * 0.85 * clear);
+            light.color = new pc.Color(...mix(golden, ALPENGLOW, smoothstep(2.5, -1.5, e) * clear));
             this.shadowStrength.setValue(1);
         }
         light.castShadows = look.shadows && light.intensity > 0.04;
@@ -154,9 +178,19 @@ export class Daylight {
         app.scene.exposure = look.exposure * (1 + 2.2 * (1 - day) + 0.5 * (1 - sunUp) * day);
 
         // ----- the sky, painted again as the sun moves -----
-        const moved = !this.paintedAt || Math.abs(this.paintedAt.elevation - e) > REPAINT_DEGREES ||
-            Math.abs(this.paintedAt.azimuth - azimuth) > REPAINT_DEGREES * 2;
-        const sky = this.skyLook(look.sky, e, warm * clear, day);
+        // Painted at an even brightness, and dimmed smoothly every frame
+        // (the sky's light on everything with it): each new painting only
+        // changes its colours, so dusk fades instead of stepping darker.
+        // (Set straight on the scene: through its setter every material
+        // would check its shader again, every frame)
+        const twilight = e > -14 && e < 10;
+        const step = twilight ? TWILIGHT_REPAINT : REPAINT_DEGREES;
+        const moved = !this.paintedAt || Math.abs(this.paintedAt.elevation - e) > step ||
+            Math.abs(this.paintedAt.azimuth - azimuth) > step * 2;
+        const full = this.skyLook(look.sky, e, warm * clear, day);
+        const level = skyLevel(full);
+        (app.scene as unknown as { _skyboxIntensity: number })._skyboxIntensity = level;
+        const sky = evenSky(full, level);
         // (and as the weather changes)
         const changing = Math.abs(this.blend - this.paintedBlend) > 0.12 || (this.blend >= 1 && this.paintedBlend < 1);
         if (!this.paintedAt) {
@@ -188,7 +222,9 @@ export class Daylight {
             cloudShade: scale(base.cloudShade, 0.04 + 0.96 * day),
             sunGlow: base.sunGlow * smoothstep(-5, 0, e),
             glow: mix([1.0, 0.90, 0.72], LOW_GLOW, golden),
-            stars: (1 - smoothstep(-14, -5, e)) * (1 - base.overcast)
+            stars: (1 - smoothstep(-14, -5, e)) * (1 - base.overcast),
+            // sunset (and sunrise) colours round the horizon, in clear weather
+            sunset: (golden > 0 ? 1 : 0) * (1 - base.overcast) * smoothstep(9, 1, e) * smoothstep(-10, -4, e)
         };
     }
 

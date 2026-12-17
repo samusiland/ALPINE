@@ -34,6 +34,7 @@ export interface SkyLook {
     overcast: number;      // 0..1: a solid grey layer with soft texture
     stars?: number;        // 0..1: stars at night (see daylight.ts)
     glow?: RGB;            // the colour round the sun (warmer when it's low)
+    sunset?: number;       // 0..1: a sunset's (or sunrise's) colours round the horizon (see daylight.ts)
 }
 
 // Altitude air is thin and clean: a deep blue overhead, paler and
@@ -77,10 +78,31 @@ function skyRadiance(dx: number, dy: number, dz: number, sunDir: pc.Vec3, withSu
     const horizonAmount = Math.pow(1 - dy, look.horizonSharpness);
     let [r, g, b] = mix(look.zenith, look.horizon, horizonAmount);
 
+    // A sunset (or sunrise): on the sun's side a band of orange-red along
+    // the horizon, turning yellow above it; on the far side, the Earth's
+    // own shadow, a blue-grey band, with the pink "belt of Venus" above
+    if (look.sunset && look.sunset > 0) {
+        const flat = Math.hypot(sunDir.x, sunDir.z) || 1, across = Math.hypot(dx, dz) || 1;
+        const towards = (dx * sunDir.x + dz * sunDir.z) / (flat * across);
+        const bright = look.horizon[0] * 0.2 + look.horizon[1] * 0.7 + look.horizon[2] * 0.1;
+        const sunSide = Math.pow(Math.max(0, towards * 0.5 + 0.5), 3);
+        const farSide = Math.pow(Math.max(0, -towards), 1.3);
+        // (high enough to show over the mountains round Zermatt)
+        const band = look.sunset * sunSide * Math.pow(1 - dy, 6);
+        [r, g, b] = mix([r, g, b], [bright * 2.3, bright * 0.75, bright * 0.28], Math.min(1, band * 0.95));
+        const above = look.sunset * sunSide * Math.pow(1 - dy, 2.2) * (1 - Math.pow(1 - dy, 6));
+        [r, g, b] = mix([r, g, b], [bright * 1.9, bright * 1.3, bright * 0.55], Math.min(1, above * 0.6));
+        const belt = look.sunset * farSide * Math.exp(-(((dy - 0.13) / 0.08) ** 2));
+        [r, g, b] = mix([r, g, b], [bright * 1.35, bright * 0.75, bright * 0.95], Math.min(1, belt * 0.85));
+        const shadow = look.sunset * farSide * (1 - smooth(dy / 0.06));
+        [r, g, b] = mix([r, g, b], [bright * 0.5, bright * 0.58, bright * 0.8], Math.min(1, shadow * 0.55));
+    }
+
     // Glow around the sun (scattering in the air): a wide soft halo
     // and a tight bright one
     const around = Math.max(0, cosSun);
-    const glow = look.sunGlow * (0.16 * Math.pow(around, 8) + 0.7 * Math.pow(around, 90) + (withSunDisc ? 5 * Math.pow(around, 900) : 0));
+    const glow = look.sunGlow * (0.16 * Math.pow(around, 8) + 0.7 * Math.pow(around, 90) + (withSunDisc ? 5 * Math.pow(around, 900) : 0))
+        + (look.sunset ?? 0) * 0.35 * Math.pow(around, 3);     // (at sunset the whole western sky glows)
     const glowColor = look.glow ?? SUN_GLOW;
     r += glowColor[0] * glow;
     g += glowColor[1] * glow;
@@ -121,6 +143,12 @@ function skyRadiance(dx: number, dy: number, dz: number, sunDir: pc.Vec3, withSu
             let cloud = mix(look.cloudLit, look.cloudShade, Math.pow(density, 1.6) * 0.75);
             const lining = (1 - density) * Math.pow(around, 20) * 3;
             cloud = [cloud[0] + lining, cloud[1] + lining * 0.95, cloud[2] + lining * 0.85];
+            // (at sunset, lit from below: fiery on the sun's side, pink overhead)
+            if (look.sunset) {
+                const fire = look.sunset * (0.35 + 0.65 * Math.pow(around, 2)) * (1 - density * 0.5);
+                const bright = look.horizon[1];
+                cloud = mix(cloud, [bright * 2.4, bright * 1.05, bright * 0.62], Math.min(1, fire * 0.75));
+            }
             cloud = mix(cloud, look.horizon, towardsHorizon * 0.7);
             [r, g, b] = mix([r, g, b], cloud, Math.min(1, density * 1.4));
         }

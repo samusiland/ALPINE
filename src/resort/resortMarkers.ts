@@ -35,7 +35,8 @@ const POLE_COLORS: Record<Difficulty, RGB> = {
     red: [0.78, 0.06, 0.05],
     black: [0.03, 0.03, 0.03],
     park: [0.95, 0.45, 0.05],
-    route: [0.98, 0.78, 0.05]
+    route: [0.98, 0.78, 0.05],
+    sled: [0.5, 0.2, 0.68]
 };
 const ORANGE: RGB = [1.0, 0.38, 0.02];
 

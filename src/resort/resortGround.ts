@@ -20,7 +20,7 @@ import type { Difficulty } from '../world/maps';
 
 // Half the width of a piste drawn as a line on the map, by difficulty
 const HALF_WIDTH: Record<PisteDifficulty, number> = {
-    novice: 22, easy: 20, intermediate: 18, advanced: 15, expert: 13, freeride: 10, park: 20, unknown: 17
+    novice: 22, easy: 20, intermediate: 18, advanced: 15, expert: 13, freeride: 10, park: 20, sled: 3, unknown: 17
 };
 const PATH_HALF_WIDTH = 4;        // a path across a steep slope: ~8 m wide
 const BENCH_KEEP = 0.2;           // how much of the hillside's sideways tilt a levelled piste keeps...
@@ -39,7 +39,7 @@ const LAKE_SHORE = 6;             // metres of bank where a frozen lake's level 
 const GROOM_SMOOTHING = 2;        // grid cells: how much the groomers even out the snow
 
 const DIFFICULTY_TO_COLOUR: Record<PisteDifficulty, Difficulty> = {
-    novice: 'green', easy: 'blue', intermediate: 'red', advanced: 'black', expert: 'black', freeride: 'route', park: 'park', unknown: 'blue'
+    novice: 'green', easy: 'blue', intermediate: 'red', advanced: 'black', expert: 'black', freeride: 'route', park: 'park', sled: 'sled', unknown: 'blue'
 };
 
 // ---------- PISTE SHAPES ----------

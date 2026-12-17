@@ -131,7 +131,8 @@ export const DIFFICULTY_COLORS: Record<Difficulty, RGB> = {
     red: [190, 28, 24],
     black: [14, 14, 16],
     park: [235, 95, 10],
-    route: [240, 170, 20]
+    route: [240, 170, 20],
+    sled: [120, 50, 160]
 };
 
 function createPisteMarkers() {
@@ -178,7 +179,7 @@ function createPisteMarkers() {
 // Where a side piste splits off, a signpost stands in the fork between
 // the two runs: one board per piste, with its colour, name and an arrow.
 
-const SIGN_COLORS: Record<Difficulty, string> = { green: '#1f9a3a', blue: '#1f5fd6', red: '#d42a1e', black: '#111', park: '#f07818', route: '#f0aa14' };
+const SIGN_COLORS: Record<Difficulty, string> = { green: '#1f9a3a', blue: '#1f5fd6', red: '#d42a1e', black: '#111', park: '#f07818', route: '#f0aa14', sled: '#7e36a4' };
 
 function drawSign(rows: { track: PisteTrack; arrow: 'left' | 'right' }[]): pc.Texture {
     const canvas = document.createElement('canvas');

@@ -593,6 +593,7 @@ export class ResortSkiers {
         this.ground = ground;
         for (const shape of ground.shapes) {
             if (shape.piste.area || !shape.groomed || shape.points.length < 2) continue;
+            if (shape.info.difficulty === 'sled') continue;        // (no skiing on the sled run)
             const length = shape.along[shape.along.length - 1];
             if (length < SHORT_PIECE) continue;
             const [sx, sz] = shape.points[0], [ex, ez] = shape.points[shape.points.length - 1];

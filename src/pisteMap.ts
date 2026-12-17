@@ -21,8 +21,8 @@ import { HAS_LIFT, linePoint, supports } from './world/liftLine';
 // Click a piste to go there. The game is paused while the map is open.
 // --------------------------------------------------
 
-const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e' };
-const LEVEL_NAMES: Record<Difficulty, string> = { green: 'BEGINNER', blue: 'EASY', red: 'INTERMEDIATE', black: 'DIFFICULT', park: 'SNOWPARK', route: 'SKI ROUTE' };
+const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e', sled: '#8a3fb0' };
+const LEVEL_NAMES: Record<Difficulty, string> = { green: 'BEGINNER', blue: 'EASY', red: 'INTERMEDIATE', black: 'DIFFICULT', park: 'SNOWPARK', route: 'SKI ROUTE', sled: 'SLED RUN' };
 
 const VIEW_PITCH = 28;      // degrees the map camera looks down
 const VIEW_YAW = -55;       // degrees: looking at the mountain from the side, so long runs cross the screen diagonally

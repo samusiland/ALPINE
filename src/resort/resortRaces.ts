@@ -251,7 +251,7 @@ export class ResortRaces {
         // every groomed piste line, running downhill, without climbs
         const candidates: { shape: PisteShape; line: Point[]; along: number[]; halves: number[]; length: number }[] = [];
         for (const shape of g.shapes) {
-            if (shape.piste.area || !shape.groomed || shape.points.length < 3) continue;
+            if (shape.piste.area || !shape.groomed || shape.points.length < 3 || shape.info.difficulty === 'sled') continue;
             let line = shape.points.slice(), halves = shape.halves.slice();
             const total = shape.along[shape.along.length - 1];
             if (total < 500) continue;

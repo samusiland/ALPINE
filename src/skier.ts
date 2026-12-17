@@ -63,6 +63,11 @@ const UPPER_ARM_LENGTH = 0.29;
 const FOREARM_LENGTH = 0.27;
 const POLE_LENGTH = 1.2;
 const LEG_REACH = (SHIN_LENGTH + THIGH_LENGTH) * 0.995;
+// Sitting on a sled (resort/sledRuns.ts builds it round the feet's point)
+export const SLED_SEAT = 0.22;      // top of the seat above the snow
+const SLED_HIP_Y = SLED_SEAT + 0.1; // the hip joints above the seat
+const SLED_FOOT_Z = 0.74;           // the heels on the runners' curved fronts
+const SLED_FOOT_Y = 0.07;
 
 // ---------- HELPERS ----------
 
@@ -617,6 +622,14 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         }
     }
 
+    // On a sled: sitting up, leaning back a little (more when braking),
+    // hands down at the sides holding the seat (the legs: updateSkierModel)
+    if (player.sledding) {
+        poleplantTimer = 0;
+        lastSteering = 0;
+        return { ankle: 0, thighBack: 90, spine: braking ? -10 : 2, armForward: 16, armOut: 24, elbow: 22, poleAngle: 0 };
+    }
+
     // Skis coming off or going on: crouching down to the bindings
     if (player.gearChange) {
         poleplantTimer = 0;
@@ -765,6 +778,7 @@ let suitPoles = false;       // (poles hidden while in the wingsuit)
 const bankRotation = new pc.Quat();
 const tiltRotation = new pc.Quat();
 let walkAmount = 0;          // 0 standing .. 1 walking (blends the steps in)
+let sledSteer = 0;           // the steering shown on a sled (the inside heel drags)
 let walkTwist = 0;           // shoulders turning against the hips with each step
 
 // 0 walking .. 1 jogging (from the speed)
@@ -872,7 +886,8 @@ export function updateSkierModel(
 ) {
     carrySkis(player.onFoot);
     // (scrambling up something steep on foot: skis on the back, hands free)
-    backSkis(player.skisOnBack || (player.onFoot && !player.climbing && player.scramble > 0.15));
+    // (on a sled too)
+    backSkis(player.skisOnBack || player.sledding || (player.onFoot && !player.climbing && player.scramble > 0.15));
     if (carried) carriedPlacement(carried);
     const crash = crashPose();
     const fallen = updateCrash(dt);
@@ -1010,7 +1025,7 @@ export function updateSkierModel(
     const kneeY = ANKLE_HEIGHT + SHIN_LENGTH * Math.cos(ankleAngle);
     const kneeZ = SHIN_LENGTH * Math.sin(ankleAngle);
     let hipY = kneeY + THIGH_LENGTH * Math.cos(thighAngle) - bodyDrop;
-    const hipZ = kneeZ - THIGH_LENGTH * Math.sin(thighAngle);
+    let hipZ = kneeZ - THIGH_LENGTH * Math.sin(thighAngle);
 
     // 2. Leaning tips the body; move each foot up or down so both skis
     //    stay on the snow (the inside foot comes up, the outside goes down)
@@ -1038,6 +1053,19 @@ export function updateSkierModel(
         if (player.gearChange) footLift[i] += gearFootLift(leg.side);
     });
     hipY -= jog * walkAmount * 0.03 * (1 - Math.cos(2 * phase)) / 2;     // (lowest as a foot lands in front)
+
+    // On a sled: sitting on the seat, legs out in front, the heels on
+    // the runners' fronts; steering, the inside heel drags in the snow
+    sledSteer = approach(sledSteer, player.sledding ? steering : 0, 6, dt);
+    if (player.sledding) {
+        hipY = SLED_HIP_Y - bodyDrop;
+        hipZ = 0;
+        legs.forEach((leg, i) => {
+            const inside = sledSteer * leg.side > 0 ? Math.abs(sledSteer) : 0;
+            footZ[i] = SLED_FOOT_Z - 0.24 * inside;
+            footLift[i] = SLED_FOOT_Y - 0.09 * inside;
+        });
+    }
     walkTwist = 7 * jog * walkAmount * Math.sin(phase);
 
     // 3. If a leg can't reach the hips, the body sinks lower
@@ -1090,7 +1118,7 @@ export function updateSkierModel(
 
     // Sitting on the chair: the back of the long jacket bunches up on the
     // seat instead of hanging down through it
-    const sitting = (player.riding || player.onCarpet) && player.chairWait <= 0.35;
+    const sitting = ((player.riding || player.onCarpet) && player.chairWait <= 0.35) || player.sledding;
     hemLift = approach(hemLift, sitting ? 0.19 : 0, 6, dt);
     jacketHem.setLocalPosition(0, hemLift, hemLift * 0.15);
 

@@ -52,7 +52,7 @@ export interface ParkFeature {
 // red = intermediate, black = expert. Snowparks are orange.
 // (green = beginners; route = a marked but ungroomed ski route, shown
 // yellow/orange on real piste maps)
-export type Difficulty = 'green' | 'blue' | 'red' | 'black' | 'park' | 'route';
+export type Difficulty = 'green' | 'blue' | 'red' | 'black' | 'park' | 'route' | 'sled';
 
 export interface PisteName {
     name: string;

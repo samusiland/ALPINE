@@ -31,6 +31,7 @@ import { ResortProperties } from './resortProperties.ts';
 import { ResortHeli } from './resortHeli.ts';
 import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
+import { SledRuns, addSledPistes } from './sledRuns.ts';
 import { ResortSkiJump } from './skiJump.ts';
 import { NightSky } from './nightSky.ts';
 import { Wildlife } from './wildlife.ts';
@@ -92,6 +93,7 @@ export function createResortWorld(slug: string): World {
     let heli: ResortHeli;
     let avalanche: ResortAvalanche;
     let parks: ResortParks;
+    let sledRuns: SledRuns;
     let skiJump: ResortSkiJump | null = null;
     let nightSky: NightSky;
     let restaurants: ResortRestaurants;
@@ -119,6 +121,8 @@ export function createResortWorld(slug: string): World {
             await nextFrame();
             // (the real snowparks: groomed areas on the piste map)
             addParkPistes(resort.slug, resort.origin, resort.pistes);
+            // (and the real sled runs: narrow packed tracks)
+            addSledPistes(resort.slug, resort.origin, resort.pistes);
             ground = new ResortGround(resort);
             initBorder(resort.origin);
             villageName = resort.name.split(/\s[–-]\s/)[0];
@@ -131,6 +135,8 @@ export function createResortWorld(slug: string): World {
             ground.levelStreets(village.streets.filter(s => nearHouses(ground, s.points)));
             // the parks' kickers, rails and boxes (before the terrain: the kickers are snow)
             parks = new ResortParks(ground);
+            // the sled runs' racks and signs, and your sled
+            sledRuns = new SledRuns(ground);
             // the ski jump's event hill at Sunnegga (its snow too, before the terrain)
             skiJump = resort.slug === 'zermatt' ? new ResortSkiJump(ground) : null;
 
@@ -302,6 +308,8 @@ export function createResortWorld(slug: string): World {
             if (updateWeatherCycle()) { resetSkiTracks(); freeriders.clearTracks(); }
             climb.beforePlayer(input);
             rescue.beforePlayer(input);
+            // (before the lifts and the trains: on a sled, E is the sled's)
+            sledRuns.update(input);
             daylight.update(dt);
             lifts.update(dt, input, cameraEntity.getPosition());
             railways.update(dt, input, cameraEntity.getPosition());
@@ -380,7 +388,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

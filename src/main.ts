@@ -158,7 +158,7 @@ app.on('update', (dt: number) => {
     // The speedometer is only for skiing, not for the lift or the carpet
     const onRide = player.riding || player.onCarpet || player.towed >= 0;
     showSpeed(player.speed, !onRide);
-    showControls(onRide ? 'ride' : player.wingsuit ? 'suit' : player.gliding ? 'fly' : player.climbing ? 'climb' : player.skinning ? 'tour' : player.onFoot ? 'walk' : 'ski');
+    showControls(onRide ? 'ride' : player.wingsuit ? 'suit' : player.gliding ? 'fly' : player.climbing ? 'climb' : player.skinning ? 'tour' : player.sledding ? 'sled' : player.onFoot ? 'walk' : 'ski');
     // (under the wing or in a taxi you aren't on a piste, whatever is below)
     const place = player.wingsuit ? `Wingsuit · ${Math.round(player.heightAboveGround)} m above the ground` : player.gliding ? 'Gliding' : player.inHeli ? 'Helicopter' : player.inTaxi ? 'Taxi' : world.placeAt?.(player.x, player.z) ?? '';
     const piste = player.gliding || player.wingsuit || player.inTaxi ? null : pisteAt(player.x, player.z);

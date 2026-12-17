@@ -93,7 +93,7 @@ export function showClock(text: string) {
 
 // Which piste the skier is on: a coloured dot and the name,
 // or OFF-PISTE (null) in the powder between the runs
-const PISTE_DOT_COLORS = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#111', park: '#f28a1e', route: '#f2b21e' };
+const PISTE_DOT_COLORS = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#111', park: '#f28a1e', route: '#f2b21e', sled: '#8a3fb0' };
 let shownPiste = '';
 // (in the village: the street's name instead)
 export function showPiste(piste: { name: string; difficulty: keyof typeof PISTE_DOT_COLORS } | null, street = '') {
@@ -158,6 +158,13 @@ const TOUR_CONTROLS: Control[] = [
     ['SHIFT', 'HOLD TO PUSH HARDER'],
     ['K', 'SKINS OFF (TO SKI DOWN)'],
     ['F', 'TAKE YOUR SKIS OFF']
+];
+
+const SLED_CONTROLS: Control[] = [
+    ['A D / ← →', 'STEER (LEAN, DRAG A HEEL)'],
+    ['S / ↓', 'BRAKE (BOTH HEELS IN THE SNOW)'],
+    ['W / ↑', 'PUSH ALONG WITH YOUR HANDS (SLOW)'],
+    ['E', 'GET OFF (WHEN STOPPED)']
 ];
 
 const CLIMB_CONTROLS: Control[] = [
@@ -272,7 +279,7 @@ export function setRideControls(kind: RideKind, name = '') {
 }
 
 // Every frame: skiing, flying under the wing, or carried by a ride?
-export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'climb' | 'tour') {
+export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'climb' | 'tour' | 'sled') {
     const key = mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode;
     if (key === shownControls) return;
     shownControls = key;
@@ -282,13 +289,15 @@ export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'c
         : mode === 'walk' ? [...WALK_CONTROLS, ...ALWAYS]
         : mode === 'climb' ? CLIMB_CONTROLS
         : mode === 'tour' ? [...TOUR_CONTROLS, ...ALWAYS]
+        : mode === 'sled' ? [...SLED_CONTROLS, ...ALWAYS]
         : [...SKI_CONTROLS, ...ALWAYS];
     const title = mode === 'ride' ? `<div class="controls-title">${rideTitle || RIDE_NAMES[rideKind]}</div>`
         : mode === 'fly' ? '<div class="controls-title">SPEED FLYING</div>'
         : mode === 'suit' ? '<div class="controls-title">WINGSUIT</div>'
         : mode === 'walk' ? '<div class="controls-title">ON FOOT</div>'
         : mode === 'climb' ? '<div class="controls-title">THE HÖRNLI RIDGE</div>'
-        : mode === 'tour' ? '<div class="controls-title">SKI TOURING</div>' : '';
+        : mode === 'tour' ? '<div class="controls-title">SKI TOURING</div>'
+        : mode === 'sled' ? '<div class="controls-title">ON THE SLED</div>' : '';
     controlsDisplay.innerHTML = title + list.map(([k, what]) => `${k} &nbsp; ${what}`).join('<br>');
     // a short fade so the change is noticed, not a jump
     controlsDisplay.classList.remove('controls-change');

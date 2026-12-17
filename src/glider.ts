@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { app } from './engine';
+import { app, sun, lighting } from './engine';
 import { player } from './player';
 import { harnessPoint, handPoint, showPoles, pelvisJoint } from './skier';
 import { MeshBuilder } from './meshBuilder';
@@ -131,6 +131,13 @@ const ROWS = [
 const GROUPS = 4;
 const BRAKE_COLOR = new pc.Color(0.92, 0.82, 0.25);
 const RISER_COLOR = new pc.Color(0.08, 0.08, 0.1);
+// The lines are drawn without lighting, so they are dimmed by hand to
+// the light on the wing: as bright as the cloth at noon, down to a faint
+// grey in the moonlight. At night the canopy shows faintly in its own
+// colours (moonlight and the snow's glow on the cloth), not black.
+const NOON_LIGHT = 1.56;         // (sun × 0.5 + sky × 2) × exposure at noon
+const NIGHT_LINES = 0.08;
+const NIGHT_WING = 0.035;
 
 class Wing {
     private entity: pc.Entity;
@@ -140,6 +147,9 @@ class Wing {
     private colors: Uint8Array;
     private mids: Float32Array;
     private carabiners: pc.Entity;
+    private material: pc.StandardMaterial;
+    private lineColor = new pc.Color();
+    private glow = -1;
     private shown = 0;              // how open the wing looks (0 = packed away)
     private flying = false;
     private time = 0;
@@ -201,7 +211,11 @@ class Wing {
         material.gloss = 0.5;
         material.cull = pc.CULLFACE_NONE;
         material.twoSidedLighting = true;
+        material.emissive = new pc.Color(1, 1, 1);
+        material.emissiveVertexColor = true;
+        material.emissiveIntensity = 0;
         material.update();
+        this.material = material;
 
         this.entity = new pc.Entity('Speed Wing');
         this.entity.addComponent('render', {
@@ -320,6 +334,14 @@ class Wing {
         }
         if (!visible) return;
 
+        // the faint glow of the cloth at night (only set when it changes)
+        const glow = Math.round(NIGHT_WING * lighting.night * 1000) / 1000;
+        if (glow !== this.glow) {
+            this.glow = glow;
+            this.material.emissiveIntensity = glow;
+            this.material.update();
+        }
+
         // The shape
         const bank = player.glideBank;
         this.shape.open = this.shown;
@@ -393,9 +415,17 @@ class Wing {
             for (const t of tails) this.brakeLines.push(split, t);
         }
 
-        ROWS.forEach((row, r) => app.drawLines(lines[r], row.color, true));
-        app.drawLines(this.brakeLines, BRAKE_COLOR, true);
-        app.drawLines(this.riserLines, RISER_COLOR, true);
+        // (the night here only once the twilight is nearly gone: until then
+        // the light on the wing, as measured, says it all)
+        const night = Math.max(0, (lighting.night - 0.7) / 0.3);
+        const skyLight = (app.scene as unknown as { _skyboxIntensity: number })._skyboxIntensity;
+        const day = Math.min(1, (sun.light!.intensity * 0.5 + skyLight * 2) * app.scene.exposure / NOON_LIGHT);
+        const k = day * (1 - night) + NIGHT_LINES * night;
+        const c = this.lineColor;
+        const dim = (col: pc.Color) => c.set(col.r * k, col.g * k, col.b * k, 1);
+        ROWS.forEach((row, r) => app.drawLines(lines[r], dim(row.color), true));
+        app.drawLines(this.brakeLines, dim(BRAKE_COLOR), true);
+        app.drawLines(this.riserLines, dim(RISER_COLOR), true);
     }
 
     private pool: pc.Vec3[] = [];

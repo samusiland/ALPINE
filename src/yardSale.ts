@@ -201,7 +201,7 @@ export function updateYardSale(dt: number) {
     }
 
     // a new crash: big enough for a yard sale?
-    if (player.crashTimer > lastCrash + 0.5 && !player.gearScattered && !player.onFoot && !player.climbing
+    if (player.crashTimer > lastCrash + 0.5 && !player.gearScattered && !player.onFoot && !player.climbing && !player.sledding
         && (lastSpeed >= YARD_SPEED || lastFall <= -YARD_DROP) && !blocked()) {
         start();
     }

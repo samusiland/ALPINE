@@ -32,8 +32,8 @@ export interface MapTaxi { x: number; z: number; heading: number; yours: boolean
 // names along them and, closer still, the shops, restaurants and hotels.
 // --------------------------------------------------
 
-const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e' };
-const LEVEL_NAMES: Partial<Record<Difficulty, string>> = { green: 'BEGINNER', blue: 'EASY', red: 'INTERMEDIATE', black: 'DIFFICULT', route: 'SKI ROUTE (UNGROOMED)', park: 'SNOWPARK' };
+const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e', sled: '#8a3fb0' };
+const LEVEL_NAMES: Partial<Record<Difficulty, string>> = { green: 'BEGINNER', blue: 'EASY', red: 'INTERMEDIATE', black: 'DIFFICULT', route: 'SKI ROUTE (UNGROOMED)', park: 'SNOWPARK', sled: 'SLED RUN' };
 const LIFT_NAMES: Record<string, string> = {
     cable_car: 'Cable car', gondola: 'Gondola', mixed_lift: 'Gondola & chairs', chair_lift: 'Chairlift',
     drag_lift: 'Drag lift', t_bar: 'T-bar', j_bar: 'Drag lift', platter: 'Platter lift', rope_tow: 'Rope tow',

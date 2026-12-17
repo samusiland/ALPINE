@@ -47,8 +47,8 @@ function spell(i: number): Weather {
     if (i < 0) return 'clear';
     while (spells.length <= i) {
         const n = spells.length;
-        // (the first morning is always sunny: a good first impression)
-        if (n <= 4) { spells.push('clear'); continue; }
+        // (the first day is always sunny, to its sunset: a good first impression)
+        if (n <= 5) { spells.push('clear'); continue; }
         const hour = (n * 3) % 24;
         const night = hour >= 18 || hour < 6;
         const options = NEXT[spells[n - 1]][night ? 'night' : 'day'];
