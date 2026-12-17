@@ -321,6 +321,7 @@ export function createResortWorld(slug: string): World {
             // (busy by day, empty at night)
             const busy = slopeCrowd();
             skiers.setTimeOfDay(busy.crowd, busy.classes);
+            lifts.setRiders(busy.crowd);
             skiers.update(dt);
             queues.update(dt);
             jobs.update(dt, races.active);

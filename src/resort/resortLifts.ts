@@ -28,7 +28,7 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
-import { liftMaterial, ropeMaterial, makeMaterial } from '../materials';
+import { liftMaterial, ropeMaterial, makeMaterial, vertexColorMaterial } from '../materials';
 import { createNetTexture, createBeltTexture } from '../liftTextures';
 import { addObstacle } from '../world/obstacles';
 import { slopeAlong } from '../world/ground';
@@ -42,6 +42,8 @@ import type { Lift } from './types.ts';
 import { inItaly } from './border.ts';
 import { buyInternational, hasInternational, INTERNATIONAL_PRICE } from '../liftPass';
 import { formatChf } from '../career';
+import { settings } from '../settings';
+import { buildRiders } from './resortSkiers.ts';
 import { liftHours, isOpen, closedHint, type Hours } from './liftHours.ts';
 
 // ---------- MEASUREMENTS ----------
@@ -107,6 +109,7 @@ interface Access {
 interface NetSegment { ax: number; az: number; bx: number; bz: number }
 
 const VISIBLE_DISTANCE = 1000;      // chairs/cabins further away than this are not drawn
+const RIDERS_DISTANCE = 300;        // ...and the people riding them (each is detailed)
 const CELL = 400;                   // towers and stations are grouped in squares this big
 
 // The chairs hang on the outside of the rope (local -x is the outside:
@@ -225,6 +228,9 @@ class LiftLine {
     buffer!: pc.VertexBuffer;
     movers!: pc.Entity;
     cabins: pc.Entity[] = [];       // a cable car's two cabins
+    // the people riding (chairs and gondolas): a few loads (one person,
+    // half full, full), each drawn many times like the chairs
+    riders: { matrices: Float32Array; buffer: pc.VertexBuffer; instance: pc.MeshInstance; shown: number }[] = [];
     // the middle of the line (to know when it is near the camera)
     readonly midX: number; readonly midZ: number;
 
@@ -1078,6 +1084,7 @@ export class ResortLifts {
 
         const device = app.graphicsDevice;
         const meshes = new Map<string, pc.Mesh>();
+        const riderMeshes = new Map<string, pc.Mesh>();
         const moverMesh = (kind: Kind, seats: number, bubble = false): pc.Mesh => {
             const key = `${kind}${seats}${bubble ? 'b' : ''}`;
             let mesh = meshes.get(key);
@@ -1209,6 +1216,7 @@ export class ResortLifts {
                 instance.cull = false;
             }
             line.movers.addComponent('render', { meshInstances: instances, castShadows: line.spec.seated });
+            if (kind === 'chair' || kind === 'gondola') this.buildRiders(line, device, riderMeshes);
         }
 
         const buildings = stationMaterial();
@@ -1701,10 +1709,84 @@ export class ResortLifts {
         else this.rideBar(input, pressed);
     }
 
+    // ---------- PEOPLE RIDING ----------
+    // Chairs and gondola cabins carry people: going up in the day, more
+    // in the morning rush, fewer late on, nobody once the lifts close (a
+    // few ride a gondola back down). Which chair is full changes each
+    // time round the loop.
+
+    private riderShare = 0.6;
+
+    // How busy the slopes are now (0..1: liftHours.ts slopeCrowd)
+    setRiders(crowd: number) {
+        // (the menu's "Other skiers": none means empty chairs too)
+        this.riderShare = settings.npcs <= 0 ? 0 : crowd * Math.min(1, 0.45 + settings.npcs * 0.12);
+    }
+
+    private buildRiders(line: LiftLine, device: pc.GraphicsDevice, meshes: Map<string, pc.Mesh>) {
+        const cabin = line.kind === 'gondola';
+        // where people sit: along the chair's seats, or on the cabin's two
+        // benches facing each other
+        let seats: { x: number; y: number; z: number; heading: number }[];
+        if (cabin) {
+            seats = [];
+            for (const x of [-0.55, 0, 0.55]) {
+                seats.push({ x: CABIN_CENTRE + x, y: -2.725, z: -0.8, heading: 0 });
+                seats.push({ x: CABIN_CENTRE - x, y: -2.725, z: 0.8, heading: 180 });
+            }
+        } else {
+            const half = (line.seats * 0.5 + 0.2) / 2;
+            seats = Array.from({ length: line.seats }, (_, i) => ({ x: CHAIR_CENTRE - half + 0.35 + i * 0.5, y: -2.35, z: -0.04, heading: 0 }));
+        }
+        // three loads: one person, about half full, full
+        const loads = cabin
+            ? [[0, 3], [0, 1, 2, 5], seats.map((_, i) => i)]
+            : [[Math.floor(line.seats / 2)], seats.map((_, i) => i).filter(i => i % 2 === 0), seats.map((_, i) => i)];
+        loads.forEach((load, v) => {
+            const key = `${line.kind}${line.seats}/${v}`;
+            let mesh = meshes.get(key);
+            if (!mesh) {
+                mesh = buildRiders(load.map(i => seats[i]), cabin, v * 31 + line.seats).toMesh(device);
+                meshes.set(key, mesh);
+            }
+            const matrices = new Float32Array(line.count * 16);
+            const buffer = new pc.VertexBuffer(device, pc.VertexFormat.getDefaultInstancingFormat(device), line.count,
+                { usage: pc.BUFFER_DYNAMIC, data: matrices });
+            const instance = new pc.MeshInstance(mesh, vertexColorMaterial);
+            instance.setInstancing(buffer, true);
+            instance.cull = false;
+            line.riders.push({ matrices, buffer, instance, shown: 0 });
+        });
+        const entity = new pc.Entity(`${line.name} riders`);
+        entity.addComponent('render', { meshInstances: line.riders.map(r => r.instance), castShadows: true });
+        line.movers.addChild(entity);
+    }
+
+    // Who's on chair `i`, at `s` metres round the loop: a load (0..2) or -1
+    private riderLoad(line: LiftLine, i: number, s: number, open: boolean): number {
+        if (!line.riders.length || !open) return -1;
+        const L = line.length, arc = Math.PI * line.gauge / 2;
+        const up = s > line.loadAt + 1 && s < L - line.spec.unload;
+        const down = line.kind === 'gondola' && s > L + arc + line.loadAt && s < 2 * L + arc - line.spec.unload;
+        if (!up && !down) return -1;
+        // (a new mix each time round)
+        const lap = Math.floor((i * line.spacing + line.travel) / line.loop);
+        let h = (i * 374761393 + lap * 668265263 + line.count * 2246822519) | 0;
+        h = Math.imul(h ^ (h >>> 13), 1274126177);
+        const a = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+        const b = ((Math.imul(h, 2654435761) >>> 0) % 1000) / 1000;
+        if (a >= this.riderShare * (up ? 0.9 : 0.2)) return -1;
+        // (a full morning rush fills the chairs)
+        const full = 0.15 + this.riderShare * 0.25;
+        return b < full ? 2 : b < full + 0.4 ? 1 : 0;
+    }
+
     // Only the chairs near the camera go in the list to draw (packed at
     // the front; the rest of the list is not drawn at all)
     private placeMovers(line: LiftLine, camera: pc.Vec3) {
         let shown = 0;
+        for (const r of line.riders) r.shown = 0;
+        const open = line.riders.length > 0 && this.openNow(line);
         const far2 = VISIBLE_DISTANCE * VISIBLE_DISTANCE;
         for (let i = 0; i < line.count; i++) {
             if (line === this.ride && i === this.mover && !line.spec.seated && !this.waiting) continue;  // (drawn by riderHanger)
@@ -1712,11 +1794,22 @@ export class ResortLifts {
             line.ropePoint(line.moverAt(i), this.point);
             const dx = this.point.x - camera.x, dz = this.point.z - camera.z;
             if (dx * dx + dz * dz > far2) continue;
-            line.matrices.set(this.chairMatrix(this.point).data, shown * 16);
+            const matrix = this.chairMatrix(this.point).data;
+            line.matrices.set(matrix, shown * 16);
             shown++;
+            const load = dx * dx + dz * dz < RIDERS_DISTANCE * RIDERS_DISTANCE ? this.riderLoad(line, i, line.moverAt(i), open) : -1;
+            if (load >= 0) {
+                const r = line.riders[load];
+                r.matrices.set(matrix, r.shown * 16);
+                r.shown++;
+            }
         }
         for (const instance of line.movers.render!.meshInstances) instance.instancingCount = shown;
         if (shown > 0) line.buffer.setData(line.matrices);
+        for (const r of line.riders) {
+            r.instance.instancingCount = r.shown;
+            if (r.shown > 0) r.buffer.setData(r.matrices);
+        }
     }
 
     private setHint(text: string) {

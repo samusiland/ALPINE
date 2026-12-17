@@ -151,7 +151,11 @@ const BOOT: RGB = [45, 48, 55];
 const POLE: RGB = [150, 155, 160];
 const GOGGLE: RGB = [40, 120, 160];
 
-interface Look { jacket: RGB; pants: RGB; helmet: RGB; skis: RGB; bib?: RGB; poles: boolean }
+interface Look {
+    jacket: RGB; pants: RGB; helmet: RGB; skis: RGB; bib?: RGB; poles: boolean;
+    // sitting on a chairlift (skis on) or in a gondola cabin (skis in the rack outside)
+    seated?: 'chair' | 'cabin';
+}
 
 // A smooth, tapering limb from one joint to the next: built standing up
 // along y, then turned and moved into place. `radius` is the size at
@@ -184,9 +188,13 @@ function buildFigure(look: Look): MeshBuilder {
     const darker = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
     for (const s of [-1, 1]) {
         const x = 0.11 * s;
+        // (sitting: the feet hang down in front of the seat, under the knees)
+        const sit = look.seated;
+        const ankle: Vec3Tuple = sit ? [x, 0.52, 0.5] : [x, 0.3, 0.1];
+        if (sit) m.transform = new pc.Mat4().setTranslate(0, ankle[1] - 0.3, ankle[2] - 0.1);
         // the ski: narrow in the middle, wider at the tip and tail, the
         // tip curling up, a dark base under a coloured top
-        m.addLoft([
+        if (sit !== 'cabin') m.addLoft([
             { x, y: 0.035, z: -0.74, w: 0.045, d: 0.01 },
             { x, y: 0.02, z: -0.6, w: 0.05, d: 0.012 },
             { x, y: 0.02, z: 0.1, w: 0.036, d: 0.013 },
@@ -195,7 +203,7 @@ function buildFigure(look: Look): MeshBuilder {
             { x, y: 0.09, z: 0.9, w: 0.03, d: 0.007 }
         ], { axis: 'z', sides: 10, steps: 3, power: 0.35, color: (_a, angle) => Math.sin(angle) > 0 ? look.skis : [30, 30, 32] });
         // binding
-        m.addRoundedBox([x, 0.05, 0.02], [0.07, 0.04, 0.42], 0.4, [70, 72, 78]);
+        if (sit !== 'cabin') m.addRoundedBox([x, 0.05, 0.02], [0.07, 0.04, 0.42], 0.4, [70, 72, 78]);
         // the boot: a hard shell, the cuff leaning forward
         m.addLoft([
             { x, y: 0.05, z: 0.03, w: 0.058, d: 0.155 },
@@ -205,17 +213,20 @@ function buildFigure(look: Look): MeshBuilder {
         ], { sides: 12, steps: 2, power: 0.7, color: () => BOOT });
         // buckles
         for (const y of [0.16, 0.26]) m.addRoundedBox([x + 0.06 * s, y, 0.08], [0.012, 0.02, 0.06], 0.5, POLE);
+        m.transform = null;
         // shin and thigh in baggy trousers, a rounded knee between them
-        const knee: Vec3Tuple = [x * 1.05, 0.6, 0.22];
+        // (sitting: the thighs level on the seat)
+        const knee: Vec3Tuple = sit ? [x * 1.05, 0.99, 0.42] : [x * 1.05, 0.6, 0.22];
         const hip: Vec3Tuple = [x * 1.15, 0.95, -0.03];
-        limb(m, [x, 0.3, 0.1], knee, [0.072, 0.074], look.pants, 1.1);
+        limb(m, ankle, knee, [0.072, 0.074], look.pants, 1.1);
         limb(m, knee, hip, [0.078, 0.098], look.pants, 1.1);
         m.addEllipsoid(knee, [0.08, 0.082, 0.085], { sides: 10, stacks: 7, color: look.pants });
         // the arm: a padded sleeve to the elbow and the wrist, a cuff, the glove
         const shoulder: Vec3Tuple = [0.19 * s, 1.36, 0.06];
         const elbow: Vec3Tuple = [0.27 * s, 1.14, 0.2];
-        const wrist: Vec3Tuple = [0.25 * s, 1.05, 0.37];
-        const hand: Vec3Tuple = [0.25 * s, 1.02, 0.43];
+        // (sitting: the hands resting on the thighs)
+        const wrist: Vec3Tuple = sit ? [0.22 * s, 1.13, 0.36] : [0.25 * s, 1.05, 0.37];
+        const hand: Vec3Tuple = sit ? [0.2 * s, 1.11, 0.43] : [0.25 * s, 1.02, 0.43];
         limb(m, shoulder, elbow, [0.066, 0.056], look.jacket, 1.1);
         limb(m, elbow, wrist, [0.056, 0.046], look.jacket, 1.05);
         m.addEllipsoid(shoulder, [0.07, 0.07, 0.07], { sides: 10, stacks: 7, color: look.jacket });
@@ -268,6 +279,29 @@ function buildFigure(look: Look): MeshBuilder {
     }
     m.addTube(strap, 0.014, 5, [25, 25, 28]);
     return m;
+}
+
+// People sitting in a chair or a cabin, as one shape: `seats` are where
+// each one sits (the seat surface under them) and which way they face
+// (degrees, 0 = +z). Different clothes for each, picked by `seed`.
+export function buildRiders(seats: { x: number; y: number; z: number; heading: number }[], cabin: boolean, seed: number): MeshBuilder {
+    const all = new MeshBuilder();
+    let n = seed * 7 + 3;
+    const random = () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
+    const matrix = new pc.Mat4(), rotation = new pc.Quat();
+    for (const seat of seats) {
+        const kid = random() < 0.15;
+        const figure = buildFigure({
+            jacket: kid ? pick(KID_JACKETS, random) : pick(JACKETS, random), pants: pick(PANTS, random),
+            helmet: pick(HELMETS, random), skis: pick(JACKETS, random), poles: false, seated: cabin ? 'cabin' : 'chair'
+        });
+        // (the figure's seat is 0.86 m up: its bottom on the seat)
+        const scale = kid ? KID_SCALE : 1;
+        rotation.setFromEulerAngles(0, seat.heading, 0);
+        matrix.setTRS(new pc.Vec3(seat.x, seat.y - 0.86 * scale, seat.z), rotation, new pc.Vec3(scale, scale, scale));
+        all.append(figure, matrix);
+    }
+    return all;
 }
 
 function pick<T>(list: T[], random: () => number): T {
