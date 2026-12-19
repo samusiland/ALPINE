@@ -204,6 +204,7 @@ export const player = {
     skiJumper: false,         // on the ski jump: no poles, a jumper's crouch and flight (resort/skiJump.ts)
     akja: false,              // towing the patrol's rescue sled: a hand on each handle, no poles (resort/skiPatrol.ts)
     sledding: false,          // sitting on a sled, skis on the back (resort/sledRuns.ts)
+    inCrevasse: false,        // fallen into a crevasse, until the rescue (resort/crevasses.ts moves you)
     rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
     rocketFlight: false,      // up on the rocket, until you land
     rocketUsed: false,        // fired this flight (it's refuelled when you land)
@@ -436,6 +437,7 @@ export function resetPlayer() {
     player.suitPitch = 0;
     player.skisOnBack = false;
     player.sledding = false;
+    player.inCrevasse = false;
     player.skinning = false;
     player.onFoot = !!start.onFoot;
     player.walkSpeed = 0;
@@ -1112,7 +1114,7 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
 
     // On a lift (or the chairlift's loading carpet) the lift moves the
     // skier, not the physics
-    if (player.riding || player.onCarpet || player.queued || player.towed >= 0) return frame;
+    if (player.riding || player.onCarpet || player.queued || player.towed >= 0 || player.inCrevasse) return frame;
 
     const crashed = player.crashTimer > 0;
 

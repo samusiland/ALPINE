@@ -42,6 +42,7 @@ import { trackMaterial } from '../materials';
 const POINTS_PER_TRACK = 2400;      // track points kept per ribbon (about 700 m)
 const POINT_SPACING = 0.3;          // metres between track points
 const TAIL_OFFSET = 0.8;            // the track starts at the ski tails, this far behind the boots
+const TELEPORT = 15;                // metres moved between two frames that can't be skiing
 const LIFT = 0.025;                 // how far above the snow (avoids flickering)
 
 // The shape of each kind of track: half-width (m), each ski's distance
@@ -265,6 +266,9 @@ function layerLooks(braking: boolean, hockeyStopping: boolean): { looks: Look[];
 }
 
 export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
+    // (moved far in one go: a teleport, a rescue, the map; start afresh
+    // rather than draw a track all the way from where you were)
+    if (!breakPending && Math.hypot(player.x - lastPosition.x, player.z - lastPosition.z) > TELEPORT) breakPending = true;
     if (player.speed < 0.3 && !breakPending) {
         // Standing still: nothing new to draw
         return;

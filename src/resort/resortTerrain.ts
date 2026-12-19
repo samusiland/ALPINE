@@ -46,7 +46,7 @@ interface TerrainNode {
 
 export class ResortTerrain {
     private readonly ground: ResortGround;
-    private readonly material: pc.StandardMaterial;
+    readonly material: pc.StandardMaterial;
     private readonly roots: TerrainNode[] = [];
     private readonly built = new Set<TerrainNode>();
     private readonly queue: TerrainNode[] = [];
