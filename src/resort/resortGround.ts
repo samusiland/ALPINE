@@ -69,6 +69,18 @@ const STREET_STEP = 2;          // metres between the points of a street's middl
 const STREET_LEVEL_EDGE = 1.4;   // level this far past the street's edge (kerbs, snow banks)
 const STREET_BANK = 4;           // then a bank this wide back to the hillside
 const STREET_CELL = 32;          // metres per square of the street index
+
+// Sled runs are built like small roads (gradeSledRun)
+const SLED_STEP = 2;             // metres between the points of a run's profile
+const SLED_SMOOTH = 7;           // points either side the profile is first smoothed over (±14 m)
+const SLED_MIN_GRADE = 0.075;    // never flatter than this (a Davos sled stalls below ~4%)
+const SLED_EASE = [24, 45];      // metres at the top / bottom where the grade eases off (rack, run-out)
+const SLED_DESIGN_SPEED = 8.5;   // m/s the bends are banked for (about 30 km/h)
+const SLED_MAX_BANK = 0.42;      // steepest bank (rise per metre across, about 23°)
+const SLED_WALL = 0.35;          // the snow walls along both edges (m high)...
+const SLED_WALL_OUTSIDE = 0.7;   // ...and this much more on the outside of a full bend
+const SLED_WALL_WIDTH = 2;       // metres wide (a rounded ridge)
+const SLED_BANK = 6;             // then back to the hillside over this many metres
 const CELL = 64;                // spatial index cell (metres)
 const AREA = 65535;             // index entry for a whole piste outline
 
@@ -105,6 +117,9 @@ export class ResortGround {
     // (the village streets, levelled across: see levelStreets)
     private readonly streetLines: { points: Point[]; along: number[]; heights: Float32Array; half: number }[] = [];
     private readonly streetCells = new Map<number, number[]>();
+    // (the sled runs, graded: see gradeSledRun)
+    private readonly sledLines: { points: Point[]; along: number[]; heights: Float32Array; bank: Float32Array; walls: Float32Array; half: number }[] = [];
+    private readonly sledCells = new Map<number, number[]>();
     private readonly index = new Map<number, number[]>();     // cell -> index entries
     private readonly terrain: LoadedGrid;
     private readonly groomedMask: Float32Array;               // per terrain grid point, 0..1
@@ -816,6 +831,200 @@ export class ResortGround {
         return weights > 0 ? h + (sum / weights - h) * strongest : h;
     }
 
+    // A sled run is built like a small mountain road: cut into the
+    // hillside and filled where it dips, so it always runs downhill (no
+    // flat stretch where a sled stalls; the top and the run-out at the
+    // bottom ease off), level across on the straights, banked in the bends
+    // (the outside raised, as steep as a sled at about 30 km/h needs), with
+    // a rounded snow wall along both edges, higher on the outside of a
+    // bend. Call before the terrain is built.
+    gradeSledRun(points: Point[], half: number) {
+        if (points.length < 2) return;
+        const along = [0];
+        for (let i = 1; i < points.length; i++) along.push(along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+        const total = along[along.length - 1];
+        const count = Math.floor(total / SLED_STEP) + 2;
+        // the ground along the middle, and the run's direction, every SLED_STEP metres
+        const ground = new Float32Array(count), heading = new Float32Array(count);
+        let segment = 1;
+        for (let k = 0; k < count; k++) {
+            const d = Math.min(total, k * SLED_STEP);
+            while (segment < points.length - 1 && along[segment] < d) segment++;
+            const [ax, az] = points[segment - 1], [bx, bz] = points[segment];
+            const f = Math.max(0, Math.min(1, (d - along[segment - 1]) / (along[segment] - along[segment - 1] || 1)));
+            ground[k] = this.landHeight(ax + (bx - ax) * f, az + (bz - az) * f);
+            heading[k] = Math.atan2(bx - ax, bz - az);
+        }
+        const smooth = (values: Float32Array, reach: number, passes: number, keepEnds: boolean): Float32Array => {
+            let v: Float32Array = values;
+            for (let pass = 0; pass < passes; pass++) {
+                const next = new Float32Array(v);
+                for (let k = keepEnds ? 1 : 0; k < count - (keepEnds ? 1 : 0); k++) {
+                    const r = keepEnds ? Math.min(reach, k, count - 1 - k) : reach;
+                    let sum = 0, n = 0;
+                    for (let j = -r; j <= r; j++) { const i = k + j; if (i >= 0 && i < count) { sum += v[i]; n++; } }
+                    next[k] = sum / n;
+                }
+                v = next;
+            }
+            return v;
+        };
+        // 1. the profile: the ground smoothed along the run (no humps or steps)
+        const soft = smooth(ground, SLED_SMOOTH, 3, true);
+        // 2. never flatter than the least grade: cut down through what's
+        // in the way from the top, fill up what's too low from the bottom,
+        // and take the middle of the two (still steep enough everywhere,
+        // and as little digging and filling as that needs)
+        const least = (k: number) => {
+            const d = k * SLED_STEP;
+            return SLED_MIN_GRADE * smoothStep(Math.min(d / SLED_EASE[0], (total - d) / SLED_EASE[1]));
+        };
+        const cut = new Float32Array(soft), fill = new Float32Array(soft);
+        for (let k = 1; k < count; k++) cut[k] = Math.min(soft[k], cut[k - 1] - least(k) * SLED_STEP);
+        for (let k = count - 2; k >= 0; k--) fill[k] = Math.max(soft[k], fill[k + 1] + least(k + 1) * SLED_STEP);
+        let heights: Float32Array = new Float32Array(count);
+        for (let k = 0; k < count; k++) heights[k] = (cut[k] + fill[k]) / 2;
+        heights = smooth(heights, 2, 2, true);
+        // 3. the banking: how sharply the run turns (radians per metre,
+        // + = to the left), smoothed so the bank builds up into a bend
+        const turning = new Float32Array(count);
+        for (let k = 0; k < count; k++) {
+            const a = heading[Math.max(0, k - 3)], b = heading[Math.min(count - 1, k + 3)];
+            let change = b - a;
+            change -= Math.round(change / (2 * Math.PI)) * 2 * Math.PI;
+            turning[k] = change / ((Math.min(count - 1, k + 3) - Math.max(0, k - 3)) * SLED_STEP || 1);
+        }
+        const curve = smooth(turning, 4, 3, false);
+        const bank = new Float32Array(count);
+        for (let k = 0; k < count; k++) {
+            const b = curve[k] * SLED_DESIGN_SPEED * SLED_DESIGN_SPEED / 9.81;
+            // (none at the very top and in the run-out at the bottom, where
+            // the line's last metres hook round to the rack)
+            const ease = smoothStep(Math.min(k * SLED_STEP / 10, (total - k * SLED_STEP - 10) / 20));
+            bank[k] = Math.max(-SLED_MAX_BANK, Math.min(SLED_MAX_BANK, b)) * ease;
+        }
+
+        // 4. where a ski piste covers the track (near Riffelberg), no snow
+        // walls or banking across it: skiers would be thrown by them
+        let shared: Float32Array = new Float32Array(count);
+        segment = 1;
+        for (let k = 0; k < count; k++) {
+            const d = Math.min(total, k * SLED_STEP);
+            while (segment < points.length - 1 && along[segment] < d) segment++;
+            const [ax, az] = points[segment - 1], [bx, bz] = points[segment];
+            const l = along[segment] - along[segment - 1] || 1;
+            const f = Math.max(0, Math.min(1, (d - along[segment - 1]) / l));
+            const x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+            const rx = -(bz - az) / l, rz = (bx - ax) / l;
+            for (const o of [0, half * 0.7, -half * 0.7]) {
+                const hit = this.pisteHit(x + rx * o, z + rz * o);
+                if (hit && hit.shape.piste.difficulty !== 'sled') { shared[k] = 1; break; }
+            }
+        }
+        shared = smooth(shared, 5, 2, false);
+        const walls = new Float32Array(count);
+        for (let k = 0; k < count; k++) {
+            const open = 1 - Math.min(1, shared[k] * 2);
+            walls[k] = open;
+            bank[k] *= open;
+        }
+
+        const id = this.sledLines.length;
+        this.sledLines.push({ points, along, heights, bank, walls, half });
+        const reach = half + SLED_WALL_WIDTH + SLED_BANK;
+        for (let i = 1; i < points.length; i++) {
+            const [ax, az] = points[i - 1], [bx, bz] = points[i];
+            for (let cz = Math.floor((Math.min(az, bz) - reach) / STREET_CELL); cz <= Math.floor((Math.max(az, bz) + reach) / STREET_CELL); cz++) {
+                for (let cx = Math.floor((Math.min(ax, bx) - reach) / STREET_CELL); cx <= Math.floor((Math.max(ax, bx) + reach) / STREET_CELL); cx++) {
+                    const key = this.cellKey(cx, cz);
+                    const list = this.sledCells.get(key);
+                    if (list) list.push(id * 65536 + i); else this.sledCells.set(key, [id * 65536 + i]);
+                }
+            }
+        }
+        const dug = Math.max(...Array.from(heights, (h, k) => ground[k] - h));
+        const filled = Math.max(...Array.from(heights, (h, k) => h - ground[k]));
+        const open = walls.reduce((a, w) => a + (w > 0.5 ? 1 : 0), 0) / count;
+        console.log(`ALPINE: sled run graded (${Math.round(total)} m, walls on ${Math.round(open * 100)}%, ${(heights[0] - heights[count - 1]).toFixed(0)} m down, cut up to ${dug.toFixed(1)} m, filled up to ${filled.toFixed(1)} m)`);
+    }
+
+    // The nearest piece of a sled run's line: which run, how far down
+    // it, how far across (+ = right of travel); null if none is near
+    private readonly sledSpot = { line: -1, along: 0, across: 0 };
+    private sledNear(x: number, z: number): { line: number; along: number; across: number } | null {
+        if (this.sledCells.size === 0) return null;
+        const list = this.sledCells.get(this.cellKey(Math.floor(x / STREET_CELL), Math.floor(z / STREET_CELL)));
+        if (!list) return null;
+        let best = Infinity, bestLine = -1, bestAlong = 0, bestAcross = 0;
+        for (const code of list) {
+            const id = Math.floor(code / 65536), i = code % 65536;
+            const line = this.sledLines[id];
+            const [ax, az] = line.points[i - 1], [bx, bz] = line.points[i];
+            const dx = bx - ax, dz = bz - az, length2 = dx * dx + dz * dz;
+            if (length2 < 1e-6) continue;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
+            const ex = x - ax - dx * t, ez = z - az - dz * t;
+            const distance = Math.hypot(ex, ez);
+            if (distance >= best) continue;
+            const length = Math.sqrt(length2);
+            best = distance;
+            bestLine = id;
+            bestAlong = line.along[i - 1] + t * length;
+            // (the right of (dx, dz) is (-dz, dx))
+            bestAcross = (ex * -dz + ez * dx) / length;
+        }
+        if (bestLine < 0) return null;
+        const spot = this.sledSpot;
+        spot.line = bestLine; spot.along = bestAlong; spot.across = bestAcross;
+        return spot;
+    }
+
+    // How packed the snow is by a sled run (1 on the track and its walls,
+    // fading over the bank): the groomed-snow map is on a 10 m grid,
+    // too coarse for a 6 m track, which came out half powder (drifts on
+    // it, and the sled ploughing as if in deep snow)
+    private sledPacked(x: number, z: number): number {
+        const spot = this.sledNear(x, z);
+        if (!spot) return 0;
+        const outside = Math.abs(spot.across) - this.sledLines[spot.line].half - SLED_WALL_WIDTH;
+        return outside <= 0 ? 1 : 1 - smoothStep(outside / SLED_BANK);
+    }
+
+    // How groomed or packed the snow is (the groomers' map, and the sled runs)
+    private packed(x: number, z: number): number {
+        const groomed = this.groomedAmount(x, z);
+        return groomed >= 1 ? 1 : Math.max(groomed, this.sledPacked(x, z));
+    }
+
+    // The sled run's surface here, from the nearest piece of its line
+    private sledTrack(x: number, z: number, h: number): number {
+        const spot = this.sledNear(x, z);
+        if (!spot) return h;
+        const bestLine = spot.line, bestAlong = spot.along, bestAcross = spot.across;
+        const line = this.sledLines[bestLine];
+        const outside = Math.abs(bestAcross) - line.half;
+        if (outside >= SLED_WALL_WIDTH + SLED_BANK) return h;
+        const d = bestAlong / SLED_STEP;
+        const k = Math.min(line.heights.length - 2, Math.floor(d)), f = Math.min(1, d - k);
+        const middle = line.heights[k] + (line.heights[k + 1] - line.heights[k]) * f;
+        const bank = line.bank[k] + (line.bank[k + 1] - line.bank[k]) * f;
+        // (a left bend, bank > 0, raises the right side: the outside)
+        const across = Math.max(-line.half - SLED_WALL_WIDTH, Math.min(line.half + SLED_WALL_WIDTH, bestAcross));
+        let track = middle + bank * across;
+        // the snow walls: a rounded ridge just past each edge
+        if (outside > -0.6) {
+            const w = Math.max(0, Math.min(1, (outside + 0.6) / (SLED_WALL_WIDTH + 0.6)));
+            const ridge = Math.sin(Math.PI * w) ** 2;
+            const outer = bank * bestAcross > 0 ? Math.abs(bank) / SLED_MAX_BANK : 0;
+            const walls = line.walls[k] + (line.walls[k + 1] - line.walls[k]) * f;
+            track += ridge * (SLED_WALL + SLED_WALL_OUTSIDE * outer) * walls;
+        }
+        if (outside <= SLED_WALL_WIDTH) return track;
+        // past the walls, the cut or fill meets the hillside
+        const blend = smoothStep((outside - SLED_WALL_WIDTH) / SLED_BANK);
+        return track + (h - track) * blend;
+    }
+
     groomedAmount(x: number, z: number): number {
         const g = this.terrain;
         const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
@@ -841,7 +1050,7 @@ export class ResortGround {
     // that missing detail: "ridged" noise (sharp crests, rounded
     // hollows), strongest on steep ground, none on the groomed pistes.
     erosion(x: number, z: number): number {
-        const offPiste = 1 - this.groomedAmount(x, z);
+        const offPiste = 1 - this.packed(x, z);
         if (offPiste <= 0) return 0;
         const [gx, gz] = this.gradient(x, z);
         const steep = smoothStep((Math.hypot(gx, gz) - 0.3) / 0.6);
@@ -861,7 +1070,7 @@ export class ResortGround {
     // The land: satellite heights plus erosion (what the terrain shows)
     landHeight(x: number, z: number): number {
         const base = this.baseHeight(x, z);
-        const h = this.levelStreet(x, z, this.bench(x, z, base) + this.erosion(x, z));
+        const h = this.sledTrack(x, z, this.levelStreet(x, z, this.bench(x, z, base) + this.erosion(x, z)));
         // (a frozen lake: level, its bank blending into the hillside)
         const lake = this.lakes.length ? this.lakeHit(x, z) : null;
         return lake ? h + (lake.level - h) * lake.amount : h;
@@ -967,7 +1176,7 @@ export class ResortGround {
     snowHeight(x: number, z: number): number {
         const base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0) + (this.extraHeight ? this.extraHeight(x, z) : 0);
         // (no drifts on a frozen lake: the wind sweeps it flat)
-        const powder = (1 - this.groomedAmount(x, z)) * (1 - this.lakeAmount(x, z));
+        const powder = (1 - this.packed(x, z)) * (1 - this.lakeAmount(x, z));
         if (powder <= 0) return base;
         // wind-blown drifts and buried rocks (a few tens of cm)
         const bumps = this.noise.noise(x * 0.11, z * 0.11) * 0.28 + this.noise.noise(x * 0.27 + 40, z * 0.27) * 0.1;
@@ -1081,7 +1290,7 @@ export class ResortGround {
                 // the same as the classic mountain's slopeAlong)
                 this.surfaceHeight(x + dirX * 0.5, z + dirZ * 0.5) - this.surfaceHeight(x - dirX * 0.5, z - dirZ * 0.5),
             // (a frozen lake's snow is wind-packed hard: it skis like a piste)
-            offPisteAmount: (x, z) => (1 - this.groomedAmount(x, z)) * (1 - this.lakeAmount(x, z)),
+            offPisteAmount: (x, z) => (1 - this.packed(x, z)) * (1 - this.lakeAmount(x, z)),
             pisteAt: (x, z) => {
                 const hit = this.pisteHit(x, z);
                 return hit && hit.coverage > 0.5 ? hit.shape.info : null;

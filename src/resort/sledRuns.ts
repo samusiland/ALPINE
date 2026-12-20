@@ -52,6 +52,7 @@ const RUNS: SledRunMap[] = [
     }
 ];
 
+const SLED_HALF = 3;                // the track's half width (as on the piste map)
 const RACK_ALONG = 40;              // metres down the run to the rack (clear of the railway's platform)
 const RACK_SIDE = 4.5;              // ...and to the side of the track
 const RACK_REACH = 10;              // how close to the rack to take a sled
@@ -180,6 +181,8 @@ export class SledRuns {
             const along = [0];
             for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
             const length = along[along.length - 1];
+            // (cut into the hillside: always downhill, banked in the bends)
+            ground.gradeSledRun(line, SLED_HALF);
             const top = this.beside(line, along, RACK_ALONG, RACK_SIDE);
             const bottom = this.beside(line, along, length - 12, RACK_SIDE);
             const placed: PlacedRun = { run, line, along, rack: { x: top.x, z: top.z }, back: { x: bottom.x, z: bottom.z } };

@@ -92,10 +92,12 @@ const SLED_DEEP_FRICTION = 0.22;  // ...in deep snow off it: it ploughs in and s
 const SLED_DRAG = 0.0045;         // sitting up in the wind
 const SLED_TURN = 0.95;           // rad/s: leaning and dragging a heel
 const SLED_TURN_SLOW = 0.3;       // ...a share of it when (nearly) stopped: shuffling round
-const SLED_HEEL_DRAG = 0.1;       // the dragging heel slows you (per m/s)
+const SLED_HEEL_DRAG = 0.04;      // the dragging heel slows you a little (per m/s)
 const SLED_BRAKE = 4.5;           // both heels dug in (S)
 const SLED_PUSH = 2.8;            // pushing along with the hands (W; enough to get out of deep snow)...
 const SLED_PUSH_MAX = 2.5;        // ...only when slow
+const SLED_SIDE_TURN = 1.6;       // rad/s at most: the runners won't slide sideways, so a
+                                  // sideways tilt (a banked bend, the snow walls) turns you
 export const CRASH_DURATION = 2.3; // seconds from falling to standing again after a crash
 
 // Where a rail/box is across the slope at a given z
@@ -857,7 +859,17 @@ function sledStep(dt: number, steering: number, braking: boolean, crashed: boole
     if (crashed) acceleration -= CRASH_BRAKE;
     player.speed = clamp(player.speed + acceleration * dt, 0, settings.maxSpeedKmh / 3.6);
 
-    const turnRate = crashed ? 0 : steering * SLED_TURN * Math.max(SLED_TURN_SLOW, Math.min(1, player.speed / 4)) * (braking ? 1.4 : 1);
+    let turnRate = crashed ? 0 : steering * SLED_TURN * Math.max(SLED_TURN_SLOW, Math.min(1, player.speed / 4)) * (braking ? 1.4 : 1);
+    // The runners grip sideways: gravity's pull across a tilt (towards the
+    // low side) bends your path instead of sliding you, so a banked bend
+    // carries you round and the snow walls turn you back onto the track.
+    // (the right of heading h: x = -cos h, z = sin h; rising to the right
+    // pulls you left, and heading increases to the left)
+    if (!crashed && player.speed > 0.5) {
+        const side = slopeAlong(player.x, player.z, -Math.cos(h), Math.sin(h));
+        const pull = GRAVITY * side / Math.sqrt(1 + side * side) / Math.max(player.speed, 2.5);
+        turnRate += Math.max(-SLED_SIDE_TURN, Math.min(SLED_SIDE_TURN, pull));
+    }
     player.heading += turnRate * 180 / Math.PI * dt;
     player.heading = ((player.heading % 360) + 540) % 360 - 180;
     player.edge = 0;
