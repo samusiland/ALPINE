@@ -61,12 +61,13 @@ function rock(u: number, y: number, w: number, base: number): number {
 // a round block of ice.
 const MH_BASE = 0.5;               // the block's top
 const MH_RADIUS = 1.6;             // m: how far the mountain reaches on the block
-const MH_TALL = 1.8;               // m: the summit above the block (true proportions, 1.3× taller)
+const MH_TALL = 1.6;               // m: the summit above the block (true proportions, 1.15× taller)
 const MH_REAL_RADIUS = 1500;       // m of real mountain each way from the summit
 const MH_REAL_DROP = 1300;         // m below the summit that meet the block
 
 // The real mountain's heights on a grid across the statue: metres above the block
-export interface Relief { n: number; heights: Float32Array }
+// (to: the statue's forward, u, as a real direction: east, south)
+export interface Relief { n: number; heights: Float32Array; to: [number, number] }
 let relief: Relief | null = null;
 
 export function matterhornRelief(height: (x: number, z: number) => number, summit: { x: number; z: number }, toward: { x: number; z: number }): Relief {
@@ -85,7 +86,7 @@ export function matterhornRelief(height: (x: number, z: number) => number, summi
         const h = height(top.x + u * fx - w * fz, top.z + u * fz + w * fx);
         heights[j * n + i] = Math.max(0, (h - (top.h - MH_REAL_DROP)) / MH_REAL_DROP) * MH_TALL;
     }
-    return { n, heights };
+    return { n, heights, to: [fx, fz] };
 }
 
 // (the block; the mountain on it is its own mesh: mountainMesh)
@@ -118,18 +119,29 @@ function mountainMesh(out: SurfaceData, place: (u: number, y: number, w: number)
         const u = -MH_RADIUS + i * step, w = -MH_RADIUS + j * step;
         if (Math.hypot(u, w) > MH_RADIUS + 2 * step) continue;
         const h = y(i, j);
-        // the slope (for its normal) and how hollow it is here (a gully, darker)
-        const du = (y(i + 1, j) - y(i - 1, j)) / (2 * step), dw = (y(i, j + 1) - y(i, j - 1)) / (2 * step);
+        // the slope (for its normal: over a few points, so the 10 m steps
+        // don't streak) and how hollow it is here (a gully)
+        const du = (y(i + 2, j) - y(i - 2, j) + 0.5 * (y(i + 2, j + 1) - y(i - 2, j + 1) + y(i + 2, j - 1) - y(i - 2, j - 1))) / (8 * step);
+        const dw = (y(i, j + 2) - y(i, j - 2) + 0.5 * (y(i + 1, j + 2) - y(i + 1, j - 2) + y(i - 1, j + 2) - y(i - 1, j - 2))) / (8 * step);
         const hollow = (y(i + 1, j) + y(i - 1, j) + y(i, j + 1) + y(i, j - 1) - 4 * h) / (step * step);
         let nu = -du, ny = 1, nw = -dw;
         const l = Math.hypot(nu, ny, nw); nu /= l; ny /= l; nw /= l;
         const [px, py, pz] = place(u, h, w);
         const [nx, nz] = turn(nu, nw);
         const c = colour(px, py, pz, nx, ny, nz);
-        const k = Math.max(0.55, Math.min(1.1, 1 - 0.0035 * hollow));
+        // As the real one: rock where it's steep (here clear, bluer ice),
+        // snow where it lies (frosted white); lit by a morning sun from
+        // the real east, the north face in shadow, as seen from Zermatt
+        const [fx, fz] = relief.to;
+        const ex = nu * fx - nw * fz, ez = nu * fz + nw * fx;      // (the normal, the real way round: east, south)
+        const sun = Math.max(0, ex * 0.72 + ny * 0.55 + ez * 0.42);
+        const snow = Math.max(0, Math.min(1, (ny - 0.55) / 0.2)) * Math.max(0.4, Math.min(1, 1 - 0.002 * Math.max(0, -hollow)));
+        const lightK = 0.42 + 0.85 * sun;
+        const albedo: [number, number, number] = [0.58 + 0.42 * snow, 0.7 + 0.3 * snow, 0.86 + 0.14 * snow];
+        const k = lightK * Math.max(0.6, Math.min(1.08, 1 - 0.0035 * hollow));
         out.positions.push(px, py, pz);
         out.normals.push(nx, ny, nz);
-        out.colors.push(Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k), 255);
+        out.colors.push(Math.min(255, c[0] * k * albedo[0]), Math.min(255, c[1] * k * albedo[1]), Math.min(255, c[2] * k * albedo[2]), 255);
         index[j * n + i] = base + count++;
     }
     for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
