@@ -1810,3 +1810,86 @@ body.piste-map-open .now-playing {
     color: #f5bd35;
     opacity: 1;
 }
+
+/* a message from a rival (resort/rivalStory.ts) */
+.rival-card {
+    position: absolute;
+    top: 120px;
+    left: 50%;
+    width: 440px;
+    max-width: 80vw;
+    transform: translate(-50%, -12px);
+    padding: 12px 16px 13px;
+    border-radius: 8px;
+    border-left: 4px solid #f5bd35;
+    background: rgba(18, 22, 30, 0.82);
+    color: #fff;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.35s, transform 0.35s;
+}
+
+.rival-card.open {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.rival-card-kind {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 2.5px;
+    color: #f5bd35;
+}
+
+.rival-card-name {
+    margin-top: 2px;
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 2px;
+}
+
+.rival-card-text {
+    margin-top: 6px;
+    font-size: 14px;
+    line-height: 1.4;
+    font-style: italic;
+    opacity: 0.95;
+}
+
+/* the RIVALS section of the career page */
+.rival-row {
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.rival-row.unknown {
+    opacity: 0.5;
+}
+
+.rival-row-name {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+}
+
+.rival-row-name span {
+    font-size: 10px;
+    opacity: 0.7;
+    margin-left: 6px;
+}
+
+.rival-row-style {
+    font-size: 11px;
+    opacity: 0.8;
+    margin-top: 2px;
+}
+
+.rival-row-status {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: #f5bd35;
+    margin-top: 3px;
+}

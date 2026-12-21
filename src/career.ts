@@ -284,7 +284,14 @@ function racesHtml(): string {
             ${won ? `<div class="career-help">Races won: ${won}</div>` : ''}
             ${items}
         </div>
+        ${rivalsHtml()}
         ${duelsHtml()}`;
+}
+
+// Your rivals' story (resort/rivalStory.ts registers it)
+let rivalsHtml: () => string = () => '';
+export function registerRivals(html: () => string) {
+    rivalsHtml = html;
 }
 
 // One race's leaderboard: the other racers and your best time, folded away

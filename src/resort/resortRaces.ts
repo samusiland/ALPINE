@@ -9,6 +9,7 @@ import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, for
 import { addObstacle, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
+import { STORY, met, placeStoryRival, updateStory, afterRace, afterGrudge, type StoryRival } from './rivalStory.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { Difficulty } from '../world/maps';
 import type { MacroMaps } from './macroMaps.ts';
@@ -43,6 +44,8 @@ import type { Point } from './types.ts';
 //               leaderboard skis the course with you, at the same time.
 //               Beat them and you climb the board (and your head-to-head
 //               record against them grows).
+//   3           GRUDGE MATCH (at a story rival's own race, see
+//               rivalStory.ts): you against them, for a big purse
 // A race you've won stays up: race it again for a better time, or duel.
 // --------------------------------------------------
 
@@ -78,7 +81,7 @@ const DUEL_REPEAT = 0.08;           // ...beating them there again
 const RIVAL_SPREAD = 0.008;         // the rival's time from run to run (about ±0.8%)
 const RIVAL_FALLS = 0.05;           // the chance they go down
 
-type Mode = 'field' | 'duel';
+type Mode = 'field' | 'duel' | 'grudge';
 
 // The races: one slot each, filled with the best piste for it
 interface Slot { title: string; discipline: Discipline; levels: Difficulty[]; minLength: number; maxLength: number; level: number; pace: number; prize: number; reputation: number }
@@ -175,7 +178,7 @@ export class ResortRaces {
     private idle = 0;
     private nextGate = 0;
     private finishTime = 0;
-    private keys = { enter: false, duel: false, close: false, restart: false };
+    private keys = { enter: false, duel: false, grudge: false, close: false, restart: false };
     private quitting = false;           // the QUIT button was clicked
     private readonly hud: HTMLDivElement;
     private readonly hint: HTMLDivElement;
@@ -226,6 +229,7 @@ export class ResortRaces {
             const key = event.key.toLowerCase();
             if (key === 'enter' || key === '1') this.keys.enter = true;
             if (key === '2') this.keys.duel = true;
+            if (key === '3') this.keys.grudge = true;
             if (key === 'x') this.keys.close = true;
             if (key === 'r') this.keys.restart = true;
         });
@@ -386,6 +390,8 @@ export class ResortRaces {
             // (a tight field: the podium is close behind the winner)
             t += (0.05 + random() * 0.55) * winner / 60;
         }
+        // (the rival of this stage of your career is in it: see rivalStory.ts)
+        placeStoryRival(field, slot.level, RIVALS);
 
         const start = { x: line[0][0], z: line[0][1], heading: Math.atan2(line[3][0] - line[0][0], line[3][1] - line[0][1]) * 180 / Math.PI };
         const venue = new pc.Entity('Race venue');
@@ -531,12 +537,13 @@ export class ResortRaces {
 
     update(dt: number) {
         const keys = this.keys;
-        this.keys = { enter: false, duel: false, close: false, restart: false };
+        this.keys = { enter: false, duel: false, grudge: false, close: false, restart: false };
         const race = this.race;
         this.fans.update(dt);
+        updateStory(dt, this.active);
 
         if (this.state === 'idle') {
-            this.updateHint(keys.enter, keys.duel);
+            this.updateHint(keys.enter, keys.duel, keys.grudge);
         } else {
             this.setHint('');
         }
@@ -614,12 +621,12 @@ export class ResortRaces {
                 } else {
                     // the split: you against the leader at this point (in a
                     // duel: against your rival)
-                    if (this.mode === 'duel' && this.rival.crashed) {
+                    if (this.mode !== 'field' && this.rival.crashed) {
                         this.flash(`${this.rival.name.toUpperCase()} IS OUT`, 'good');
                     } else {
-                        const leader = this.mode === 'duel' ? this.rival.timeAt(gate.along) : this.leaderAt(race, gate.along);
+                        const leader = this.mode !== 'field' ? this.rival.timeAt(gate.along) : this.leaderAt(race, gate.along);
                         const diff = this.time + this.penalty - leader;
-                        const who = this.mode === 'duel' ? `  VS ${this.rival.name.toUpperCase()}` : '';
+                        const who = this.mode !== 'field' ? `  VS ${this.rival.name.toUpperCase()}` : '';
                         this.flash(`${diff < 0 ? '−' : '+'}${Math.abs(diff).toFixed(2)}${who}`, diff < 0 ? 'good' : 'bad');
                     }
                 }
@@ -639,13 +646,14 @@ export class ResortRaces {
             if (this.rival.racing) this.rival.update(this.time, dt);
             if (keys.enter) return this.begin(race, 'field');
             if (keys.duel) return this.begin(race, 'duel');
+            if (keys.grudge && this.grudgeRival(race)) return this.begin(race, 'grudge');
             const far = Math.hypot(player.x - race.line[race.line.length - 1][0], player.z - race.line[race.line.length - 1][1]) > 250;
             if (keys.close || far) this.close();
         }
     }
 
     // Near a start: say so (ENTER starts the race)
-    private updateHint(enter: boolean, duel: boolean) {
+    private updateHint(enter: boolean, duel: boolean, grudge: boolean) {
         if (player.riding || player.onCarpet || player.towed >= 0 || player.gliding || player.airborne) return this.setHint('');
         let near: Race | null = null, best = START_REACH;
         for (const race of this.races) {
@@ -660,9 +668,12 @@ export class ResortRaces {
         const record = career.races[near.id];
         const best_ = record ? `   ·   YOUR BEST ${formatTime(record.best)} (${placeName(record.place)})` : '';
         const rival = this.opponent(near);
-        this.setHint(`${label}   ·   TO BEAT: ${formatTime(near.field[0].time)}${best_}\nENTER  RACE THE FIELD   ·   2  1V1 DUEL VS ${rival.name.toUpperCase()} (${rival.nation})`);
+        const story = this.grudgeRival(near);
+        const grudge_ = story ? `\n3  GRUDGE MATCH VS ${story.name.toUpperCase()}` : '';
+        this.setHint(`${label}   ·   TO BEAT: ${formatTime(near.field[0].time)}${best_}\nENTER  RACE THE FIELD   ·   2  1V1 DUEL VS ${rival.name.toUpperCase()} (${rival.nation})${grudge_}`);
         if (enter) this.begin(near, 'field');
         else if (duel) this.begin(near, 'duel');
+        else if (grudge && story) this.begin(near, 'grudge');
     }
 
     private setHint(text: string) {
@@ -682,6 +693,12 @@ export class ResortRaces {
         return above.length ? above[above.length - 1] : race.field[0];
     }
 
+    // The story rival whose own race this is (once you've met them)
+    private grudgeRival(race: Race): StoryRival | null {
+        const r = STORY.find(s => s.grudge.title === race.slot.title && s.grudge.discipline === race.slot.discipline);
+        return r && met(r) && race.field.some(f => f.name === r.short) ? r : null;
+    }
+
     private begin(race: Race, mode: Mode) {
         if (this.race && this.race !== race) this.takeDownCourse(this.race);
         this.race = race;
@@ -696,6 +713,11 @@ export class ResortRaces {
             const spread = (Math.random() + Math.random() + Math.random() - 1.5) * 2 * RIVAL_SPREAD;
             const falls = Math.random() < RIVAL_FALLS;
             this.rival.start(race, r.name, r.nation, r.time * (1 + spread), falls ? race.length * (0.25 + Math.random() * 0.6) : Infinity);
+        } else if (mode === 'grudge') {
+            // (at their own race they bring their best: no mistakes)
+            const r = this.grudgeRival(race)!;
+            const entry = race.field.find(f => f.name === r.short)!;
+            this.rival.start(race, r.short, r.nation, entry.time * 0.997, Infinity);
         } else if (this.ghost.start(race.id)) {
             this.ghostTime = this.ghost.time;
         }
@@ -717,7 +739,7 @@ export class ResortRaces {
         this.results.classList.remove('open');
         this.hud.classList.add('open');
         this.hud.innerHTML = `
-            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
+            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'grudge' ? ` · GRUDGE MATCH VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
             <div class="race-hud-clock">0:00.00</div>
             <div class="race-hud-gates"></div>
             <div class="race-hud-split"></div>
@@ -729,7 +751,11 @@ export class ResortRaces {
         if (this.state === 'idle') return;
         if (message) this.flashBig(message);
         // (out of a duel by your own mistake: they win it; quitting doesn't count)
-        if (this.mode === 'duel' && this.race && this.state === 'running' && message && message !== 'RACE ABANDONED') careerDuel(this.rival.name, this.race.id, false);
+        if (this.mode !== 'field' && this.race && this.state === 'running' && message && message !== 'RACE ABANDONED') {
+            careerDuel(this.rival.name, this.race.id, false);
+            const story = this.mode === 'grudge' ? this.grudgeRival(this.race) : null;
+            if (story) afterGrudge(story, false);
+        }
         this.rival.stop();
         this.ghost.stop();
         this.retryMode = this.mode;
@@ -805,27 +831,32 @@ export class ResortRaces {
 
         // the duel: who was faster?
         let duel = '';
-        if (this.mode === 'duel') {
+        if (this.mode !== 'field') {
             const rival = this.rival;
             const won = rival.crashed || time < rival.time;
             const firstWin = careerDuel(rival.name, race.id, won);
             const record = career.duels![rival.name];
             const gap = rival.crashed ? '' : ` ${won ? '−' : '+'}${Math.abs(time - rival.time).toFixed(2)}`;
+            const story = this.mode === 'grudge' ? this.grudgeRival(race) : null;
+            // (the grudge match: the first win settles the rivalry, and pays like winning the race)
+            const settledNow = story ? afterGrudge(story, won) : false;
             let bonus = '';
             if (won) {
-                const k = firstWin ? DUEL_PRIZE : DUEL_REPEAT;
+                const k = settledNow ? 1 : firstWin ? DUEL_PRIZE : DUEL_REPEAT;
                 const dChf = Math.round(race.slot.prize * k), dRep = Math.round(race.slot.reputation * k);
-                earn(dChf, dRep, `DUEL WON VS ${rival.name.toUpperCase()}`);
+                earn(dChf, dRep, `${story ? 'GRUDGE MATCH' : 'DUEL'} WON VS ${rival.name.toUpperCase()}`);
                 chf += dChf; rep += dRep;
-                bonus = firstWin ? ' · FIRST WIN OVER THEM HERE' : '';
+                bonus = settledNow ? ' · RIVALRY SETTLED' : firstWin ? ' · FIRST WIN OVER THEM HERE' : '';
             }
+            const what = story ? 'GRUDGE MATCH' : 'DUEL';
             duel = `
             <div class="duel-result ${won ? 'won' : 'lost'}">
-                <div class="duel-title">${won ? 'YOU WIN THE DUEL' : 'DUEL LOST'}</div>
+                <div class="duel-title">${won ? `YOU WIN THE ${what}` : `${what} LOST`}</div>
                 <div class="duel-line">${raceName()} ${formatTime(time)}  vs  ${rival.name.toUpperCase()} ${rival.crashed ? 'DID NOT FINISH' : formatTime(rival.time)}${gap}${bonus}</div>
                 <div class="duel-line">HEAD TO HEAD VS ${rival.name.toUpperCase()}: ${record.won} WON · ${record.lost} LOST</div>
             </div>`;
         }
+        if (this.mode === 'field') afterRace(board);
         // your ghost: kept if this was your best run here
         const missedAny = race.gates.some(g => g.result === 'missed');
         const ghostSaved = !missedAny && this.recorder.saveIfBest(race.id, time);
@@ -847,7 +878,7 @@ export class ResortRaces {
             <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${duel}
             <div class="race-board">${rows}</div>
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
-            <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}  ·  X CLOSE</div>`;
+            <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
         this.results.classList.add('open');
         this.hud.classList.remove('open');
     }
