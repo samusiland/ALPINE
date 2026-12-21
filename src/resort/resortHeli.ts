@@ -343,8 +343,9 @@ export class ResortHeli {
                 this.setHint('');
                 break;
             case 'starting':
-                this.setHint('THE HELICOPTER IS STARTING UP AT THE HELIPORT · H TO CANCEL');
+                this.setHint('THE HELICOPTER IS STARTING UP AT THE HELIPORT · E TO SKIP THE WAIT · H TO CANCEL');
                 if (call) { this.cancel('HELICOPTER CANCELLED'); break; }
+                if (board && this.free()) { this.arrive(); break; }
                 if (this.spin >= 0.98) {
                     this.flight = this.plan(this.position, this.pickup!);
                     this.phase = 'toPickup';
@@ -353,10 +354,11 @@ export class ResortHeli {
             case 'toPickup': {
                 if (call) { this.cancel('HELICOPTER CANCELLED'); break; }
                 if (this.walkedOff()) break;
+                if (board && this.free()) { this.arrive(); break; }
                 const f = this.flight!;
                 const seconds = (f.along[f.along.length - 1] - f.distance) / CRUISE + 8;
                 const eta = seconds > 60 ? `${Math.ceil(seconds / 60)} MIN` : `${Math.ceil(seconds)} S`;
-                this.setHint(`YOUR HELICOPTER IS ON ITS WAY · ${eta} · H TO CANCEL`);
+                this.setHint(`YOUR HELICOPTER IS ON ITS WAY · ${eta} · E TO SKIP THE WAIT · H TO CANCEL`);
                 if (this.fly(dt, 1)) {
                     this.phase = 'waiting';
                     this.waited = 0;
@@ -373,6 +375,10 @@ export class ResortHeli {
                 if (d < DOOR && this.free()) {
                     if (this.rental) this.setHint(`YOUR RENTED HELICOPTER · ${formatChf(this.price)} + ${formatChf(RENT_PER_MINUTE)} A MINUTE · PRESS E TO GET IN · H TO CANCEL`);
                     else this.setHint(`HELICOPTER TO ${this.drop!.name.toUpperCase()} · ${formatChf(this.price)} · PRESS E TO GET IN · H TO CANCEL`);
+                    if (board) this.getIn();
+                } else if (this.free()) {
+                    // (no need to walk over: E gets you in from here)
+                    this.setHint(`YOUR HELICOPTER IS WAITING ${Math.round(d)} M AWAY · E TO GET IN NOW · H TO CANCEL`);
                     if (board) this.getIn();
                 } else {
                     this.setHint(`YOUR HELICOPTER IS WAITING ${Math.round(d)} M AWAY · H TO CANCEL`);
@@ -449,6 +455,23 @@ export class ResortHeli {
             this.guide -= dt;
             if (this.guide <= 0) this.setHint('');
         }
+    }
+
+    // E while it starts up or flies over: it's there now, landed at the
+    // pickup with its rotor turning, nose towards you
+    private arrive() {
+        const p = this.pickup!;
+        this.flight = null;
+        this.position.set(p.x, p.y, p.z);
+        this.heading = Math.atan2(player.x - p.x, player.z - p.z) * 180 / Math.PI;
+        this.pitch = 0;
+        this.roll = 0;
+        this.lastSpeed = 0;
+        this.spin = 1;
+        this.place();
+        this.phase = 'waiting';
+        this.waited = 0;
+        showTrick('YOUR HELICOPTER HAS LANDED', 2);
     }
 
     private setHint(text: string) {
