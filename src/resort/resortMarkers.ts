@@ -21,6 +21,7 @@ import { halfAt, type ResortGround, type PisteShape } from './resortGround.ts';
 
 const SPACING = 40;             // metres between poles along a piste
 const OUTSIDE = 1.5;            // metres outside the piste edge
+const SLED_OUTSIDE = 3.5;       // ...a sled run's: past its snow walls (resortGround.ts)
 const POLE_HEIGHT = 2.0;
 const POLE_RADIUS = 0.028;
 const ORANGE_TOP = 0.3;         // metres of orange at the top (right side)
@@ -170,7 +171,7 @@ export class PisteMarkers {
             // facing downhill along the piste, your right is (-dirZ, dirX)
             const dirX = ((bx - ax) / length) * downwards, dirZ = ((bz - az) / length) * downwards;
             const rightX = -dirZ, rightZ = dirX;
-            const offset = halfAt(shape, segment, Math.max(0, Math.min(1, t))) + OUTSIDE;
+            const offset = halfAt(shape, segment, Math.max(0, Math.min(1, t))) + (shape.piste.difficulty === 'sled' ? SLED_OUTSIDE : OUTSIDE);
             add(x + rightX * offset, z + rightZ * offset, color, true);
             add(x - rightX * offset, z - rightZ * offset, color, false);
         }

@@ -57,6 +57,8 @@ const RACK_ALONG = 40;              // metres down the run to the rack (clear of
 const RACK_SIDE = 4.5;              // ...and to the side of the track
 const RACK_REACH = 10;              // how close to the rack to take a sled
 const RETURN_REACH = 30;            // ...and to the bottom's rack to give it back
+const OFF_TRACK = SLED_HALF + 1.5;  // further than this from the line: off the track
+const STUCK_TIME = 1.5;             // seconds pushing (W) and not moving, off the track, before you drag the sled back
 
 // The sleds' wood and steel
 const ASH: RGB = [178, 128, 74];
@@ -169,6 +171,8 @@ export class SledRuns {
     private hint = '';
     private wasPressed = false;
     private onRun: PlacedRun | null = null;
+    private wasCrashed = false;
+    private stuckSince = 0;            // when you started pushing without moving (0 = you aren't)
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -292,6 +296,25 @@ export class SledRuns {
             // (the sled stays flat on the snow while you lean into the turn)
             this.sled.setLocalEulerAngles(0, 0, -player.carvingLean);
             const run = this.onRun;
+            // Crashed off the track (into a pole, over the wall), or stuck
+            // in the deep snow beside it: you get up and drag the sled
+            // back onto the track, facing down the run
+            const crashed = player.crashTimer > 0;
+            const crashEnded = this.wasCrashed && !crashed;
+            this.wasCrashed = crashed;
+            const now = performance.now() / 1000;
+            const pushing = !crashed && !player.airborne && player.tucking && player.speed < 0.4;
+            if (!pushing) this.stuckSince = 0;
+            else if (!this.stuckSince) this.stuckSince = now;
+            const stuck = this.stuckSince > 0 && now - this.stuckSince > STUCK_TIME;
+            if (run && (crashEnded || stuck)) {
+                const near = this.nearest(run);
+                if (near.distance > OFF_TRACK && near.along < run.along[run.along.length - 1] - RETURN_REACH) {
+                    this.backOnTrack(run, near.along);
+                    return;
+                }
+                this.stuckSince = 0;
+            }
             const atBottom = run ? Math.hypot(player.x - run.back.x, player.z - run.back.z) < RETURN_REACH : false;
             const stopped = player.speed < 1 && !player.airborne;
             if (pressed) {
@@ -325,6 +348,34 @@ export class SledRuns {
             input.board = false;
             this.takeSled(best);
         }
+    }
+
+    // The nearest point of a run's line: how far down it, how far away
+    private nearest(run: PlacedRun): { along: number; distance: number } {
+        let best = Infinity, along = 0;
+        for (let i = 1; i < run.line.length; i++) {
+            const [ax, az] = run.line[i - 1], [bx, bz] = run.line[i];
+            const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+            const t = Math.max(0, Math.min(1, ((player.x - ax) * dx + (player.z - az) * dz) / l2));
+            const d = Math.hypot(player.x - ax - dx * t, player.z - az - dz * t);
+            if (d < best) { best = d; along = run.along[i - 1] + t * Math.sqrt(l2); }
+        }
+        return { along, distance: best };
+    }
+
+    // On the track again (where you left it), sitting on the sled facing down the run
+    private backOnTrack(run: PlacedRun, along: number) {
+        const on = this.beside(run.line, run.along, along, 0);
+        player.x = on.onX;
+        player.z = on.onZ;
+        player.y = this.ground.surfaceHeight(on.onX, on.onZ);
+        player.heading = on.heading;
+        player.speed = 0;
+        player.crashTimer = 0;
+        player.carvingLean = 0;
+        this.stuckSince = 0;
+        this.wasCrashed = false;
+        showTrick('BACK ON THE TRACK', 1.6);
     }
 
     // Sit down on a sled on the track by the rack, facing down the run

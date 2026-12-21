@@ -1345,6 +1345,16 @@ export class ResortLifts {
     }
 
     // How wide a gondola or cable car station building is
+    // Where you step out of a cable car or gondola's top station (as getOff
+    // puts you), and the line's direction there; null if there's no such lift
+    topExit(name: RegExp): { x: number; z: number; dirX: number; dirZ: number; rightX: number; rightZ: number; wall: number } | null {
+        const line = this.lines.find(l => l.spec.enclosed && name.test(l.name));
+        if (!line) return null;
+        const wall = this.stationWidth(line) / 2;
+        const p = line.at(line.length - line.loadAt, wall + 3);
+        return { x: p.x, z: p.z, dirX: line.dirX, dirZ: line.dirZ, rightX: line.rightX, rightZ: line.rightZ, wall };
+    }
+
     private stationWidth(line: LiftLine): number {
         return line.gauge + (line.kind === 'tram' ? 11 : 7);
     }

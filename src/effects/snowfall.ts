@@ -134,7 +134,7 @@ export function createSnowfall() {
 
 export function setSnowfall(newLook: SnowfallLook) {
     look = newLook;
-    if (entity) entity.enabled = look.flakes > 0;
+    if (entity) entity.enabled = look.flakes > 0 && !hidden;
 }
 
 // Wraps a number into the range [-half, half)
@@ -146,8 +146,15 @@ function wrap(value: number, half: number): number {
 const right = new pc.Vec3();
 const up = new pc.Vec3();
 
+// Under cover (the Glacier Palace, under the ice): no snow falls there
+let hidden = false;
+export function setSnowfallHidden(hide: boolean) {
+    hidden = hide;
+    if (entity) entity.enabled = !hide && look.flakes > 0;
+}
+
 function updateSnowfall(dt: number) {
-    if (look.flakes <= 0 || !entity) return;
+    if (look.flakes <= 0 || !entity || hidden) return;
     dt = Math.min(dt, 0.1);
     time += dt;
 

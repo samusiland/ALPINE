@@ -32,6 +32,7 @@ import { ResortHeli } from './resortHeli.ts';
 import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
 import { SledRuns, addSledPistes } from './sledRuns.ts';
+import { GlacierPalace } from './glacierPalace.ts';
 import { Crevasses } from './crevasses.ts';
 import { ResortSkiJump } from './skiJump.ts';
 import { NightSky } from './nightSky.ts';
@@ -95,6 +96,7 @@ export function createResortWorld(slug: string): World {
     let avalanche: ResortAvalanche;
     let parks: ResortParks;
     let sledRuns: SledRuns;
+    let palace: GlacierPalace;
     let crevasses: Crevasses;
     let skiJump: ResortSkiJump | null = null;
     let nightSky: NightSky;
@@ -272,6 +274,8 @@ export function createResortWorld(slug: string): World {
             jobs.setAvalanche(rescue, avalanche);
             map.setJob(() => rescue.mapTarget() ?? jobs.mapTarget() ?? encounters.mapTarget() ?? heli.mapTarget());
             restaurants = new ResortRestaurants(ground, village.places);
+            // the ice cave under the glacier at Klein Matterhorn
+            palace = new GlacierPalace(ground, lifts);
             // (their terraces, busy at lunchtime)
             terraces = new Terraces(ground, restaurants.list, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z));
             // (tandem flights take off from the high stations and land by the village)
@@ -378,6 +382,7 @@ export function createResortWorld(slug: string): World {
             tours.update(races.active);
             border.update(dt);
             properties.update(dt, races.active);
+            palace.update(dt, races.active);
             people.update(dt, cameraEntity.getPosition());
             // (your taxi first: it tells the traffic where your taxi goes)
             taxis.update(dt, races.active);
@@ -395,7 +400,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

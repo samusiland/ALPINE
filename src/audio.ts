@@ -641,11 +641,13 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     weatherHowl += (WEATHER_HOWL[settings.weather] - weatherHowl) * settle;
     const exposed = clamp((player.y - 1500) / 1500, 0.35, 1.4);
     const stillNight = settings.weather === 'clear' && sunAt(clockMinutes()).elevation < -4 ? 0.45 : 1;
-    const wind = weatherWind * exposed * stillNight;
+    // (indoors, or down under the glacier, the wind is only a murmur)
+    const sheltered = player.indoors ? 0.08 : 1;
+    const wind = weatherWind * exposed * stillNight * sheltered;
     const blizzard = 1 + clamp((weatherHowl - 0.025) / 0.1, 0, 1);
     glideTo(ambientLeft.gain.gain, wind * (0.4 + gusts[1]), 0.4);
     glideTo(ambientRight.gain.gain, wind * (0.4 + gusts[2]), 0.4);
-    glideTo(howl.gain.gain, weatherHowl * exposed * (0.15 + 1.1 * gusts[0] * gusts[2]), 0.5);
+    glideTo(howl.gain.gain, weatherHowl * exposed * sheltered * (0.15 + 1.1 * gusts[0] * gusts[2]), 0.5);
     glideTo(howl.filter.frequency, 300 + 550 * gusts[0] + 150 * gusts[2], 0.6);
     glideTo(howl.pan.pan, (gusts[1] - gusts[2]) * 0.8, 0.6);
     glideTo(ambientLeft.filter.frequency, 220 + 450 * gusts[1] * blizzard, 0.4);
