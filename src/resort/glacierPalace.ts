@@ -12,6 +12,8 @@ import { setSnowfallHidden } from '../effects/snowfall';
 import type { ResortGround } from './resortGround.ts';
 import type { ResortLifts } from './resortLifts.ts';
 import { buildSurface, noise, smin, type SurfaceData } from './surfaceNets.ts';
+import { carveSculptures, matterhornRelief } from './iceSculptures.ts';
+import { toLocal } from './geo.ts';
 
 // --------------------------------------------------
 // THE GLACIER PALACE
@@ -63,10 +65,11 @@ const TUBE_MIDDLE = 1.1, TUBE_TALL = 1.15;          // (a tunnel's arch: its mid
 
 // The sculptures: where, what, and how far you keep from them
 const SCULPTURES = [
-    { x: 0, z: 32, name: 'THE MATTERHORN', radius: 1.6 },
-    { x: -22.5, z: 46.5, name: 'AN IBEX', radius: 1.2 },
-    { x: 25.5, z: 35.5, name: 'A GOLDEN EAGLE', radius: 1.2 },
-    { x: 2, z: 58.5, name: 'TWO MARMOTS', radius: 1.1 }
+    // (facing: radians, 0 = +x; each turned to the way you come at it)
+    { x: 0, z: 32, name: 'THE MATTERHORN', radius: 1.9, facing: Math.atan2(-3.8, -2.4) },
+    { x: -22.5, z: 46.5, name: 'AN IBEX', radius: 1.2, facing: 0 },
+    { x: 25.5, z: 35.5, name: 'A GOLDEN EAGLE', radius: 1.2, facing: -Math.PI / 2 },
+    { x: 2, z: 58.5, name: 'TWO MARMOTS', radius: 1.1, facing: -Math.PI / 2 }
 ];
 
 // The lamps set in the floor along the walls (and under the sculptures)
@@ -183,93 +186,7 @@ function buildCave(): SurfaceData {
         (x, y, z, nx, ny, nz) => iceColour(x, y, z, nx, ny, nz));
 }
 
-// ---------- the sculptures (clear ice, on blocks of ice) ----------
-function buildSculptures(m: MeshBuilder) {
-    const ICE: RGB = [220, 235, 250];
-    const plinth = (x: number, z: number, w: number, d: number, h: number) => m.addRoundedBox([x, h / 2, z], [w, h, d], 0.06, ICE);
-
-    // The Matterhorn: four ridges, its summit leaning east with the famous hook
-    {
-        const [x, z] = [SCULPTURES[0].x, SCULPTURES[0].z];
-        plinth(x, z, 2.4, 2.4, 0.55);
-        // (the north face steep, the east face's ridge leaning in, the
-        // summit pushed east and hooked back over the top)
-        const rings = [];
-        for (let k = 0; k <= 10; k++) {
-            const t = k / 10;
-            const w = 1.05 * (1 - t) ** 1.1 + 0.02;
-            const lean = 0.42 * t ** 1.6 - (t > 0.82 ? 0.25 * (t - 0.82) / 0.18 : 0);
-            rings.push({ x: x + lean, y: 0.55 + 2.4 * t, z: z + 0.12 * t, w: w * (t > 0.82 ? 1.25 : 1), d: w * 0.82 });
-        }
-        m.addLoft(rings, { axis: 'y', sides: 4, steps: 1, power: 1, color: () => ICE });
-        // the Hörnli ridge's shoulder and the Zmutt nose
-        m.addEllipsoid([x - 0.35, 1.25, z + 0.3], [0.32, 0.25, 0.28], { sides: 6, stacks: 4, color: ICE });
-        m.addEllipsoid([x + 0.4, 1.0, z - 0.35], [0.3, 0.22, 0.26], { sides: 6, stacks: 4, color: ICE });
-    }
-
-    // An ibex: a stocky body, a short neck, the great ridged horns sweeping back
-    {
-        const [x, z] = [SCULPTURES[1].x, SCULPTURES[1].z];
-        plinth(x, z, 1.7, 0.9, 0.45);
-        const y = 0.45;
-        m.addEllipsoid([x, y + 0.82, z], [0.58, 0.3, 0.27], { sides: 12, stacks: 8, color: ICE });
-        for (const [lx, lz] of [[0.38, 0.13], [0.38, -0.13], [-0.36, 0.13], [-0.36, -0.13]]) {
-            m.addTube([[x + lx, y + 0.75, z + lz], [x + lx * 1.02, y + 0.4, z + lz], [x + lx, y + 0.02, z + lz]], 0.055, 6, ICE);
-        }
-        m.addTube([[x + 0.45, y + 0.95, z], [x + 0.62, y + 1.18, z], [x + 0.72, y + 1.3, z]], 0.13, 8, ICE);
-        m.addEllipsoid([x + 0.82, y + 1.3, z], [0.17, 0.11, 0.09], { sides: 8, stacks: 6, color: ICE });
-        m.addTube([[x + 0.8, y + 1.17, z], [x + 0.86, y + 1.1, z]], 0.05, 6, ICE);         // the beard
-        for (const side of [1, -1]) {
-            const horn: Vec3Tuple[] = [];
-            for (let k = 0; k <= 8; k++) {
-                const a = k / 8 * 2.3;
-                horn.push([x + 0.74 - 0.42 * Math.sin(a), y + 1.38 + 0.38 * Math.sin(a * 0.75) - 0.12 * (k / 8) ** 2, z + side * (0.05 + 0.05 * k / 8)]);
-            }
-            m.addTube(horn.slice(0, 5), 0.045, 6, ICE);
-            m.addTube(horn.slice(4), 0.032, 6, ICE);
-        }
-        m.addTube([[x - 0.56, y + 0.9, z], [x - 0.66, y + 0.96, z]], 0.04, 5, ICE);        // the tail
-    }
-
-    // A golden eagle landing: wings up and spread, talons forward
-    {
-        const [x, z] = [SCULPTURES[2].x, SCULPTURES[2].z];
-        plinth(x, z, 1.1, 1.1, 0.7);
-        const y = 0.7;
-        m.addEllipsoid([x, y + 0.55, z], [0.17, 0.34, 0.2], { sides: 10, stacks: 8, color: ICE });
-        m.addEllipsoid([x, y + 0.98, z + 0.05], [0.1, 0.11, 0.11], { sides: 8, stacks: 6, color: ICE });
-        m.addTube([[x, y + 0.98, z + 0.14], [x, y + 0.94, z + 0.24], [x, y + 0.88, z + 0.26]], 0.03, 5, ICE);   // the hooked beak
-        for (const side of [1, -1]) {
-            // each wing: a curved feathered blade, out and up
-            const span: Vec3Tuple[] = [];
-            for (let k = 0; k <= 6; k++) {
-                const t = k / 6;
-                span.push([x + side * (0.12 + 0.95 * t), y + 0.78 + 0.55 * t - 0.25 * t * t, z - 0.05 - 0.1 * t]);
-            }
-            for (let f = 0; f < 5; f++) {
-                const drop = f * 0.07;
-                m.addTube(span.slice(0, 7 - Math.floor(f / 2)).map(([px, py, pz]) => [px, py - drop - 0.02 * f, pz - 0.05 * f] as Vec3Tuple), 0.05 - f * 0.006, 6, ICE);
-            }
-            m.addTube([[x + side * 0.08, y + 0.25, z + 0.05], [x + side * 0.1, y + 0.08, z + 0.16]], 0.04, 6, ICE);   // the legs
-        }
-        m.addEllipsoid([x, y + 0.24, z - 0.2], [0.14, 0.05, 0.2], { sides: 8, stacks: 4, color: ICE });            // the tail fan
-    }
-
-    // Two marmots on a rock, one up on its hind legs keeping watch
-    {
-        const [x, z] = [SCULPTURES[3].x, SCULPTURES[3].z];
-        m.addEllipsoid([x, 0.25, z], [0.9, 0.38, 0.7], { sides: 10, stacks: 6, color: ICE });
-        // the lookout
-        m.addEllipsoid([x - 0.25, 0.85, z], [0.17, 0.3, 0.15], { sides: 10, stacks: 8, color: ICE });
-        m.addEllipsoid([x - 0.25, 1.22, z + 0.03], [0.11, 0.1, 0.11], { sides: 8, stacks: 6, color: ICE });
-        m.addTube([[x - 0.32, 0.96, z + 0.12], [x - 0.34, 0.86, z + 0.18]], 0.035, 5, ICE);
-        m.addTube([[x - 0.18, 0.96, z + 0.12], [x - 0.16, 0.86, z + 0.18]], 0.035, 5, ICE);
-        // the other, on all fours, nose down
-        m.addEllipsoid([x + 0.35, 0.72, z + 0.1], [0.3, 0.15, 0.15], { sides: 10, stacks: 6, color: ICE });
-        m.addEllipsoid([x + 0.66, 0.7, z + 0.12], [0.1, 0.09, 0.09], { sides: 8, stacks: 6, color: ICE });
-        m.addTube([[x + 0.06, 0.74, z + 0.1], [x - 0.08, 0.7, z + 0.1]], 0.04, 5, ICE);
-    }
-}
+// ---------- the sculptures: carved ice (iceSculptures.ts) ----------
 
 // ---------- the portal outside: a door in the station's wall, a sign ----------
 function signTexture(): pc.Texture {
@@ -413,14 +330,18 @@ export class GlacierPalace {
         mesh.setColors32(new Uint8Array(data.colors));
         mesh.setIndices(new Uint32Array(data.indices));
         mesh.update();
-        const sculptures = new MeshBuilder();
-        buildSculptures(sculptures);
-        // (the sculptures lit by the same lamps)
-        const s = sculptures.arrays;
-        for (let i = 0; i < s.positions.length / 3; i++) {
-            const c = iceColour(s.positions[i * 3], s.positions[i * 3 + 1], s.positions[i * 3 + 2], s.normals[i * 3], s.normals[i * 3 + 1], s.normals[i * 3 + 2], true);
-            s.colors[i * 4] = c[0]; s.colors[i * 4 + 1] = c[1]; s.colors[i * 4 + 2] = c[2];
-        }
+        // the sculptures, lit by the same lamps
+        // (the Matterhorn's statue: the real mountain, seen from Zermatt)
+        const origin = this.ground.resort.origin;
+        const [sx, sz] = toLocal(origin, 7.6586, 45.9763), [zx, zz] = toLocal(origin, 7.7486, 46.0207);
+        const mountain = matterhornRelief((x, z) => this.ground.landHeight(x, z), { x: sx, z: sz }, { x: zx, z: zz });
+        const carved = carveSculptures(SCULPTURES, (x, y, z, nx, ny, nz) => iceColour(x, y, z, nx, ny, nz, true), mountain);
+        const sculptures = new pc.Mesh(app.graphicsDevice);
+        sculptures.setPositions(new Float32Array(carved.positions));
+        sculptures.setNormals(new Float32Array(carved.normals));
+        sculptures.setColors32(new Uint8Array(carved.colors));
+        sculptures.setIndices(new Uint32Array(carved.indices));
+        sculptures.update();
         // the door at the end of the entrance tunnel (the way back up)
         const door = new MeshBuilder();
         for (let k = 0; k < 4; k++) door.addBeam([-0.39 + k * 0.26, 0, -0.95], [-0.39 + k * 0.26, 2.1, -0.95], 0.13, k % 2 ? DOOR : [104, 72, 44], 4);
@@ -434,7 +355,7 @@ export class GlacierPalace {
         cave.addComponent('render', {
             meshInstances: [
                 new pc.MeshInstance(mesh, this.iceMaterial),
-                new pc.MeshInstance(sculptures.toMesh(app.graphicsDevice), this.iceMaterial),
+                new pc.MeshInstance(sculptures, this.iceMaterial),
                 new pc.MeshInstance(door.toMesh(app.graphicsDevice), this.iceMaterial)
             ],
             castShadows: false, receiveShadows: false
@@ -453,7 +374,7 @@ export class GlacierPalace {
             app.root.addChild(l);
             this.lights.push(l);
         }
-        console.log(`ALPINE: Glacier Palace built in ${Math.round(performance.now() - started)} ms (${data.positions.length / 3} points)`);
+        console.log(`ALPINE: Glacier Palace built in ${Math.round(performance.now() - started)} ms (${data.positions.length / 3} points, sculptures ${carved.positions.length / 3})`);
     }
 
     private goIn() {

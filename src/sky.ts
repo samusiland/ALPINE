@@ -114,18 +114,7 @@ function skyRadiance(dx: number, dy: number, dz: number, sunDir: pc.Vec3, withSu
         r += 60 * glowColor[0]; g += 56 * glowColor[1]; b += 48 * glowColor[2];
     }
 
-    // Stars: tiny points scattered over the sky, fading towards the haze
-    // at the horizon (only in the background)
-    if (withSunDisc && look.stars && dy > 0.04) {
-        const cx = Math.floor(dx * 300), cy = Math.floor(dy * 300), cz = Math.floor(dz * 300);
-        const hash = Math.sin(cx * 127.1 + cy * 311.7 + cz * 74.7) * 43758.5453;
-        const h = hash - Math.floor(hash);
-        if (h > 0.998) {
-            const bright = (h - 0.998) / 0.002;
-            const star = look.stars * (0.05 + bright * bright * bright * 0.8) * smooth((dy - 0.04) / 0.25) * (1 - look.overcast) * (1 - look.clouds * 0.7);
-            r += star * 0.9; g += star * 0.95; b += star;
-        }
-    }
+    // (the stars: real ones, drawn sharp over the sky: resort/starField.ts)
 
     // Clouds: noise painted onto a flat layer high above. Seen towards
     // the horizon the layer is far away, so clouds get smaller and fade

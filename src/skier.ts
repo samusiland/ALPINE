@@ -838,7 +838,8 @@ function updateCrash(dt: number): { roll: number; spin: number } {
         const h = player.heading * Math.PI / 180;
         const uphillLeft = slopeAlong(player.x, player.z, Math.cos(h), -Math.sin(h)) > 0;
         crashSide = Math.abs(player.carvingLean) > 8 ? Math.sign(player.carvingLean) : uphillLeft ? -1 : 1;
-        crashSpinRate = (Math.random() < 0.5 ? -1 : 1) * Math.min(160, player.speed * 14);
+        // (sliding on your side you turn a little, not spin round)
+        crashSpinRate = (Math.random() < 0.5 ? -1 : 1) * Math.min(45, player.speed * 3);
     }
     crashWas = player.crashTimer;
     if (player.crashTimer <= 0) {
@@ -852,7 +853,7 @@ function updateCrash(dt: number): { roll: number; spin: number } {
     const bounce = sinceHit > 0 && sinceHit < 0.35 ? Math.sin(sinceHit / 0.35 * Math.PI) * 9 * Math.exp(-sinceHit * 4) : 0;
     // turning round on the snow while still sliding, slowing with you
     if (c.phase !== 'up') {
-        crashSpinRate *= Math.exp(-2.5 * dt);
+        crashSpinRate *= Math.exp(-3.5 * dt);
         crashSpin += crashSpinRate * Math.min(1, player.speed / 4) * dt * c.down;
     } else {
         crashSpin = approach(crashSpin, 0, 3, dt);

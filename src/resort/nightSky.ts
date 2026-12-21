@@ -4,6 +4,7 @@ import { moonAt, moonDirection, sunDirection, clockMinutes, clockTotal } from '.
 import { weatherAt } from '../weatherCycle';
 import { player } from '../player';
 import { canvasTexture } from '../liftTextures';
+import { StarField } from './starField.ts';
 
 // --------------------------------------------------
 // THE NIGHT
@@ -12,6 +13,7 @@ import { canvasTexture } from '../liftTextures';
 //              mountains, and its phase (lit on the side towards the
 //              sun, a faint glow of earthshine on the dark side). Pale
 //              by day, bright at night, hidden by cloud.
+//   THE STARS  thousands, and the Milky Way (starField.ts)
 //   HEADLAMP   after dark a lamp on your helmet lights the snow ahead
 //              (as for skiing or touring by night)
 // --------------------------------------------------
@@ -39,6 +41,8 @@ export class NightSky {
     private readonly z = new pc.Vec3();
     private readonly toSun = new pc.Vec3();
     private readonly position = new pc.Vec3();
+    private readonly stars = new StarField();
+    private lastUpdate = performance.now();
 
     constructor() {
         this.canvas.width = this.canvas.height = TEXTURE;
@@ -136,9 +140,13 @@ export class NightSky {
     }
 
     update(night: number, cameraPosition: pc.Vec3) {
+        const now = performance.now(), dt = Math.min(0.1, (now - this.lastUpdate) / 1000);
+        this.lastUpdate = now;
         // ----- the moon -----
         const m = moonAt(clockTotal());
         const cloudy = weatherAt() !== 'clear';
+        // ----- the stars -----
+        this.stars.update(dt, night, cloudy ? 0 : 1, player.indoors, cameraPosition);
         const visible = m.elevation > -1.5 && !cloudy;
         this.moon.enabled = this.halo.enabled = visible;
         if (visible) {

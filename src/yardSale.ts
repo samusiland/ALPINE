@@ -11,8 +11,9 @@ import { burst, thump } from './audio';
 // --------------------------------------------------
 // YARD SALE
 //
-// A big crash (fast, or a long drop): you cartwheel down the slope and
-// your skis and poles come off, sliding down with you and coming to rest
+// A big crash (fast, or a long drop): you go down hard and slide a long
+// way on your side (no cartwheels: real skiers fall, they don't spin),
+// and your skis and poles come off, sliding down with you and coming to rest
 // close by (now and then a ski sticks up out of the snow). You get up on
 // foot, and F clicks you back into them.
 // --------------------------------------------------
@@ -42,7 +43,7 @@ let blocked: () => boolean = () => false;
 let lastCrash = 0;
 let lastSpeed = 0;
 let lastFall = 0;
-let tumbleLeft = 0;             // seconds of cartwheeling left
+let tumbleLeft = 0;             // seconds held down, sliding
 let tumbleRate = 0;             // degrees a second
 let roll = 0;
 let wasScattered = false;
@@ -105,7 +106,7 @@ function start() {
     wasScattered = true;
     scatterGear(true);
     tumbleLeft = Math.min(1.8, 0.5 + lastSpeed / 22);
-    tumbleRate = 480 + lastSpeed * 12;
+    tumbleRate = 0;                     // (held down sliding: no cartwheel)
     roll = 0;
     showTrick('YARD SALE!', 2.2);
     burst({ volume: 0.5, seconds: 0.6, frequency: 900, brown: true });
@@ -211,7 +212,7 @@ export function updateYardSale(dt: number) {
 
     if (!player.gearScattered) return;
 
-    // cartwheeling down the slope, then rolling out flat on the snow
+    // held down on the snow while you slide (and any old roll settles out)
     if (tumbleLeft > 0) {
         tumbleLeft -= dt;
         roll += tumbleRate * dt;

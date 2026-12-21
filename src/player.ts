@@ -56,7 +56,10 @@ const PUSH_ACCELERATION = 3.0;    // skating/poling push at low speed (W)
 const PUSH_MAX_SPEED = 6;         // pushing only helps below this speed
 const SNOWPLOUGH_BRAKE = 3.5;     // S on its own
 const HOCKEY_STOP_BRAKE = 9.0;    // S + turn
-const CRASH_BRAKE = 5.0;          // sliding on your side after a crash
+const CRASH_BRAKE = 6.5;          // sliding on your side after a crash (a body drags more than skis)
+const GETTING_UP = 0.95;          // the last seconds of a crash: getting up (skier.ts GET_UP_TIME)...
+const UP_BELOW = 2.5;             // ...which waits till you've slid to (nearly) a stop, m/s
+const DOWN_LONGEST = 3;           // ...but never more than this many seconds longer
 const CARVE_SPEED_LOSS = 0.03;    // skidding across the hill scrubs off speed
 const CARVE_PUMP = 0.5;           // m/s² gained while carving a clean turn
 const CARVE_LINK_BOOST = 1.0;     // m/s burst for linking one carve into the next
@@ -83,6 +86,9 @@ const MAX_HEADING = 90;           // degrees left/right of straight downhill
 const SPIN_RATE = 360;            // degrees per second while spinning in the air
 const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spin speed
 const FLIP_RATE = 380;            // degrees per second while flipping (W/S in the air)
+const ROTATION_COMMIT = 0.2;      // seconds after takeoff the way you spin/flip can still be chosen
+const ROTATION_OPEN = 1.2;        // how fast a rotation slows, keys let go (opening up)...
+const ROTATION_CHECK = 2.6;       // ...and checking it with the other key
 const AIR_SETTLE_MIN = 90;        // deg/s: slowest the skier straightens out after letting go of A/D or W/S
 const SKIER_RADIUS = 0.35;        // for bumping into trees
 
@@ -755,6 +761,8 @@ function bail(message: string) {
     player.sliding = -1;
 }
 
+let heldDown = 0;                 // seconds a crash has been held down, still sliding
+
 // While sliding: gravity along the feature, a little friction
 function slideStep(dt: number) {
     const feature = parkFeatures[player.sliding];
@@ -831,6 +839,61 @@ function updateCarveLink(dt: number, direction: number) {
 
 // Turns an in-air rotation towards the nearest landable angle (a whole
 // multiple of `unit` degrees): fast when far off, gentle near the end
+// One rotation in the air (the spin, or the flip): how fast it turns,
+// which way (fixed once you've committed), whether it has stopped
+class AirRotation {
+    private rate = 0;                 // degrees a second (+ or -)
+    private done = false;             // stopped in the air: no new rotation till you land
+    private readonly unit: number;    // degrees it settles on (a half turn, a whole flip)
+    private readonly slowest: number; // degrees a second it never slows below, carrying round
+    constructor(unit: number, slowest: number) {
+        this.unit = unit;
+        this.slowest = slowest;
+    }
+
+    reset() {
+        this.rate = 0;
+        this.done = false;
+    }
+
+    step(angle: number, input: number, full: number, airTime: number, dt: number): number {
+        const choosing = airTime < ROTATION_COMMIT;
+        const way = Math.sign(this.rate);
+        if (choosing) {
+            // (just off the lip: the rotation is still being set up, either way)
+            if (input !== 0) {
+                this.rate = input * full;
+                return angle + this.rate * dt;
+            }
+            this.rate = 0;
+            return settleRotation(angle, this.unit, full || 1, dt);
+        }
+        if (this.done || way === 0) {
+            this.done = this.done || way === 0;
+            return settleRotation(angle, this.unit, Math.max(full, 1), dt);
+        }
+        if (input === way) {
+            // still pulling it round: full speed
+            this.rate = way * Math.max(Math.abs(this.rate), full);
+            return angle + this.rate * dt;
+        }
+        // let go (or checking it the other way): opening up slows the
+        // rotation, but it carries on round to the next half turn / flip
+        const slowing = input === -way ? ROTATION_CHECK : ROTATION_OPEN;
+        const speed = Math.max(this.slowest, Math.abs(this.rate) * Math.exp(-slowing * dt));
+        this.rate = way * speed;
+        const next = way > 0 ? Math.ceil(angle / this.unit - 1e-6) * this.unit : Math.floor(angle / this.unit + 1e-6) * this.unit;
+        const left = next - angle;
+        if (Math.abs(left) <= speed * dt) {
+            this.rate = 0;
+            this.done = true;
+            return next;
+        }
+        return angle + this.rate * dt;
+    }
+}
+const spin = { yaw: new AirRotation(180, 150), flip: new AirRotation(360, 170), reset() { this.yaw.reset(); this.flip.reset(); } };
+
 function settleRotation(angle: number, unit: number, maxRate: number, dt: number): number {
     const target = Math.round(angle / unit) * unit;
     const error = target - angle;
@@ -1002,22 +1065,13 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         player.carveDirection = 0;   // a jump breaks the chain of linked turns
 
         if (!crashed && !player.sledding) {
+            // Real rotation: what you set going as you leave the snow keeps
+            // going (angular momentum). You can pull in to keep it fast or
+            // open up to slow it, but never turn it back the other way.
+            if (player.airTime <= dt) spin.reset();
             const windup = Math.min(1, player.airTime / SPIN_WINDUP);
-            if (steering !== 0) {
-                player.airRotation += steering * SPIN_RATE * windup * dt;
-            } else {
-                // Keys let go: settle to the nearest half turn (forwards or switch)
-                player.airRotation = settleRotation(player.airRotation, 180, SPIN_RATE, dt);
-            }
-
-            // W / S flip forwards or backwards
-            if (player.flipInput !== 0) {
-                player.flipRotation += player.flipInput * FLIP_RATE * windup * dt;
-            } else {
-                // Keys let go: settle to the nearest whole flip, so the
-                // skier levels out flat
-                player.flipRotation = settleRotation(player.flipRotation, 360, FLIP_RATE, dt);
-            }
+            player.airRotation = spin.yaw.step(player.airRotation, steering, SPIN_RATE * windup, player.airTime, dt);
+            player.flipRotation = spin.flip.step(player.flipRotation, player.flipInput, FLIP_RATE * windup, player.airTime, dt);
 
             // SHIFT grabs the skis
             if (player.grabbing) player.grabTime += dt;
@@ -1386,7 +1440,15 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         pullWarned = false;
     }
 
-    player.crashTimer = Math.max(0, player.crashTimer - dt);
+    // (still sliding on the snow: you stay down till you've stopped; nobody
+    // stands up at 50 km/h)
+    if (player.crashTimer > 0 && player.crashTimer - dt < GETTING_UP && player.crashTimer >= GETTING_UP
+        && player.speed > UP_BELOW && heldDown < DOWN_LONGEST && !player.sledding) {
+        heldDown += dt;
+    } else {
+        player.crashTimer = Math.max(0, player.crashTimer - dt);
+        if (player.crashTimer <= 0) heldDown = 0;
+    }
     player.landingCompression = Math.max(0, player.landingCompression - dt * 0.8);
 
     return frame;

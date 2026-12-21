@@ -123,3 +123,18 @@ export function moonDirection(at = total): [number, number, number] {
     const e = elevation * Math.PI / 180, a = azimuth * Math.PI / 180;
     return [Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)];
 }
+
+// Where a star is (right ascension, declination, in degrees) at this
+// time, in the game's axes (x east, y up, z south): the sky turning
+// round the pole above Zermatt, as for the moon above
+export function starDirection(ra: number, dec: number, at = total): [number, number, number] {
+    const rad = Math.PI / 180;
+    const now = new Date();
+    const midnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const d = (midnight + (at - CET * 60) * 60000 - Date.UTC(2000, 0, 1, 12)) / 86400000;
+    const hourAngle = (280.16 + 360.9856235 * d + LONGITUDE - ra) * rad;
+    const lat = LATITUDE * rad, de = dec * rad;
+    const elevation = Math.asin(Math.sin(lat) * Math.sin(de) + Math.cos(lat) * Math.cos(de) * Math.cos(hourAngle));
+    const azimuth = Math.atan2(Math.sin(hourAngle), Math.cos(hourAngle) * Math.sin(lat) - Math.tan(de) * Math.cos(lat)) + Math.PI;
+    return [Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation), -Math.cos(azimuth) * Math.cos(elevation)];
+}
