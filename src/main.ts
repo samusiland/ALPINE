@@ -2,14 +2,15 @@ import './style.css';
 import { app, sun } from './engine';
 import { createWeather } from './weather';
 import { createPostEffects, cameraFrame } from './postEffects';
-import { showSpeed, showPiste, showAltitude, showControls } from './hud';
+import { showSpeed, showPiste, showAltitude, showControls, showSnow } from './hud';
 import { updateGlider } from './glider';
 import { updateRocket } from './rocket';
 import { updateYardSale } from './yardSale';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { rideName } from './hud';
-import { pisteAt } from './world/ground';
+import { pisteAt, noSnowAt } from './world/ground';
+import { snowHere } from './snowConditions';
 import type { World } from './worldModule';
 import { createSkier, updateSkierModel, updateSkierPosition, skier } from './skier';
 import { player, updatePlayer, resetPlayer, type PlayerFrame } from './player';
@@ -172,6 +173,9 @@ app.on('update', (dt: number) => {
     const place = player.wingsuit ? `Wingsuit · ${Math.round(player.heightAboveGround)} m above the ground` : player.gliding ? 'Gliding' : player.inHeli ? 'Helicopter' : player.inTaxi ? 'Taxi' : world.placeAt?.(player.x, player.z) ?? '';
     const piste = player.gliding || player.wingsuit || player.inTaxi || player.indoors ? null : pisteAt(player.x, player.z);
     showPiste(piste, place);
+    // the snow under your skis (corduroy, ice, slush...)
+    const onTheSnow = !onRide && !player.indoors && !player.gliding && !player.wingsuit && !player.inTaxi && !player.inHeli && !player.climbing && !noSnowAt(player.x, player.z);
+    showSnow(onTheSnow ? snowHere(player.x, player.z).label : '');
     // The career: kilometres skied, top speed, pistes and lifts discovered
     updateCareer(dt, {
         skiing: onSnow && !onRide,

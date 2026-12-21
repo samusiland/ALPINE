@@ -31,6 +31,7 @@ appElement.innerHTML = `
                 </div>
             </div>
             <div class="piste-name" id="pisteName"></div>
+            <div class="snow-state" id="snowState"></div>
         </div>
         <div class="trick-display" id="trick"></div>
         <div class="score-display" id="score"></div>
@@ -109,6 +110,15 @@ export function showPiste(piste: { name: string; difficulty: keyof typeof PISTE_
     } else {
         pisteNameDisplay.textContent = street ? street.toUpperCase() : 'OFF-PISTE';
     }
+}
+
+// The snow under your skis today (snowConditions.ts): '' hides it
+const snowStateDisplay = document.querySelector<HTMLDivElement>('#snowState')!;
+let shownSnow = '';
+export function showSnow(text: string) {
+    if (text === shownSnow) return;
+    shownSnow = text;
+    snowStateDisplay.textContent = text;
 }
 
 // Darkens the whole screen: 0 = normal, 1 = fully black

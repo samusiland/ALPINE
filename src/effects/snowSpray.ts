@@ -2,6 +2,7 @@ import * as pc from 'playcanvas';
 import { app, cameraEntity } from '../engine';
 import { groundHeight, offPisteAmount } from '../world/ground';
 import { player } from '../player';
+import { snowHere } from '../snowConditions';
 
 // --------------------------------------------------
 // SNOW SPRAY
@@ -240,12 +241,17 @@ export function updateSnowSpray(
     const carryX = forwardX * speed * 0.35;
     const carryZ = forwardZ * speed * 0.35;
 
+    // The snow today: ice throws almost nothing up, slush throws heavy
+    // wet clumps, a frozen crust holds the powder down (snowConditions.ts)
+    const snow = snowHere(player.x, player.z);
+    const loose = 1 - 0.7 * snow.ice + 0.5 * snow.wet;
+
     // --- Carving: a thin fan of snow cut off by the edge of the outside
     // ski at its tail; the harder the turn pulls, the more ---
     const turnSide = -Math.sign(player.edge);          // the outside of the turn (left turn -> right)
     const pull = Math.min(1, Math.abs(player.turnForce) / 16);
     const carving = onSnow && !braking && speed > 5 && Math.abs(player.edge) > 0.05;
-    emit('carve', carving ? (15 + 75 * pull) * speedFactor * (1 - 0.5 * player.skid) : 0, dt, () => {
+    emit('carve', carving ? (15 + 75 * pull) * speedFactor * (1 - 0.5 * player.skid) * loose : 0, dt, () => {
         const along = random(-0.9, -0.3);                // from the tail half of the ski
         const sx = player.x + leftX * 0.18 * turnSide + forwardX * along;
         const sz = player.z + leftZ * 0.18 * turnSide + forwardZ * along;
@@ -261,7 +267,7 @@ export function updateSnowSpray(
     // --- Skidding: the edges scrape the snow off sideways along the whole
     // ski, a low wide sheet of it, more the harder they slide ---
     const skidding = onSnow && !braking && speed > 3 && player.skid > 0.12 && Math.abs(player.edge) > 0.05;
-    emit('skid', skidding ? 160 * player.skid * Math.min(1, speed / 12) : 0, dt, () => {
+    emit('skid', skidding ? 160 * player.skid * Math.min(1, speed / 12) * loose : 0, dt, () => {
         const along = random(-0.8, 0.8);
         const sx = player.x + leftX * 0.25 * turnSide + forwardX * along;
         const sz = player.z + leftZ * 0.25 * turnSide + forwardZ * along;
@@ -275,7 +281,7 @@ export function updateSnowSpray(
     });
 
     // --- Braking and hockey stops: snow is pushed out from under the skis ---
-    const brakeRate = onSnow && braking && speed > 2 ? (hockeyStopping ? 260 : 90) * Math.min(1, speed / 12) : 0;
+    const brakeRate = onSnow && braking && speed > 2 ? (hockeyStopping ? 260 : 90) * Math.min(1, speed / 12) * loose : 0;
     emit('brake', brakeRate, dt, () => {
         const outside = hockeyStopping ? -steering : (Math.random() > 0.5 ? 1 : -1);
         const sx = player.x + forwardX * random(-0.6, 0.8);
@@ -295,7 +301,7 @@ export function updateSnowSpray(
     // --- Deep powder: a light plume thrown up from the ski tails ---
     // (behind the skier and quick to settle: the skier stays in sight,
     // standing on the snow, not wrapped in a cloud)
-    const powder = offPisteAmount(player.x, player.z);
+    const powder = offPisteAmount(player.x, player.z) * (1 - 0.8 * snow.crust);
     emit('powder', onSnow && speed > 3 ? powder * 45 * speedFactor : 0, dt, () => {
         const back = random(0.9, 1.4);
         const sx = player.x + random(-0.2, 0.2) - forwardX * back;

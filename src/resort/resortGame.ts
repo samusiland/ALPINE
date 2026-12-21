@@ -63,6 +63,7 @@ import { clockTotal, sunDirection } from '../dayClock';
 import { setDaylight } from '../weather';
 import { settings } from '../settings';
 import { weatherAt, updateWeatherCycle, takeOvernightSnow } from '../weatherCycle';
+import { enableSnowConditions } from '../snowConditions';
 import { dangerLabel } from '../avalanche';
 import { showTrick } from '../hud';
 import * as pc from 'playcanvas';
@@ -307,6 +308,8 @@ export function createResortWorld(slug: string): World {
             border = new ResortBorder(ground);
             snowcats = new Snowcats(ground, macro, skiers.pisteLines);
             groomedDay = groomingDay();
+            // the snow changes through the day (corduroy, ice, slush...)
+            enableSnowConditions(true, 0);
             sounds = new WorldSounds({
                 stations: () => lifts.stationSounds(),
                 snowcat: (x, z) => snowcats.nearest(x, z),

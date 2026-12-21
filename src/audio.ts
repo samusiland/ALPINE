@@ -27,6 +27,7 @@ import { settings } from './settings';
 import { offPisteAmount, noSnowAt } from './world/ground';
 import { findTreeCollision } from './world/obstacles';
 import { sunAt, clockMinutes } from './dayClock';
+import { snowHere } from './snowConditions';
 
 let context: AudioContext | null = null;
 let master: GainNode;
@@ -133,6 +134,7 @@ const random = (min: number, max: number) => min + Math.random() * (max - min);
 
 let carveFlutter: OscillatorNode;
 let rockClock = 0;
+let iceClock = 0;
 let flapFlutter: OscillatorNode;
 
 function startAudio() {
@@ -595,6 +597,10 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     const onSnow = !player.airborne && !player.riding && !player.onCarpet
         && player.sliding < 0 && player.crashTimer <= 0;
     const powder = onSnow ? offPisteAmount(player.x, player.z) : 0;
+    // the snow today: ice rattles and scrapes bright and hard, slush is a
+    // dull, wet hiss (snowConditions.ts)
+    const snowNow = onSnow ? snowHere(player.x, player.z) : null;
+    const ice = snowNow ? snowNow.ice : 0, wet = snowNow ? snowNow.wet : 0;
     // on rock the snow sounds give way to stone (0 snow .. 1 bare rock)
     const onGround = !player.airborne && !player.riding && !player.onCarpet && player.sliding < 0;
     const rocky = onGround ? clamp((player.onRock - 0.3) / 0.25, 0, 1) : 0;
@@ -656,8 +662,8 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     // ---- Skis on the snow ----
     // Gliding hiss: soft and deep in powder, bright and hard on the piste.
     // Quieter while carving or skidding (those sounds take over).
-    glideTo(glide.gain.gain, onSnow ? snowy * (0.05 + 0.11 * fast) * moving * (1 + 0.6 * powder) * (1 - 0.5 * skidding) * (1 - 0.35 * turning) : 0);
-    glideTo(glide.filter.frequency, 3200 - 2300 * powder + 1200 * fast, 0.2);
+    glideTo(glide.gain.gain, onSnow ? snowy * (0.05 + 0.11 * fast) * moving * (1 + 0.6 * powder) * (1 - 0.5 * skidding) * (1 - 0.35 * turning) * (1 + 0.8 * ice - 0.25 * wet) : 0);
+    glideTo(glide.filter.frequency, Math.max(500, 3200 - 2300 * powder + 1200 * fast + 1800 * ice - 1700 * wet), 0.2);
 
     // Carving: the edge "rips" through the snow. Harder turns sound higher
     // and louder, and it comes from the side you're turning to. At speed
@@ -681,10 +687,11 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
             if (tumbling && Math.random() < 0.45) thump(random(0.35, 0.7), random(55, 90), 0.22, random(0, dt));
         }
     }
-    glideTo(carveRip.gain.gain, carving * (0.22 + 0.45 * fast) * (1 - 0.75 * powder), 0.06);
-    glideTo(carveRip.filter.frequency, (700 + 900 * turning + 700 * fast) * (1 - 0.55 * powder), 0.1);
+    glideTo(carveRip.gain.gain, carving * (0.22 + 0.45 * fast) * (1 - 0.75 * powder) * (1 + 0.6 * ice - 0.45 * wet), 0.06);
+    glideTo(carveRip.filter.frequency, (700 + 900 * turning + 700 * fast) * (1 - 0.55 * powder) * (1 + 0.6 * ice - 0.45 * wet), 0.1);
     glideTo(carveRip.pan.pan, lean * 0.55, 0.1);
-    glideTo(carveFlutter.frequency, 14 + 30 * fast * turning, 0.1);
+    // (on ice the edge chatters: it can't bite in)
+    glideTo(carveFlutter.frequency, 14 + 30 * fast * turning + 26 * ice, 0.1);
     // The deep "pressure" of a hard, fast carve (and the soft surf of powder)
     glideTo(carveBody.gain.gain, carving * (0.35 * turning * fast + 0.25 * powder), 0.08);
     glideTo(carveBody.pan.pan, lean * 0.4, 0.1);
@@ -692,10 +699,19 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     // Skidding: a rough, chattering scrape, getting lower as you slow down,
     // with sprayed snow hissing on top
     const chatter = 0.55 + 0.9 * Math.random();
-    glideTo(scrape.gain.gain, skidding * Math.min(1, speed / 6) * (0.3 + 0.3 * fast) * chatter, 0.015);
-    glideTo(scrape.filter.frequency, (900 + 110 * speed) * (1 - 0.6 * powder), 0.05);
+    glideTo(scrape.gain.gain, skidding * Math.min(1, speed / 6) * (0.3 + 0.3 * fast) * chatter * (1 + 0.9 * ice - 0.3 * wet), 0.015);
+    glideTo(scrape.filter.frequency, (900 + 110 * speed) * (1 - 0.6 * powder) * (1 + 0.7 * ice - 0.5 * wet), 0.05);
     glideTo(scrape.pan.pan, -frame.steering * 0.4, 0.1);
-    glideTo(spray.gain.gain, skidding * Math.min(1, speed / 8) * 0.12 * (1 - 0.6 * powder), 0.05);
+    glideTo(spray.gain.gain, skidding * Math.min(1, speed / 8) * 0.12 * (1 - 0.6 * powder) * (1 - 0.7 * ice + 0.6 * wet), 0.05);
+
+    // On ice: the edges clatter (sharp, high clicks as they skip over it)
+    if (ice > 0.3 && speed > 4 && (carving > 0.1 || skidding > 0)) {
+        iceClock += dt * ice * (10 + 30 * fast) * Math.max(carving, skidding);
+        while (iceClock > 1) {
+            iceClock -= 1;
+            burst({ volume: random(0.05, 0.14) * ice, seconds: random(0.02, 0.05), frequency: random(2600, 4800), type: 'bandpass', q: 4, attack: 0.001, pan: lean * 0.5 + random(-0.2, 0.2), delay: random(0, dt) });
+        }
+    }
 
     // The bite of the edges at the start of a skid
     if (skidding > 0 && !wasSkidding) {

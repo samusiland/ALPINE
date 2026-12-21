@@ -26,6 +26,7 @@ import { careerFlight } from './career';
 import { gear, waxFriction } from './equipment';
 import { energy } from './restaurants';
 import { powderDepth } from './weatherCycle';
+import { snowHere } from './snowConditions';
 
 // --------------------------------------------------
 // PLAYER MOVEMENT PHYSICS
@@ -967,12 +968,15 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
         // Gravity pulls you down the slope, snow friction holds you back
         let acceleration = -GRAVITY * slope / slopeLength;
-        const powder = offPisteAmount(player.x, player.z);
+        // the snow today: corduroy, ice, slush... (snowConditions.ts);
+        // a frozen crust carries you over the powder
+        const snow = snowHere(player.x, player.z);
+        const powder = offPisteAmount(player.x, player.z) * (1 - 0.6 * snow.crust);
         // (after fresh snow the powder is deeper: you need more speed to float, it ploughs harder)
         const depth = powderDepth();
         const sinking = Math.exp(-player.speed / (POWDER_FLOAT_SPEED * Math.sqrt(depth)));   // 1 standing .. 0 flying along
         // (your skis' base and wax make the groomed snow faster; deep snow is deep snow)
-        const friction = SNOW_FRICTION * gear.friction * waxFriction() + powder * (DEEP_SNOW_FRICTION_FAST + (DEEP_SNOW_FRICTION_SLOW - DEEP_SNOW_FRICTION_FAST) * sinking);
+        const friction = SNOW_FRICTION * gear.friction * waxFriction() * snow.friction + powder * (DEEP_SNOW_FRICTION_FAST + (DEEP_SNOW_FRICTION_SLOW - DEEP_SNOW_FRICTION_FAST) * sinking);
         acceleration -= friction * GRAVITY / slopeLength;
         // (no snow on a road or at a station: the skis grind to a halt)
         if (noSnowAt(player.x, player.z)) acceleration -= BARE_FRICTION * GRAVITY;
@@ -984,7 +988,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
         // Air resistance grows with speed squared
         const airDrag = player.tucking ? AIR_DRAG_TUCK * gear.tuckDrag : AIR_DRAG_UPRIGHT * gear.uprightDrag;
-        acceleration -= (airDrag + POWDER_PLOUGH * depth * powder) * player.speed * player.speed;
+        acceleration -= (airDrag + POWDER_PLOUGH * depth * powder + snow.drag) * player.speed * player.speed;
 
         // --- Steering ---
         // A real ski turns because it is tipped on its edge: its curved
@@ -999,7 +1003,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // S with a turn breaks them loose on purpose)
         const v = Math.max(player.speed, 0.5);
         const radius = SIDECUT_RADIUS / gear.turn;
-        const grip = EDGE_GRIP * (0.75 + 0.2 * gear.carve) * (1 - 0.45 * powder);
+        const grip = EDGE_GRIP * (0.75 + 0.2 * gear.carve) * (1 - 0.45 * powder) * snow.grip;
         const holdEdge = Math.min(1, 1.12 * grip * radius / (v * v));
         const wantEdge = crashed ? 0 : steering * (frame.braking ? 1 : holdEdge);
         const edgeRate = Math.abs(wantEdge) > Math.abs(player.edge) && Math.sign(wantEdge) !== -Math.sign(player.edge) ? EDGE_IN : EDGE_OUT;

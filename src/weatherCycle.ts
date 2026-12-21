@@ -110,6 +110,11 @@ export function updateWeatherCycle(): boolean {
     return false;
 }
 
+// cm fallen since the snowcats last groomed the pistes (lying on top of them)
+export function snowSinceGrooming(): number {
+    return sinceMorning;
+}
+
 // A new morning: how much snow fell since the last one (and start counting again)
 export function takeOvernightSnow(): number {
     const cm = sinceMorning;
