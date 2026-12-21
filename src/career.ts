@@ -288,6 +288,12 @@ function racesHtml(): string {
         ${duelsHtml()}`;
 }
 
+// The season: calendar and standings (resort/season.ts registers it)
+let seasonHtml: () => string = () => '';
+export function registerSeason(html: () => string) {
+    seasonHtml = html;
+}
+
 // Your rivals' story (resort/rivalStory.ts registers it)
 let rivalsHtml: () => string = () => '';
 export function registerRivals(html: () => string) {
@@ -504,6 +510,7 @@ export function careerPageHtml(extra = ''): string {
             ${row('Speed-flying flights', String(s.flights))}
             ${row('Jobs done', String(s.jobs))}
         </div>
+        ${seasonHtml()}
         ${extra}
         ${racesHtml()}
         <div class="menu-section">

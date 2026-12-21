@@ -9,6 +9,7 @@ import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, for
 import { addObstacle, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
+import { setSeasonRaces, isNextEvent, nextEvent, seasonResult } from './season.ts';
 import { STORY, met, placeStoryRival, updateStory, afterRace, afterGrudge, type StoryRival } from './rivalStory.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { Difficulty } from '../world/maps';
@@ -209,6 +210,7 @@ export class ResortRaces {
         this.chooseRaces();
         const won = this.races.filter(r => career.races[r.id]?.place === 1);
         for (const race of this.races) this.buildVenue(race);
+        setSeasonRaces(this.races);
         this.rival = new RivalRacer(ground);
         this.ghost = new Ghost(ground);
 
@@ -662,8 +664,11 @@ export class ResortRaces {
         }
         if (!near) return this.setHint('');
         const level = levelOf(career.reputation).level;
-        const label = `${near.slot.title} · ${DISCIPLINE_NAMES[near.slot.discipline].toUpperCase()} · ${near.name.toUpperCase()}`;
-        if (level < near.slot.level) return this.setHint(`${label}\nREACH LEVEL ${near.slot.level} TO ENTER`);
+        const label = `${near.slot.title} · ${DISCIPLINE_NAMES[near.slot.discipline].toUpperCase()} · ${near.name.toUpperCase()}${isNextEvent(near.id) ? ` · SEASON EVENT ${nextEvent()!.index + 1} OF ${nextEvent()!.count}` : ''}`;
+        // (the season's next event is open to you, whatever its level)
+        const event = nextEvent();
+        const seasonEvent = event && event.race.id === near.id;
+        if (level < near.slot.level && !seasonEvent) return this.setHint(`${label}\nREACH LEVEL ${near.slot.level} TO ENTER`);
         if (player.onFoot) return this.setHint(`${label}\nPUT YOUR SKIS ON (F) TO RACE`);
         const record = career.races[near.id];
         const best_ = record ? `   ·   YOUR BEST ${formatTime(record.best)} (${placeName(record.place)})` : '';
@@ -857,6 +862,7 @@ export class ResortRaces {
             </div>`;
         }
         if (this.mode === 'field') afterRace(board);
+        const season = seasonResult(race.id, board);
         // your ghost: kept if this was your best run here
         const missedAny = race.gates.some(g => g.result === 'missed');
         const ghostSaved = !missedAny && this.recorder.saveIfBest(race.id, time);
@@ -876,6 +882,7 @@ export class ResortRaces {
             <div class="race-results-piste">${race.name}</div>
             <div class="race-results-place place-${Math.min(place, 4)}">${place === 1 ? 'WINNER' : placeName(place).toUpperCase()}</div>
             <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${duel}
+            ${season ? `<div class="season-line">${season}</div>` : ''}
             <div class="race-board">${rows}</div>
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
             <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;

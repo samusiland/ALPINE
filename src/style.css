@@ -1893,3 +1893,55 @@ body.piste-map-open .now-playing {
     color: #f5bd35;
     margin-top: 3px;
 }
+
+/* the season (resort/season.ts): on the results board and the career page */
+.season-line {
+    margin-top: 10px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    line-height: 1.6;
+    color: #9fd3ff;
+}
+
+.season-event {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+    font-size: 11px;
+    font-weight: 700;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    opacity: 0.6;
+}
+
+.season-event.next {
+    opacity: 1;
+    color: #f5bd35;
+}
+
+.season-event.done {
+    opacity: 0.9;
+}
+
+.season-event-n {
+    width: 18px;
+    flex: none;
+}
+
+.season-event-name {
+    flex: 1;
+}
+
+.season-event-result {
+    font-variant-numeric: tabular-nums;
+}
+
+.season-standings-heading {
+    margin-top: 14px;
+}
+
+.board-line.rival {
+    color: #ff9d8a;
+    opacity: 1;
+}
