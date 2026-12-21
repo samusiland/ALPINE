@@ -151,7 +151,7 @@ const BOOT: RGB = [45, 48, 55];
 const POLE: RGB = [150, 155, 160];
 const GOGGLE: RGB = [40, 120, 160];
 
-interface Look {
+export interface Look {
     jacket: RGB; pants: RGB; helmet: RGB; skis: RGB; bib?: RGB; poles: boolean;
     // sitting on a chairlift (skis on) or in a gondola cabin (skis in the rack outside)
     seated?: 'chair' | 'cabin';
@@ -183,7 +183,7 @@ function limb(m: MeshBuilder, from: Vec3Tuple, to: Vec3Tuple, radius: [number, n
 // A skier in a relaxed skiing stance, feet at (0,0,0), facing +z:
 // smooth shapes (tapered legs in baggy ski trousers, a padded jacket,
 // a helmet with wrap-around goggles), not blocks
-function buildFigure(look: Look): MeshBuilder {
+export function buildFigure(look: Look): MeshBuilder {
     const m = new MeshBuilder();
     const darker = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
     for (const s of [-1, 1]) {

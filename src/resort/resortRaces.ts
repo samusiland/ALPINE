@@ -5,9 +5,10 @@ import { player, placePlayer } from '../player';
 import { snapCamera } from '../camera';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { isMenuOpen } from '../menu';
-import { career, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
+import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
 import { addObstacle, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
+import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { Difficulty } from '../world/maps';
 import type { MacroMaps } from './macroMaps.ts';
@@ -33,8 +34,16 @@ import type { Point } from './types.ts';
 //
 // Bigger races open up as your career level rises (club race, regional
 // cup, Swiss cup, FIS race, Swiss championships, Europa Cup, World Cup),
-// with more prize money and faster rivals. A race you've won is off
-// your calendar: it isn't put up again, and the others are still there.
+// with more prize money and faster rivals.
+//
+// Two ways to race (at the start):
+//   ENTER / 1   RACE THE FIELD: against the clock, with your GHOST (your
+//               best run on this course) skiing beside you
+//   2           1V1 DUEL: the rival just above you on this race's
+//               leaderboard skis the course with you, at the same time.
+//               Beat them and you climb the board (and your head-to-head
+//               record against them grows).
+// A race you've won stays up: race it again for a better time, or duel.
 // --------------------------------------------------
 
 type Discipline = 'slalom' | 'gs' | 'superg' | 'downhill';
@@ -64,6 +73,12 @@ const START_REACH = 14;             // metres: this close to a start you can ent
 const OFF_COURSE = 70;              // metres from the line: out of the race
 const IDLE_LIMIT = 25;              // seconds standing still: out of the race
 const COUNTDOWN = 3.5;              // seconds from ENTER to GO
+const DUEL_PRIZE = 0.3;             // a first duel win over a rival on a course: this share of the race's prize and reputation
+const DUEL_REPEAT = 0.08;           // ...beating them there again
+const RIVAL_SPREAD = 0.008;         // the rival's time from run to run (about ±0.8%)
+const RIVAL_FALLS = 0.05;           // the chance they go down
+
+type Mode = 'field' | 'duel';
 
 // The races: one slot each, filled with the best piste for it
 interface Slot { title: string; discipline: Discipline; levels: Difficulty[]; minLength: number; maxLength: number; level: number; pace: number; prize: number; reputation: number }
@@ -160,7 +175,7 @@ export class ResortRaces {
     private idle = 0;
     private nextGate = 0;
     private finishTime = 0;
-    private keys = { enter: false, close: false, restart: false };
+    private keys = { enter: false, duel: false, close: false, restart: false };
     private quitting = false;           // the QUIT button was clicked
     private readonly hud: HTMLDivElement;
     private readonly hint: HTMLDivElement;
@@ -169,6 +184,12 @@ export class ResortRaces {
     private lastHint = '';
     private retry: Race | null = null;     // the race just lost: R tries it again
     private retryTimer = 0;
+    private retryMode: Mode = 'field';
+    private mode: Mode = 'field';
+    private readonly rival: RivalRacer;
+    private readonly ghost: Ghost;
+    private readonly recorder = new GhostRecorder();
+    private ghostTime = 0;              // your ghost's time on this course (0: no ghost)
 
     constructor(ground: ResortGround, macro: MacroMaps) {
         this.ground = ground;
@@ -183,10 +204,10 @@ export class ResortRaces {
         this.fans = new RaceFans(ground, macro);
 
         this.chooseRaces();
-        // (the races you've already won are off your calendar)
         const won = this.races.filter(r => career.races[r.id]?.place === 1);
-        for (const race of won) this.races.splice(this.races.indexOf(race), 1);
         for (const race of this.races) this.buildVenue(race);
+        this.rival = new RivalRacer(ground);
+        this.ghost = new Ghost(ground);
 
         // On screen: the clock (top), messages (bottom), the results board
         const hudRoot = document.querySelector('#hud')!;
@@ -203,7 +224,8 @@ export class ResortRaces {
         window.addEventListener('keydown', event => {
             if (isMenuOpen() || event.repeat) return;
             const key = event.key.toLowerCase();
-            if (key === 'enter') this.keys.enter = true;
+            if (key === 'enter' || key === '1') this.keys.enter = true;
+            if (key === '2') this.keys.duel = true;
             if (key === 'x') this.keys.close = true;
             if (key === 'r') this.keys.restart = true;
         });
@@ -222,7 +244,7 @@ export class ResortRaces {
                 if (race) this.goToStart(race);
             }
         });
-        console.log(`ALPINE: ${this.races.length} races (${won.length} already won): ${this.races.map(r => `${r.slot.title} ${DISCIPLINE_NAMES[r.slot.discipline]} on ${r.name} (${Math.round(r.length)} m, ideal ${r.ideal[r.ideal.length - 1].toFixed(1)} s)`).join('; ')}`);
+        console.log(`ALPINE: ${this.races.length} races (${won.length} won): ${this.races.map(r => `${r.slot.title} ${DISCIPLINE_NAMES[r.slot.discipline]} on ${r.name} (${Math.round(r.length)} m, ideal ${r.ideal[r.ideal.length - 1].toFixed(1)} s)`).join('; ')}`);
     }
 
     // For the career page and the piste map
@@ -232,7 +254,8 @@ export class ResortRaces {
             title: r.slot.title,
             name: `${DISCIPLINE_NAMES[r.slot.discipline]} · ${r.name}`,
             detail: `${(r.length / 1000).toFixed(1)} km · ${Math.round(r.drop)} m drop · ${r.gates.length} gates · win ${formatChf(r.slot.prize)}`,
-            level: r.slot.level
+            level: r.slot.level,
+            board: r.field
         };
     }
 
@@ -508,12 +531,12 @@ export class ResortRaces {
 
     update(dt: number) {
         const keys = this.keys;
-        this.keys = { enter: false, close: false, restart: false };
+        this.keys = { enter: false, duel: false, close: false, restart: false };
         const race = this.race;
         this.fans.update(dt);
 
         if (this.state === 'idle') {
-            this.updateHint(keys.enter);
+            this.updateHint(keys.enter, keys.duel);
         } else {
             this.setHint('');
         }
@@ -528,13 +551,13 @@ export class ResortRaces {
         }
 
         if (race && keys.restart && this.state !== 'idle') {
-            this.begin(race);
+            this.begin(race, this.mode);
             return;
         }
         // (just out of a race: R starts it again)
         this.retryTimer -= dt;
         if (this.state === 'idle' && keys.restart && this.retry && this.retryTimer > 0) {
-            this.begin(this.retry);
+            this.begin(this.retry, this.retryMode);
             return;
         }
 
@@ -548,10 +571,13 @@ export class ResortRaces {
             player.speed = 0;
             const left = COUNTDOWN - this.time;
             this.showCountdown(left > 0.5 ? String(Math.ceil(left - 0.5)) : 'GO!');
+            if (this.rival.racing) this.rival.update(0, dt);
+            this.ghost.update(0, dt);
             if (left <= 0) {
                 this.state = 'running';
                 this.time = 0;
                 player.speed = 4;           // (the push out of the start)
+                this.recorder.reset();
             }
             this.showClock(0);
             return;
@@ -560,6 +586,9 @@ export class ResortRaces {
         if (this.state === 'running' && race) {
             this.time += dt;
             this.splitTimer -= dt;
+            if (this.rival.racing) this.rival.update(this.time, dt);
+            this.ghost.update(this.time, dt);
+            this.recorder.add(this.time, player.x, player.y, player.z, player.heading, player.carvingLean);
             // out of the race?
             if (player.riding || player.onCarpet || player.towed >= 0 || player.onFoot || player.gliding || player.wingsuit) return this.abandon('RACE ABANDONED');
             const before = this.progress, lateralBefore = this.lateral;
@@ -583,10 +612,16 @@ export class ResortRaces {
                     if (missed >= DISQUALIFIED) return this.abandon(`${missed} GATES MISSED: DISQUALIFIED`);
                     this.flash(`MISSED GATE  +${MISSED_GATE.toFixed(2)}  (${missed} OF ${DISQUALIFIED - 1} ALLOWED)`, 'bad');
                 } else {
-                    // the split: you against the leader at this point
-                    const leader = this.leaderAt(race, gate.along);
-                    const diff = this.time + this.penalty - leader;
-                    this.flash(`${diff < 0 ? '−' : '+'}${Math.abs(diff).toFixed(2)}`, diff < 0 ? 'good' : 'bad');
+                    // the split: you against the leader at this point (in a
+                    // duel: against your rival)
+                    if (this.mode === 'duel' && this.rival.crashed) {
+                        this.flash(`${this.rival.name.toUpperCase()} IS OUT`, 'good');
+                    } else {
+                        const leader = this.mode === 'duel' ? this.rival.timeAt(gate.along) : this.leaderAt(race, gate.along);
+                        const diff = this.time + this.penalty - leader;
+                        const who = this.mode === 'duel' ? `  VS ${this.rival.name.toUpperCase()}` : '';
+                        this.flash(`${diff < 0 ? '−' : '+'}${Math.abs(diff).toFixed(2)}${who}`, diff < 0 ? 'good' : 'bad');
+                    }
                 }
             }
             // the finish line
@@ -600,14 +635,17 @@ export class ResortRaces {
         }
 
         if (this.state === 'finished' && race) {
-            if (keys.enter && !this.won(race)) return this.begin(race);
+            this.time += dt;
+            if (this.rival.racing) this.rival.update(this.time, dt);
+            if (keys.enter) return this.begin(race, 'field');
+            if (keys.duel) return this.begin(race, 'duel');
             const far = Math.hypot(player.x - race.line[race.line.length - 1][0], player.z - race.line[race.line.length - 1][1]) > 250;
             if (keys.close || far) this.close();
         }
     }
 
     // Near a start: say so (ENTER starts the race)
-    private updateHint(enter: boolean) {
+    private updateHint(enter: boolean, duel: boolean) {
         if (player.riding || player.onCarpet || player.towed >= 0 || player.gliding || player.airborne) return this.setHint('');
         let near: Race | null = null, best = START_REACH;
         for (const race of this.races) {
@@ -621,8 +659,10 @@ export class ResortRaces {
         if (player.onFoot) return this.setHint(`${label}\nPUT YOUR SKIS ON (F) TO RACE`);
         const record = career.races[near.id];
         const best_ = record ? `   ·   YOUR BEST ${formatTime(record.best)} (${placeName(record.place)})` : '';
-        this.setHint(`${label}\nPRESS ENTER TO START   ·   TO BEAT: ${formatTime(near.field[0].time)}${best_}`);
-        if (enter) this.begin(near);
+        const rival = this.opponent(near);
+        this.setHint(`${label}   ·   TO BEAT: ${formatTime(near.field[0].time)}${best_}\nENTER  RACE THE FIELD   ·   2  1V1 DUEL VS ${rival.name.toUpperCase()} (${rival.nation})`);
+        if (enter) this.begin(near, 'field');
+        else if (duel) this.begin(near, 'duel');
     }
 
     private setHint(text: string) {
@@ -634,9 +674,31 @@ export class ResortRaces {
 
     // ---------- THE RUN ----------
 
-    private begin(race: Race) {
+    // Your opponent in a duel: the racer just above you on this race's
+    // board (the slowest, before you've a time; the winner, once you're top)
+    private opponent(race: Race): Race['field'][number] {
+        const best = career.races[race.id]?.best ?? Infinity;
+        const above = race.field.filter(r => r.time < best);
+        return above.length ? above[above.length - 1] : race.field[0];
+    }
+
+    private begin(race: Race, mode: Mode) {
         if (this.race && this.race !== race) this.takeDownCourse(this.race);
         this.race = race;
+        this.mode = mode;
+        this.rival.stop();
+        this.ghost.stop();
+        this.ghostTime = 0;
+        if (mode === 'duel') {
+            const r = this.opponent(race);
+            // (their run today: a little faster or slower than their best,
+            // and now and then they go down)
+            const spread = (Math.random() + Math.random() + Math.random() - 1.5) * 2 * RIVAL_SPREAD;
+            const falls = Math.random() < RIVAL_FALLS;
+            this.rival.start(race, r.name, r.nation, r.time * (1 + spread), falls ? race.length * (0.25 + Math.random() * 0.6) : Infinity);
+        } else if (this.ghost.start(race.id)) {
+            this.ghostTime = this.ghost.time;
+        }
         this.putUpCourse(race);
         this.showBanners(race, true);
         this.fans.place(race);
@@ -655,7 +717,7 @@ export class ResortRaces {
         this.results.classList.remove('open');
         this.hud.classList.add('open');
         this.hud.innerHTML = `
-            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
+            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
             <div class="race-hud-clock">0:00.00</div>
             <div class="race-hud-gates"></div>
             <div class="race-hud-split"></div>
@@ -666,6 +728,11 @@ export class ResortRaces {
     private abandon(message: string) {
         if (this.state === 'idle') return;
         if (message) this.flashBig(message);
+        // (out of a duel by your own mistake: they win it; quitting doesn't count)
+        if (this.mode === 'duel' && this.race && this.state === 'running' && message && message !== 'RACE ABANDONED') careerDuel(this.rival.name, this.race.id, false);
+        this.rival.stop();
+        this.ghost.stop();
+        this.retryMode = this.mode;
         this.retry = this.race;
         this.retryTimer = message ? 15 : 0;
         this.takeDownCourse(this.race);
@@ -676,28 +743,13 @@ export class ResortRaces {
     }
 
     private close() {
-        const race = this.race;
         this.takeDownCourse(this.race);
-        if (race && this.won(race)) this.retire(race);
+        this.rival.stop();
+        this.ghost.stop();
         this.state = 'idle';
         this.race = null;
         this.results.classList.remove('open');
         this.hud.classList.remove('open');
-    }
-
-    private won(race: Race): boolean {
-        return career.races[race.id]?.place === 1;
-    }
-
-    // A race won: off the calendar (its start house, banners and finish
-    // taken down)
-    private retire(race: Race) {
-        const i = this.races.indexOf(race);
-        if (i >= 0) this.races.splice(i, 1);
-        if (race.house) removeObstacle(race.house);
-        race.house = null;
-        race.venue.destroy();
-        if (this.retry === race) this.retry = null;
     }
 
     // Where you are along the course: the nearest point of the line
@@ -740,14 +792,43 @@ export class ResortRaces {
             .sort((a, b) => a.time - b.time);
         const place = board.findIndex(r => r.you) + 1;
         const first = !career.races[race.id];
+        const wonBefore = career.races[race.id]?.place === 1;
         const beatBest = !first && time < career.races[race.id].best;
         careerRace(race.id, time, place);
-        // prize money and reputation (a repeat pays half)
+        // prize money and reputation (a repeat pays half; once you've won
+        // it, only a better time is left to race for)
         const share = PLACE_SHARE[place - 1] ?? 0;
-        const repeat = first ? 1 : 0.5;
-        const chf = Math.round(race.slot.prize * share * repeat);
-        const rep = Math.round(race.slot.reputation * share * repeat) + 10;
+        const repeat = first ? 1 : wonBefore ? 0 : 0.5;
+        let chf = Math.round(race.slot.prize * share * repeat);
+        let rep = Math.round(race.slot.reputation * share * repeat) + 10;
         earn(chf, rep, place === 1 ? 'RACE WON!' : `${placeName(place).toUpperCase()} PLACE`);
+
+        // the duel: who was faster?
+        let duel = '';
+        if (this.mode === 'duel') {
+            const rival = this.rival;
+            const won = rival.crashed || time < rival.time;
+            const firstWin = careerDuel(rival.name, race.id, won);
+            const record = career.duels![rival.name];
+            const gap = rival.crashed ? '' : ` ${won ? '−' : '+'}${Math.abs(time - rival.time).toFixed(2)}`;
+            let bonus = '';
+            if (won) {
+                const k = firstWin ? DUEL_PRIZE : DUEL_REPEAT;
+                const dChf = Math.round(race.slot.prize * k), dRep = Math.round(race.slot.reputation * k);
+                earn(dChf, dRep, `DUEL WON VS ${rival.name.toUpperCase()}`);
+                chf += dChf; rep += dRep;
+                bonus = firstWin ? ' · FIRST WIN OVER THEM HERE' : '';
+            }
+            duel = `
+            <div class="duel-result ${won ? 'won' : 'lost'}">
+                <div class="duel-title">${won ? 'YOU WIN THE DUEL' : 'DUEL LOST'}</div>
+                <div class="duel-line">${raceName()} ${formatTime(time)}  vs  ${rival.name.toUpperCase()} ${rival.crashed ? 'DID NOT FINISH' : formatTime(rival.time)}${gap}${bonus}</div>
+                <div class="duel-line">HEAD TO HEAD VS ${rival.name.toUpperCase()}: ${record.won} WON · ${record.lost} LOST</div>
+            </div>`;
+        }
+        // your ghost: kept if this was your best run here
+        const missedAny = race.gates.some(g => g.result === 'missed');
+        const ghostSaved = !missedAny && this.recorder.saveIfBest(race.id, time);
 
         const missed = race.gates.filter(g => g.result === 'missed').length;
         const winner = board[0].time;
@@ -763,10 +844,10 @@ export class ResortRaces {
             <div class="race-results-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
             <div class="race-results-piste">${race.name}</div>
             <div class="race-results-place place-${Math.min(place, 4)}">${place === 1 ? 'WINNER' : placeName(place).toUpperCase()}</div>
-            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}</div>
+            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${duel}
             <div class="race-board">${rows}</div>
-            <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${repeat < 1 ? ' (repeat: half prize)' : ''}</div>
-            <div class="race-results-keys">${place === 1 ? 'WON: THIS RACE IS OFF YOUR CALENDAR  ·  X CLOSE' : 'ENTER RACE AGAIN  ·  X CLOSE'}</div>`;
+            <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
+            <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}  ·  X CLOSE</div>`;
         this.results.classList.add('open');
         this.hud.classList.remove('open');
     }

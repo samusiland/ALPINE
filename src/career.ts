@@ -62,6 +62,7 @@ export interface CareerSave {
     matterhorn?: number;                                       // times on top of the Matterhorn (see resort/matterhornClimb.ts)
     tours?: string[];                                          // ski tours done (see resort/skiTours.ts)
     rescues?: number;                                          // buried skiers dug out (see resort/avalancheRescue.ts)
+    duels?: Record<string, DuelRecord>;                        // 1v1 duels, by rival's name (see resort/resortRaces.ts)
     internationalPass?: string;                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 
@@ -83,6 +84,24 @@ export function raceName(): string {
     if (!name) return 'YOU';
     const parts = name.split(/\s+/);
     return (parts.length > 1 ? `${parts[0][0]}. ${parts.slice(1).join(' ')}` : name).toUpperCase();
+}
+
+// Your head-to-head record against one rival
+export interface DuelRecord {
+    won: number;
+    lost: number;
+    beaten: string[];               // races where you've beaten them (the first win there pays a bonus)
+}
+
+// A 1v1 duel decided: true if it's the first time you beat them on this course
+export function careerDuel(rival: string, raceId: string, won: boolean): boolean {
+    const duels = career.duels ?? (career.duels = {});
+    const record = duels[rival] ?? (duels[rival] = { won: 0, lost: 0, beaten: [] });
+    if (won) record.won++; else record.lost++;
+    const first = won && !record.beaten.includes(raceId);
+    if (first) record.beaten.push(raceId);
+    save();
+    return first;
 }
 
 // Your best result in one race
@@ -211,6 +230,7 @@ export interface RaceRow {
     name: string;                   // e.g. "Giant slalom · Riffelalp 6"
     detail: string;                 // length, drop, gates
     level: number;                  // career level needed to enter
+    board: { name: string; nation: string; time: number }[];     // the other racers' times, fastest first
 }
 let raceList: { rows: () => RaceRow[]; go: (id: string) => void } | null = null;
 
@@ -251,6 +271,7 @@ function racesHtml(): string {
                     <div class="race-title">${r.title}</div>
                     <div class="race-name">${r.name}</div>
                     <div class="race-detail">${r.detail}</div>
+                    ${locked ? '' : leaderboardHtml(r, record)}
                 </div>
                 <div class="race-result">${result}</div>
                 ${locked ? '' : `<button class="race-go" data-action="race-go" data-race="${r.id}">GO</button>`}
@@ -259,9 +280,39 @@ function racesHtml(): string {
     return `
         <div class="menu-section">
             <div class="menu-heading">RACES</div>
-            <div class="career-help">Race against the clock, one at a time, like a real ski race. Pass between the poles of every gate: a missed gate costs 5 seconds, and a second missed gate disqualifies you. Win to earn prize money and reputation; higher levels unlock bigger races. A race you've won is off your calendar.</div>
+            <div class="career-help">Race against the clock like a real ski race, with your ghost (your best run) beside you, or press 2 at the start for a 1v1 duel against the racer just above you on the leaderboard. Pass between the poles of every gate: a missed gate costs 5 seconds, and a second missed gate disqualifies you. Win to earn prize money and reputation; higher levels unlock bigger races. Beat your rivals one by one to climb each leaderboard.</div>
             ${won ? `<div class="career-help">Races won: ${won}</div>` : ''}
             ${items}
+        </div>
+        ${duelsHtml()}`;
+}
+
+// One race's leaderboard: the other racers and your best time, folded away
+function leaderboardHtml(r: RaceRow, record: RaceRecord | undefined): string {
+    const me = raceName();
+    const board = [...r.board.map(b => ({ ...b, you: false })), ...(record ? [{ name: me, nation: profile().nation, time: record.best, you: true }] : [])]
+        .sort((a, b) => a.time - b.time);
+    const rank = record ? board.findIndex(b => b.you) + 1 : 0;
+    const head = record ? `LEADERBOARD · YOU ARE ${placeName(rank).toUpperCase()} OF ${board.length}` : `LEADERBOARD · ${board.length} RACERS`;
+    const lines = board.map((b, k) => {
+        const duel = career.duels?.[b.name];
+        const h2h = duel ? `${duel.won}–${duel.lost}` : '';
+        return `<div class="board-line${b.you ? ' you' : ''}"><span>${k + 1}</span><span>${escapeHtml(b.name)}</span><span>${b.nation}</span><span>${formatTime(b.time)}</span><span>${h2h}</span></div>`;
+    }).join('');
+    return `<details class="race-leaderboard"><summary>${head}</summary>${lines}</details>`;
+}
+
+// Your head-to-head record against every rival you've duelled
+function duelsHtml(): string {
+    const duels = Object.entries(career.duels ?? {});
+    if (!duels.length) return '';
+    duels.sort((a, b) => (b[1].won + b[1].lost) - (a[1].won + a[1].lost));
+    const won = duels.reduce((n, [, d]) => n + d.won, 0), lost = duels.reduce((n, [, d]) => n + d.lost, 0);
+    const lines = duels.map(([name, d]) => `<div class="board-line"><span></span><span>${escapeHtml(name)}</span><span></span><span>${d.won} WON</span><span>${d.lost} LOST</span></div>`).join('');
+    return `
+        <div class="menu-section">
+            <div class="menu-heading">1V1 DUELS · ${won} WON · ${lost} LOST</div>
+            ${lines}
         </div>`;
 }
 
