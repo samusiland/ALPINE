@@ -133,9 +133,11 @@ function shapeField(x: number, y: number, z: number): number {
     return f;
 }
 
-// ...and the floor: flat (trodden, with grit on it)
+// ...and the floor: flat (trodden, with grit on it), meeting the walls in
+// a rounded hollow (a sharp crease came out as a sawtooth on the grid)
+const FLOOR_ROUND = 0.6;
 function field(x: number, y: number, z: number): number {
-    return Math.max(shapeField(x, y, z), -y);
+    return -smin(-shapeField(x, y, z), y, FLOOR_ROUND);
 }
 
 // ---------- the colours: glacier ice lit by the lamps ----------
@@ -160,7 +162,7 @@ function iceColour(x: number, y: number, z: number, nx: number, ny: number, nz: 
         albedo = [0.62 * v, 0.7 * v, 0.8 * v];
     } else if (sculpture) {
         const v = 0.5 + 0.5 * noise(x * 3, y * 3, z * 3);
-        albedo = [0.78 + 0.1 * v, 0.88 + 0.06 * v, 0.97];
+        albedo = [0.68 + 0.12 * v, 0.84 + 0.08 * v, 1.0];
     } else {
         // the walls: blue ice with white, bubbly patches...
         const white = Math.max(0, Math.min(1, 0.5 + 1.4 * noise(x * 0.35 + 11, y * 0.6, z * 0.35)));
@@ -171,6 +173,12 @@ function iceColour(x: number, y: number, z: number, nx: number, ny: number, nz: 
         albedo = [albedo[0] * dust, albedo[1] * dust, albedo[2] * dust * 1.02];
     }
     const l = light(x, y, z, nx, ny, nz);
+    if (sculpture) {
+        // (a sculpture is lit mostly from one side, high up, so its shape reads)
+        const key = Math.max(0, nx * 0.45 + ny * 0.7 + nz * -0.55);
+        const k = 0.6 + 0.8 * key;
+        l[0] *= k; l[1] *= k; l[2] *= k;
+    }
     return [
         Math.min(255, 255 * albedo[0] * l[0]),
         Math.min(255, 255 * albedo[1] * l[1]),
@@ -269,13 +277,16 @@ function buildSculptures(m: MeshBuilder) {
     {
         const [x, z] = [SCULPTURES[0].x, SCULPTURES[0].z];
         plinth(x, z, 2.4, 2.4, 0.55);
+        // (the north face steep, the east face's ridge leaning in, the
+        // summit pushed east and hooked back over the top)
         const rings = [];
-        for (let k = 0; k <= 8; k++) {
-            const t = k / 8;
-            const w = 1.05 * (1 - t) ** 1.25 + 0.03;
-            rings.push({ x: x + 0.28 * t * t - 0.06 * Math.max(0, t - 0.85) / 0.15, y: 0.55 + 2.3 * t, z: z + 0.1 * t, w, d: w * 0.9 });
+        for (let k = 0; k <= 10; k++) {
+            const t = k / 10;
+            const w = 1.05 * (1 - t) ** 1.1 + 0.02;
+            const lean = 0.42 * t ** 1.6 - (t > 0.82 ? 0.25 * (t - 0.82) / 0.18 : 0);
+            rings.push({ x: x + lean, y: 0.55 + 2.4 * t, z: z + 0.12 * t, w: w * (t > 0.82 ? 1.25 : 1), d: w * 0.82 });
         }
-        m.addLoft(rings, { axis: 'y', sides: 4, steps: 1, color: () => ICE });
+        m.addLoft(rings, { axis: 'y', sides: 4, steps: 1, power: 1, color: () => ICE });
         // the Hörnli ridge's shoulder and the Zmutt nose
         m.addEllipsoid([x - 0.35, 1.25, z + 0.3], [0.32, 0.25, 0.28], { sides: 6, stacks: 4, color: ICE });
         m.addEllipsoid([x + 0.4, 1.0, z - 0.35], [0.3, 0.22, 0.26], { sides: 6, stacks: 4, color: ICE });

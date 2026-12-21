@@ -179,6 +179,7 @@ const ALWAYS: Control[] = [
     ['M', 'PISTE MAP'],
     ['J', 'JOBS'],
     ['H', 'HELI-SKIING'],
+    ['P', 'PHOTO MODE'],
     ['R', 'RESTART RUN'],
     ['ESC', 'MENU']
 ];

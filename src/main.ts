@@ -19,6 +19,7 @@ import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiT
 import { initCamera, updateCamera, snapCamera } from './camera';
 import { initMenu, isMenuOpen } from './menu';
 import { updateAudio, audioLevels } from './audio';
+import { isPhotoMode, updatePhotoMode } from './photoMode';
 
 // --------------------------------------------------
 // ALPINE - main entry point
@@ -121,6 +122,14 @@ app.on('update', (dt: number) => {
         return;
     }
 
+    // Photo mode (P): the game stops, the camera is free
+    if (isPhotoMode()) {
+        safely('photo mode', () => updatePhotoMode(dt));
+        updateGlider(0);
+        updateAudio(dt, null);
+        return;
+    }
+
     const input = readInput();
 
     // The lifts run first: they move the player while they ride them
@@ -159,9 +168,9 @@ app.on('update', (dt: number) => {
     const onRide = player.riding || player.onCarpet || player.towed >= 0;
     showSpeed(player.speed, !onRide);
     showControls(onRide ? 'ride' : player.wingsuit ? 'suit' : player.gliding ? 'fly' : player.climbing ? 'climb' : player.skinning ? 'tour' : player.sledding ? 'sled' : player.onFoot ? 'walk' : 'ski');
-    // (under the wing or in a taxi you aren't on a piste, whatever is below)
+    // (under the wing, in a taxi or indoors you aren't on a piste, whatever is below)
     const place = player.wingsuit ? `Wingsuit · ${Math.round(player.heightAboveGround)} m above the ground` : player.gliding ? 'Gliding' : player.inHeli ? 'Helicopter' : player.inTaxi ? 'Taxi' : world.placeAt?.(player.x, player.z) ?? '';
-    const piste = player.gliding || player.wingsuit || player.inTaxi ? null : pisteAt(player.x, player.z);
+    const piste = player.gliding || player.wingsuit || player.inTaxi || player.indoors ? null : pisteAt(player.x, player.z);
     showPiste(piste, place);
     // The career: kilometres skied, top speed, pistes and lifts discovered
     updateCareer(dt, {

@@ -33,6 +33,7 @@ import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
 import { SledRuns, addSledPistes } from './sledRuns.ts';
 import { GlacierPalace } from './glacierPalace.ts';
+import { setPhotoBlocked } from '../photoMode';
 import { Crevasses } from './crevasses.ts';
 import { ResortSkiJump } from './skiJump.ts';
 import { NightSky } from './nightSky.ts';
@@ -271,6 +272,8 @@ export function createResortWorld(slug: string): World {
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot(), macro);
             rescue = new AvalancheRescue(ground, avalanche, macro);
+            // (P is the probe while you search for someone buried)
+            setPhotoBlocked(() => rescue.active);
             jobs.setAvalanche(rescue, avalanche);
             map.setJob(() => rescue.mapTarget() ?? jobs.mapTarget() ?? encounters.mapTarget() ?? heli.mapTarget());
             restaurants = new ResortRestaurants(ground, village.places);
@@ -392,7 +395,7 @@ export function createResortWorld(slug: string): World {
 
         // The street you're on (shown instead of OFF-PISTE in the village)
         // (and between the houses, the village's name)
-        placeAt: (x, z) => streets.index.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
+        placeAt: (x, z) => (palace?.isInside ? 'Glacier Palace · 15 m under the ice' : '') || streets.index.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
 
         mapOpen: () => map.isOpen(),
         updateMap: dt => map.update(dt),
