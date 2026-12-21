@@ -11,6 +11,7 @@ import { isMenuOpen } from '../menu';
 import { setSnowfallHidden } from '../effects/snowfall';
 import type { ResortGround } from './resortGround.ts';
 import type { ResortLifts } from './resortLifts.ts';
+import { buildSurface, noise, smin, type SurfaceData } from './surfaceNets.ts';
 
 // --------------------------------------------------
 // THE GLACIER PALACE
@@ -91,28 +92,6 @@ const LAMPS: Lamp[] = [
     { p: [1.5, 0.15, 47], i: 1.0, tint: COOL }
 ];
 
-// ---------- smooth noise (for the ice's irregular walls and its look) ----------
-function hash(x: number, y: number, z: number): number {
-    let h = (x * 374761393 + y * 668265263 + z * 1274126177) | 0;
-    h = (h ^ (h >>> 13)) * 1274126177;
-    return ((h ^ (h >>> 16)) & 0xffff) / 0xffff;
-}
-function noise(x: number, y: number, z: number): number {
-    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-    const fx = x - ix, fy = y - iy, fz = z - iz;
-    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
-    const l = (a: number, b: number, t: number) => a + (b - a) * t;
-    return l(
-        l(l(hash(ix, iy, iz), hash(ix + 1, iy, iz), ux), l(hash(ix, iy + 1, iz), hash(ix + 1, iy + 1, iz), ux), uy),
-        l(l(hash(ix, iy, iz + 1), hash(ix + 1, iy, iz + 1), ux), l(hash(ix, iy + 1, iz + 1), hash(ix + 1, iy + 1, iz + 1), ux), uy),
-        uz) * 2 - 1;
-}
-
-function smin(a: number, b: number, k: number): number {
-    const h = Math.max(0, Math.min(1, 0.5 + 0.5 * (b - a) / k));
-    return b + (a - b) * h - k * h * (1 - h);
-}
-
 // < 0 in the cave's air, > 0 in the ice (about metres)
 function shapeField(x: number, y: number, z: number): number {
     let f = 1e6;                     // (not Infinity: blending with it gives NaN)
@@ -186,10 +165,8 @@ function iceColour(x: number, y: number, z: number, nx: number, ny: number, nz: 
     ];
 }
 
-// ---------- the ice surface ("surface nets"): a point in every grid
-// cube the surface passes through, joined into squares across every
-// grid edge it crosses ----------
-function buildCave(): { positions: number[]; normals: number[]; colors: number[]; indices: number[] } {
+// ---------- the ice surface (one seamless mesh: surfaceNets.ts) ----------
+function buildCave(): SurfaceData {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y1 = 0;
     for (const t of TUBES) {
         x0 = Math.min(x0, t.a[0] - t.r, t.b[0] - t.r); x1 = Math.max(x1, t.a[0] + t.r, t.b[0] + t.r);
@@ -202,70 +179,8 @@ function buildCave(): { positions: number[]; normals: number[]; colors: number[]
         y1 = Math.max(y1, r.c[1] + r.r[1]);
     }
     const margin = 1.6;
-    const ox = x0 - margin, oy = -0.6, oz = z0 - margin;
-    const nx = Math.ceil((x1 - x0 + 2 * margin) / CELL) + 1;
-    const ny = Math.ceil((y1 + margin + 0.6) / CELL) + 1;
-    const nz = Math.ceil((z1 - z0 + 2 * margin) / CELL) + 1;
-    const at = (i: number, j: number, k: number) => (k * ny + j) * nx + i;
-    const values = new Float32Array(nx * ny * nz);
-    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        values[at(i, j, k)] = field(ox + i * CELL, oy + j * CELL, oz + k * CELL);
-    }
-
-    const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [];
-    const cellAt = (i: number, j: number, k: number) => (k * (ny - 1) + j) * (nx - 1) + i;
-    const vertexOf = new Int32Array((nx - 1) * (ny - 1) * (nz - 1)).fill(-1);
-    const corners = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
-    const edges = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
-    const v = new Float32Array(8);
-    for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-        let inside = 0;
-        for (let c = 0; c < 8; c++) {
-            v[c] = values[at(i + corners[c][0], j + corners[c][1], k + corners[c][2])];
-            if (v[c] < 0) inside++;
-        }
-        if (inside === 0 || inside === 8) continue;
-        let sx = 0, sy = 0, sz = 0, n = 0;
-        for (const [a, b] of edges) {
-            if ((v[a] < 0) === (v[b] < 0)) continue;
-            const t = v[a] / (v[a] - v[b]);
-            sx += corners[a][0] + (corners[b][0] - corners[a][0]) * t;
-            sy += corners[a][1] + (corners[b][1] - corners[a][1]) * t;
-            sz += corners[a][2] + (corners[b][2] - corners[a][2]) * t;
-            n++;
-        }
-        const px = ox + (i + sx / n) * CELL, py = oy + (j + sy / n) * CELL, pz = oz + (k + sz / n) * CELL;
-        // its normal: out of the ice, into the air
-        const e = 0.2;
-        let gx = field(px - e, py, pz) - field(px + e, py, pz);
-        let gy = field(px, py - e, pz) - field(px, py + e, pz);
-        let gz = field(px, py, pz - e) - field(px, py, pz + e);
-        const gl = Math.hypot(gx, gy, gz) || 1;
-        gx /= gl; gy /= gl; gz /= gl;
-        vertexOf[cellAt(i, j, k)] = positions.length / 3;
-        positions.push(px, py, pz);
-        normals.push(gx, gy, gz);
-        const c = iceColour(px, py, pz, gx, gy, gz);
-        colors.push(c[0], c[1], c[2], 255);
-    }
-    const quad = (a: number, b: number, c: number, d: number, flip: boolean) => {
-        if (a < 0 || b < 0 || c < 0 || d < 0) return;
-        if (flip) indices.push(a, c, b, a, d, c);
-        else indices.push(a, b, c, a, c, d);
-    };
-    for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
-        const here = values[at(i, j, k)] < 0;
-        if (i < nx - 1 && here !== (values[at(i + 1, j, k)] < 0)) {
-            quad(vertexOf[cellAt(i, j - 1, k - 1)], vertexOf[cellAt(i, j, k - 1)], vertexOf[cellAt(i, j, k)], vertexOf[cellAt(i, j - 1, k)], here);
-        }
-        if (j < ny - 1 && here !== (values[at(i, j + 1, k)] < 0)) {
-            quad(vertexOf[cellAt(i - 1, j, k - 1)], vertexOf[cellAt(i - 1, j, k)], vertexOf[cellAt(i, j, k)], vertexOf[cellAt(i, j, k - 1)], here);
-        }
-        if (k < nz - 1 && here !== (values[at(i, j, k + 1)] < 0)) {
-            quad(vertexOf[cellAt(i - 1, j - 1, k)], vertexOf[cellAt(i, j - 1, k)], vertexOf[cellAt(i, j, k)], vertexOf[cellAt(i - 1, j, k)], here);
-        }
-    }
-    return { positions, normals, colors, indices };
+    return buildSurface(field, [x0 - margin, -0.6, z0 - margin], [x1 + margin, y1 + margin, z1 + margin], CELL,
+        (x, y, z, nx, ny, nz) => iceColour(x, y, z, nx, ny, nz));
 }
 
 // ---------- the sculptures (clear ice, on blocks of ice) ----------

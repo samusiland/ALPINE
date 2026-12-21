@@ -33,6 +33,7 @@ import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
 import { SledRuns, addSledPistes } from './sledRuns.ts';
 import { GlacierPalace } from './glacierPalace.ts';
+import { IgluDorf } from './igluDorf.ts';
 import { setPhotoBlocked } from '../photoMode';
 import { Crevasses } from './crevasses.ts';
 import { ResortSkiJump } from './skiJump.ts';
@@ -98,6 +99,7 @@ export function createResortWorld(slug: string): World {
     let parks: ResortParks;
     let sledRuns: SledRuns;
     let palace: GlacierPalace;
+    let iglu: IgluDorf;
     let crevasses: Crevasses;
     let skiJump: ResortSkiJump | null = null;
     let nightSky: NightSky;
@@ -142,6 +144,8 @@ export function createResortWorld(slug: string): World {
             parks = new ResortParks(ground);
             // the sled runs' racks and signs, and your sled
             sledRuns = new SledRuns(ground);
+            // the igloo village beside it (between Rotenboden and Riffelberg)
+            iglu = new IgluDorf(ground, sledRuns);
             // the ski jump's event hill at Sunnegga (its snow too, before the terrain)
             skiJump = resort.slug === 'zermatt' ? new ResortSkiJump(ground) : null;
 
@@ -386,6 +390,7 @@ export function createResortWorld(slug: string): World {
             border.update(dt);
             properties.update(dt, races.active);
             palace.update(dt, races.active);
+            iglu.update(dt, races.active);
             people.update(dt, cameraEntity.getPosition());
             // (your taxi first: it tells the traffic where your taxi goes)
             taxis.update(dt, races.active);
@@ -395,7 +400,7 @@ export function createResortWorld(slug: string): World {
 
         // The street you're on (shown instead of OFF-PISTE in the village)
         // (and between the houses, the village's name)
-        placeAt: (x, z) => (palace?.isInside ? 'Glacier Palace · 15 m under the ice' : '') || streets.index.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
+        placeAt: (x, z) => (palace?.isInside ? 'Glacier Palace · 15 m under the ice' : iglu?.isInside ? 'Iglu-Dorf · 2,727 m' : '') || streets.index.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
 
         mapOpen: () => map.isOpen(),
         updateMap: dt => map.update(dt),
@@ -403,7 +408,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

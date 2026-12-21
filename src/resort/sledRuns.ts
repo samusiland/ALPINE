@@ -156,7 +156,7 @@ function signTexture(run: SledRunMap, length: number): pc.Texture {
     return canvasTexture(canvas, `${run.name} sign`, true);
 }
 
-interface PlacedRun {
+export interface PlacedRun {
     run: SledRunMap;
     line: Point[];
     along: number[];
@@ -166,7 +166,7 @@ interface PlacedRun {
 
 export class SledRuns {
     private readonly ground: ResortGround;
-    private readonly runs: PlacedRun[] = [];
+    readonly runs: PlacedRun[] = [];
     private readonly sled: pc.Entity;   // yours, under you while you sled
     private hint = '';
     private wasPressed = false;
@@ -212,7 +212,7 @@ export class SledRuns {
 
     // A point beside the run, `s` metres down it, `side` metres to its right;
     // and the run's heading there
-    private beside(line: Point[], along: number[], s: number, side: number) {
+    beside(line: Point[], along: number[], s: number, side: number) {
         let i = 1;
         while (i < line.length - 1 && along[i] < s) i++;
         const [ax, az] = line[i - 1], [bx, bz] = line[i];
