@@ -41,6 +41,7 @@ const EYE = 1.75;
 // Where it is: under the glacier plateau south of the summit (the
 // cable car's top station is on the north side of the peak)
 const PLATEAU = { x: 561, z: 3025 };
+const SURVEY_N = 301;               // matterhorn.bin: heights across, and down
 
 // ---------- the shape of the cave ----------
 // Tunnels (between two points, arched) and chambers (domes), blended
@@ -66,7 +67,7 @@ const TUBE_MIDDLE = 1.1, TUBE_TALL = 1.15;          // (a tunnel's arch: its mid
 // The sculptures: where, what, and how far you keep from them
 const SCULPTURES = [
     // (facing: radians, 0 = +x; each turned to the way you come at it)
-    { x: 0, z: 32, name: 'THE MATTERHORN', radius: 1.9, facing: Math.atan2(-3.8, -2.4) },
+    { x: 0, z: 32, name: 'THE MATTERHORN (TERRAIN © SWISSTOPO)', radius: 1.9, facing: Math.atan2(-3.8, -2.4) },
     { x: -22.5, z: 46.5, name: 'AN IBEX', radius: 1.2, facing: 0 },
     { x: 25.5, z: 35.5, name: 'A GOLDEN EAGLE', radius: 1.2, facing: -Math.PI / 2 },
     { x: 2, z: 58.5, name: 'TWO MARMOTS', radius: 1.1, facing: -Math.PI / 2 }
@@ -215,6 +216,7 @@ const STEEL: RGB = [150, 152, 156];
 // ---------- the palace ----------
 export class GlacierPalace {
     private readonly ground: ResortGround;
+    private survey: Uint16Array | null = null;   // the Matterhorn's heights (matterhorn.bin)
     private readonly portal: { x: number; z: number; outX: number; outZ: number } | null = null;
     private origin = { x: PLATEAU.x, y: 0, z: PLATEAU.z };
     private cave: pc.Entity | null = null;          // (built the first time you go in)
@@ -229,6 +231,11 @@ export class GlacierPalace {
 
     constructor(ground: ResortGround, lifts: ResortLifts) {
         this.ground = ground;
+        // (swisstopo's survey of the Matterhorn, for its statue: fetched now, used when you first go in)
+        fetch(`${import.meta.env.BASE_URL}resorts/${encodeURIComponent(ground.resort.slug)}/matterhorn.bin`)
+            .then(r => r.ok ? r.arrayBuffer() : null)
+            .then(b => { if (b && b.byteLength === SURVEY_N * SURVEY_N * 2) this.survey = new Uint16Array(b); })
+            .catch(() => { /* (then the game's own heights) */ });
         const exit = ground.resort.slug === 'zermatt' ? lifts.topExit(/MATTERHORN GLACIER PARADISE/) : null;
         if (exit) {
             // a door in the station's side wall, a few metres back down the
@@ -334,7 +341,16 @@ export class GlacierPalace {
         // (the Matterhorn's statue: the real mountain, seen from Zermatt)
         const origin = this.ground.resort.origin;
         const [sx, sz] = toLocal(origin, 7.6586, 45.9763), [zx, zz] = toLocal(origin, 7.7486, 46.0207);
-        const mountain = matterhornRelief((x, z) => this.ground.landHeight(x, z), { x: sx, z: sz }, { x: zx, z: zz });
+        const survey = this.survey;
+        const mountain = survey
+            // swissALTI3D: 301 x 301 heights, 10 m apart, rows southwards, the summit in the middle (metres above 2,000, in quarters)
+            ? matterhornRelief((x, z) => {
+                const fi = Math.max(0, Math.min(SURVEY_N - 1.001, x / 10 + (SURVEY_N - 1) / 2)), fj = Math.max(0, Math.min(SURVEY_N - 1.001, z / 10 + (SURVEY_N - 1) / 2));
+                const i = Math.floor(fi), j = Math.floor(fj), ti = fi - i, tj = fj - j;
+                const v = (a: number, b: number) => survey[(j + b) * SURVEY_N + i + a] / 4 + 2000;
+                return (v(0, 0) * (1 - ti) + v(1, 0) * ti) * (1 - tj) + (v(0, 1) * (1 - ti) + v(1, 1) * ti) * tj;
+            }, { x: 0, z: 0 }, { x: zx - sx, z: zz - sz })
+            : matterhornRelief((x, z) => this.ground.landHeight(x, z), { x: sx, z: sz }, { x: zx, z: zz });
         const carved = carveSculptures(SCULPTURES, (x, y, z, nx, ny, nz) => iceColour(x, y, z, nx, ny, nz, true), mountain);
         const sculptures = new pc.Mesh(app.graphicsDevice);
         sculptures.setPositions(new Float32Array(carved.positions));

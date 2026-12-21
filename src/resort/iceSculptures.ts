@@ -52,11 +52,13 @@ function rock(u: number, y: number, w: number, base: number): number {
 }
 
 // ---------- THE MATTERHORN ----------
-// Not drawn by eye: a scaled copy of the real mountain, from the same
-// elevation data as the one outside (matterhornRelief), seen from
-// Zermatt: the Hörnli ridge coming at you, the east face left, the north
-// face right. Heights stretched a little, as sculptors do, so it reads.
-// On a block of ice, the glacier at its foot.
+// Not drawn by eye: a scaled copy of the real mountain, from swisstopo's
+// survey of it (swissALTI3D 2024, © swisstopo: public/resorts/zermatt/
+// matterhorn.bin, 3 km square round the summit, a height every 10 m),
+// seen from Zermatt. Its surface is that grid itself (one point a
+// centimetre on the statue, every 10 m of mountain), the gullies
+// shaded. Heights stretched a little, as sculptors do, so it reads. On
+// a round block of ice.
 const MH_BASE = 0.5;               // the block's top
 const MH_RADIUS = 1.6;             // m: how far the mountain reaches on the block
 const MH_TALL = 1.8;               // m: the summit above the block (true proportions, 1.3× taller)
@@ -76,7 +78,7 @@ export function matterhornRelief(height: (x: number, z: number) => number, summi
     }
     const l = Math.hypot(toward.x - top.x, toward.z - top.z) || 1;
     const fx = (toward.x - top.x) / l, fz = (toward.z - top.z) / l;
-    const n = 161, heights = new Float32Array(n * n);
+    const n = 301, heights = new Float32Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         // (u forward, to Zermatt; w to the statue's left: turned like it, never mirrored)
         const u = (i / (n - 1) * 2 - 1) * MH_REAL_RADIUS, w = (j / (n - 1) * 2 - 1) * MH_REAL_RADIUS;
@@ -86,31 +88,55 @@ export function matterhornRelief(height: (x: number, z: number) => number, summi
     return { n, heights };
 }
 
-function reliefAt(u: number, w: number): number {
-    if (!relief) return 0;
-    const { n, heights } = relief;
-    const fi = (u / MH_RADIUS * 0.5 + 0.5) * (n - 1), fj = (w / MH_RADIUS * 0.5 + 0.5) * (n - 1);
-    const i = Math.max(0, Math.min(n - 2, Math.floor(fi))), j = Math.max(0, Math.min(n - 2, Math.floor(fj)));
-    const ti = Math.max(0, Math.min(1, fi - i)), tj = Math.max(0, Math.min(1, fj - j));
-    const a = heights[j * n + i], b = heights[j * n + i + 1], c = heights[(j + 1) * n + i], d = heights[(j + 1) * n + i + 1];
-    return (a * (1 - ti) + b * ti) * (1 - tj) + (c * (1 - ti) + d * ti) * tj;
-}
-
+// (the block; the mountain on it is its own mesh: mountainMesh)
 function matterhorn(u: number, y: number, w: number): number {
-    // (a round block of ice)
     const r = Math.hypot(u, w);
     const bx = r - 1.68, by = Math.abs(y - 0.25) - 0.25;
-    const block = Math.min(Math.max(bx, by), 0) + Math.hypot(Math.max(bx + 0.05, 0), Math.max(by + 0.05, 0)) - 0.05;
-    // (the mountain fades into the glacier at the block's edge)
-    const edge = Math.max(0, Math.min(1, (MH_RADIUS - r) / 0.25));
-    const e = 0.01;
-    const h = reliefAt(u, w) * edge;
-    const gu = (reliefAt(u + e, w) * edge - h) / e, gw = (reliefAt(u, w + e) * edge - h) / e;
-    let d = (y - MH_BASE - h) / Math.sqrt(1 + gu * gu + gw * gw);
-    d = Math.max(d, r - MH_RADIUS - 0.02);
-    // (chisel marks)
-    d += 0.004 * noise(u * 25, y * 25, w * 25);
-    return join(Math.max(d, -y), block, 0.04);
+    return Math.min(Math.max(bx, by), 0) + Math.hypot(Math.max(bx + 0.05, 0), Math.max(by + 0.05, 0)) - 0.05;
+}
+
+// The mountain: the survey's grid as a surface, in the statue's frame
+// (u, w), turned and moved into place by `place`
+function mountainMesh(out: SurfaceData, place: (u: number, y: number, w: number) => [number, number, number],
+    turn: (nu: number, nw: number) => [number, number], colour: Colour) {
+    if (!relief) return;
+    const { n, heights } = relief;
+    const step = 2 * MH_RADIUS / (n - 1);
+    const at = (i: number, j: number) => heights[Math.max(0, Math.min(n - 1, j)) * n + Math.max(0, Math.min(n - 1, i))];
+    // (the height on the statue: fading into the block at its edge; past
+    // the edge just under the block's top, out of sight)
+    const y = (i: number, j: number) => {
+        const u = -MH_RADIUS + i * step, w = -MH_RADIUS + j * step;
+        const r = Math.hypot(u, w);
+        if (r > MH_RADIUS) return MH_BASE - 0.006;
+        return MH_BASE + at(i, j) * Math.min(1, (MH_RADIUS - r) / 0.2);
+    };
+    const index = new Int32Array(n * n).fill(-1);
+    const base = out.positions.length / 3;
+    let count = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const u = -MH_RADIUS + i * step, w = -MH_RADIUS + j * step;
+        if (Math.hypot(u, w) > MH_RADIUS + 2 * step) continue;
+        const h = y(i, j);
+        // the slope (for its normal) and how hollow it is here (a gully, darker)
+        const du = (y(i + 1, j) - y(i - 1, j)) / (2 * step), dw = (y(i, j + 1) - y(i, j - 1)) / (2 * step);
+        const hollow = (y(i + 1, j) + y(i - 1, j) + y(i, j + 1) + y(i, j - 1) - 4 * h) / (step * step);
+        let nu = -du, ny = 1, nw = -dw;
+        const l = Math.hypot(nu, ny, nw); nu /= l; ny /= l; nw /= l;
+        const [px, py, pz] = place(u, h, w);
+        const [nx, nz] = turn(nu, nw);
+        const c = colour(px, py, pz, nx, ny, nz);
+        const k = Math.max(0.55, Math.min(1.1, 1 - 0.0035 * hollow));
+        out.positions.push(px, py, pz);
+        out.normals.push(nx, ny, nz);
+        out.colors.push(Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k), 255);
+        index[j * n + i] = base + count++;
+    }
+    for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+        const a = index[j * n + i], b = index[j * n + i + 1], c = index[(j + 1) * n + i + 1], d = index[(j + 1) * n + i];
+        if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+        out.indices.push(a, c, b, a, d, c);
+    }
 }
 
 // ---------- AN IBEX ----------
@@ -265,7 +291,7 @@ function marmots(u: number, y: number, w: number): number {
 // reaches (u, w either way) and how tall it is
 interface Carving { shape: (u: number, y: number, w: number) => number; reach: number; tall: number; cell: number }
 const CARVINGS: Carving[] = [
-    { shape: matterhorn, reach: 1.78, tall: MH_BASE + MH_TALL + 0.1, cell: 0.035 },
+    { shape: matterhorn, reach: 1.76, tall: MH_BASE + 0.1, cell: 0.035 },
     { shape: ibex, reach: 1.0, tall: 2.15, cell: 0.03 },
     { shape: eagle, reach: 1.0, tall: 1.95, cell: 0.026 },
     { shape: marmots, reach: 0.95, tall: 1.35, cell: 0.024 }
@@ -318,6 +344,11 @@ export function carveSculptures(spots: SculptureSpot[], colour: Colour, mountain
         for (const v of data.normals) all.normals.push(v);
         for (const v of data.colors) all.colors.push(v);
         for (const index of data.indices) all.indices.push(index + offset);
+        // (the Matterhorn's mountain, on its block)
+        if (carving.shape === matterhorn) {
+            mountainMesh(all, (u, y, w) => [spot.x + u * cos - w * sin, y, spot.z + u * sin + w * cos],
+                (nu, nw) => [nu * cos - nw * sin, nu * sin + nw * cos], colour);
+        }
     });
     return all;
 }
