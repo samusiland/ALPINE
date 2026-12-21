@@ -67,6 +67,37 @@ const STEEL: RGB = [120, 124, 132];
 const ROPE: RGB = [196, 40, 30];
 const POST: RGB = [96, 70, 46];
 
+// A run's line in local metres, its corners rounded into curves. The map
+// draws a run as straight pieces meeting at corners; at a sharp corner
+// the inside edge of the track took its height from both pieces, and the
+// snow there stepped up and down (a little ramp, 48° at 1,057 m down
+// Rotenboden). Real runs are built round in their bends: each corner
+// becomes an arc as wide as the pieces either side allow.
+const BEND_RADIUS = 30;             // m: the widest a bend is rounded
+const BEND_STEP = 4;                // degrees of turn between points in a bend
+function runLine(run: SledRunMap, origin: { lat: number; lon: number }): Point[] {
+    const raw = run.line.map(([lon, lat]) => toLocal(origin, lon, lat));
+    const out: Point[] = [raw[0]];
+    for (let i = 1; i < raw.length - 1; i++) {
+        const [px, pz] = raw[i - 1], [cx, cz] = raw[i], [nx, nz] = raw[i + 1];
+        const l1 = Math.hypot(cx - px, cz - pz), l2 = Math.hypot(nx - cx, nz - cz);
+        if (l1 < 1e-3 || l2 < 1e-3) continue;
+        const ux = (cx - px) / l1, uz = (cz - pz) / l1, vx = (nx - cx) / l2, vz = (nz - cz) / l2;
+        const turn = Math.acos(Math.max(-1, Math.min(1, ux * vx + uz * vz)));
+        if (turn < 0.03) { out.push(raw[i]); continue; }
+        // (the curve starts and ends where the corner's arc meets each piece)
+        const t = Math.min(BEND_RADIUS * Math.tan(turn / 2), l1 * 0.45, l2 * 0.45);
+        const ax = cx - ux * t, az = cz - uz * t, bx = cx + vx * t, bz = cz + vz * t;
+        const n = Math.max(2, Math.ceil(turn * 180 / Math.PI / BEND_STEP));
+        for (let k = 0; k <= n; k++) {
+            const f = k / n, g = 1 - f;
+            out.push([g * g * ax + 2 * g * f * cx + f * f * bx, g * g * az + 2 * g * f * cz + f * f * bz]);
+        }
+    }
+    out.push(raw[raw.length - 1]);
+    return out;
+}
+
 // The runs as narrow pistes on the map, before the ground is built
 // (so they're packed: groomed, levelled across)
 export function addSledPistes(slug: string, origin: { lat: number; lon: number }, pistes: Piste[]) {
@@ -74,7 +105,7 @@ export function addSledPistes(slug: string, origin: { lat: number; lon: number }
         if (run.slug !== slug) continue;
         pistes.push({
             id: run.osm, name: run.name, ref: '', difficulty: 'sled', area: false, groomed: true,
-            points: run.line.map(([lon, lat]) => toLocal(origin, lon, lat))
+            points: runLine(run, origin)
         });
     }
 }
@@ -181,7 +212,7 @@ export class SledRuns {
         const racks = new MeshBuilder();
         for (const run of RUNS) {
             if (run.slug !== ground.resort.slug) continue;
-            const line = run.line.map(([lon, lat]) => toLocal(origin, lon, lat));
+            const line = runLine(run, origin);
             const along = [0];
             for (let i = 1; i < line.length; i++) along.push(along[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
             const length = along[along.length - 1];
