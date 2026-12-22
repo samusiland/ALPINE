@@ -27,6 +27,7 @@ import { gear, waxFriction } from './equipment';
 import { energy } from './restaurants';
 import { powderDepth } from './weatherCycle';
 import { snowHere } from './snowConditions';
+import { setSnowfallIndoors } from './effects/snowfall';
 
 // --------------------------------------------------
 // PLAYER MOVEMENT PHYSICS
@@ -57,6 +58,7 @@ const PUSH_ACCELERATION = 3.0;    // skating/poling push at low speed (W)
 const PUSH_MAX_SPEED = 6;         // pushing only helps below this speed
 const SNOWPLOUGH_BRAKE = 3.5;     // S on its own
 const HOCKEY_STOP_BRAKE = 9.0;    // S + turn
+const HOCKEY_TURN = 0.3;          // ...the way you're going only turns this much of a turn: the skis go across, you slide on straight
 const CRASH_BRAKE = 6.5;          // sliding on your side after a crash (a body drags more than skis)
 const GETTING_UP = 0.95;          // the last seconds of a crash: getting up (skier.ts GET_UP_TIME)...
 const UP_BELOW = 2.5;             // ...which waits till you've slid to (nearly) a stop, m/s
@@ -291,6 +293,8 @@ let indoorWalk: ((dt: number, input: PlayerInput) => void) | null = null;
 export function setIndoorWalk(walk: ((dt: number, input: PlayerInput) => void) | null) {
     indoorWalk = walk;
     player.indoors = !!walk;
+    // (no snow falling indoors)
+    setSnowfallIndoors(!!walk);
 }
 
 export function setWalkLeader(leader: ((dt: number, input: PlayerInput) => void) | null) {
@@ -838,13 +842,17 @@ function updateCarveLink(dt: number, direction: number) {
     player.carveGrace = 0;
 }
 
-// Turns an in-air rotation towards the nearest landable angle (a whole
-// multiple of `unit` degrees): fast when far off, gentle near the end
-// One rotation in the air (the spin, or the flip): how fast it turns,
-// which way (fixed once you've committed), whether it has stopped
+// One rotation in the air (the spin, or the flip). Start it whenever you
+// like; its direction is then fixed for the rest of the jump (as with
+// real angular momentum: you can't turn it back the other way). Holding
+// the key keeps it at full speed; letting go or pressing the other key
+// slows it, but it carries on round to the next half turn / whole flip.
+// Once it has stopped there you can start another, the same way round.
+// (Just off the lip the way is still free to choose: a turn you were
+// carving on the snow doesn't force a spin.)
 class AirRotation {
-    private rate = 0;                 // degrees a second (+ or -)
-    private done = false;             // stopped in the air: no new rotation till you land
+    private rate = 0;                 // degrees a second (+ or -): 0 = not turning
+    private way = 0;                  // the direction of this jump's rotation (0 = none yet)
     private readonly unit: number;    // degrees it settles on (a half turn, a whole flip)
     private readonly slowest: number; // degrees a second it never slows below, carrying round
     constructor(unit: number, slowest: number) {
@@ -854,25 +862,26 @@ class AirRotation {
 
     reset() {
         this.rate = 0;
-        this.done = false;
+        this.way = 0;
     }
 
     step(angle: number, input: number, full: number, airTime: number, dt: number): number {
-        const choosing = airTime < ROTATION_COMMIT;
-        const way = Math.sign(this.rate);
-        if (choosing) {
-            // (just off the lip: the rotation is still being set up, either way)
-            if (input !== 0) {
-                this.rate = input * full;
+        if (airTime < ROTATION_COMMIT) {
+            // just off the lip: either way, or none
+            this.way = input;
+            this.rate = input * full;
+            return input !== 0 ? angle + this.rate * dt : settleRotation(angle, this.unit, full || 1, dt);
+        }
+        if (this.rate === 0) {
+            // not turning: start one (only the way this jump's rotation goes)
+            if (input !== 0 && (this.way === 0 || input === this.way)) {
+                this.way = input;
+                this.rate = input * Math.max(full, this.slowest);
                 return angle + this.rate * dt;
             }
-            this.rate = 0;
-            return settleRotation(angle, this.unit, full || 1, dt);
-        }
-        if (this.done || way === 0) {
-            this.done = this.done || way === 0;
             return settleRotation(angle, this.unit, Math.max(full, 1), dt);
         }
+        const way = Math.sign(this.rate);
         if (input === way) {
             // still pulling it round: full speed
             this.rate = way * Math.max(Math.abs(this.rate), full);
@@ -887,7 +896,6 @@ class AirRotation {
         const left = next - angle;
         if (Math.abs(left) <= speed * dt) {
             this.rate = 0;
-            this.done = true;
             return next;
         }
         return angle + this.rate * dt;
@@ -1043,7 +1051,9 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         const maxSpeed = settings.maxSpeedKmh / 3.6;
         player.speed = clamp(player.speed + acceleration * dt, 0, maxSpeed);
 
-        player.heading += Math.sign(player.edge) * turnRate * 180 / Math.PI * dt;
+        // (in a hockey stop the skis are thrown across, but you carry on
+        // the way you were going, scraping to a stop)
+        player.heading += Math.sign(player.edge) * turnRate * 180 / Math.PI * dt * (frame.hockeyStopping ? HOCKEY_TURN : 1);
         // (the classic mountain keeps you facing down the hill; on a real
         // one you can face anywhere: gravity slows you going uphill)
         player.heading = freeHeading
@@ -1090,8 +1100,11 @@ function physicsStep(dt: number, frame: PlayerFrame) {
     player.x += sin * player.speed * dt;
     player.z += cos * player.speed * dt;
 
-    // Sideways slide when braking and turning
-    if (!player.airborne && frame.braking && steering !== 0) {
+    // Sideways slide when braking and turning (slowly: in a hockey stop
+    // you slide on straight, see HOCKEY_TURN)
+    if (!player.airborne && frame.hockeyStopping) {
+        // (no sideways push)
+    } else if (!player.airborne && frame.braking && steering !== 0) {
         const slideSpeed = steering * player.speed * 0.0875;
 
         player.x += cos * slideSpeed * dt;

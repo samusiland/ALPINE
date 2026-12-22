@@ -64,7 +64,8 @@ const DISCIPLINE_NAMES: Record<Discipline, string> = { slalom: 'Slalom', gs: 'Gi
 // straight through, you turn round every one. (`measured` allows for
 // the longer, curving line through them.)
 const COURSE: Record<Discipline, { first: number; spacing: number; offset: number; width: number; speedCap: number; drag: number; measured: number }> = {
-    slalom: { first: 25, spacing: 18, offset: 4.8, width: 5, speedCap: 15, drag: 0.0018, measured: 1.45 },
+    // (slalom: further apart than a real one's 10-13 m, which the game's turns can't follow)
+    slalom: { first: 25, spacing: 26, offset: 4, width: 5.5, speedCap: 15, drag: 0.0018, measured: 1.45 },
     gs: { first: 35, spacing: 36, offset: 6.5, width: 6, speedCap: 19, drag: 0.0016, measured: 1.31 },
     superg: { first: 50, spacing: 62, offset: 8, width: 7, speedCap: 26, drag: 0.0012, measured: 1.11 },
     downhill: { first: 70, spacing: 125, offset: 7, width: 9, speedCap: 34, drag: 0.0009, measured: 0.98 }

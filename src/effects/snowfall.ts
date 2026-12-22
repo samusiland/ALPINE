@@ -147,10 +147,21 @@ const right = new pc.Vec3();
 const up = new pc.Vec3();
 
 // Under cover (the Glacier Palace, under the ice): no snow falls there
+let covered = false;
+// ...nor indoors (your home, an igloo: player.ts says when)
+let indoors = false;
 let hidden = false;
 export function setSnowfallHidden(hide: boolean) {
-    hidden = hide;
-    if (entity) entity.enabled = !hide && look.flakes > 0;
+    covered = hide;
+    showOrHide();
+}
+export function setSnowfallIndoors(inside: boolean) {
+    indoors = inside;
+    showOrHide();
+}
+function showOrHide() {
+    hidden = covered || indoors;
+    if (entity) entity.enabled = !hidden && look.flakes > 0;
 }
 
 function updateSnowfall(dt: number) {
