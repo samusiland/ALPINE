@@ -58,7 +58,6 @@ const PUSH_ACCELERATION = 3.0;    // skating/poling push at low speed (W)
 const PUSH_MAX_SPEED = 6;         // pushing only helps below this speed
 const SNOWPLOUGH_BRAKE = 3.5;     // S on its own
 const HOCKEY_STOP_BRAKE = 9.0;    // S + turn
-const HOCKEY_TURN = 0.3;          // ...the way you're going only turns this much of a turn: the skis go across, you slide on straight
 const CRASH_BRAKE = 6.5;          // sliding on your side after a crash (a body drags more than skis)
 const GETTING_UP = 0.95;          // the last seconds of a crash: getting up (skier.ts GET_UP_TIME)...
 const UP_BELOW = 2.5;             // ...which waits till you've slid to (nearly) a stop, m/s
@@ -1051,9 +1050,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         const maxSpeed = settings.maxSpeedKmh / 3.6;
         player.speed = clamp(player.speed + acceleration * dt, 0, maxSpeed);
 
-        // (in a hockey stop the skis are thrown across, but you carry on
-        // the way you were going, scraping to a stop)
-        player.heading += Math.sign(player.edge) * turnRate * 180 / Math.PI * dt * (frame.hockeyStopping ? HOCKEY_TURN : 1);
+        player.heading += Math.sign(player.edge) * turnRate * 180 / Math.PI * dt;
         // (the classic mountain keeps you facing down the hill; on a real
         // one you can face anywhere: gravity slows you going uphill)
         player.heading = freeHeading
@@ -1100,11 +1097,8 @@ function physicsStep(dt: number, frame: PlayerFrame) {
     player.x += sin * player.speed * dt;
     player.z += cos * player.speed * dt;
 
-    // Sideways slide when braking and turning (slowly: in a hockey stop
-    // you slide on straight, see HOCKEY_TURN)
-    if (!player.airborne && frame.hockeyStopping) {
-        // (no sideways push)
-    } else if (!player.airborne && frame.braking && steering !== 0) {
+    // Sideways slide when braking and turning
+    if (!player.airborne && frame.braking && steering !== 0) {
         const slideSpeed = steering * player.speed * 0.0875;
 
         player.x += cos * slideSpeed * dt;
