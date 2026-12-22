@@ -82,6 +82,13 @@ const IDLE_LIMIT = 25;              // seconds standing still: out of the race
 const COUNTDOWN = 3.5;              // seconds from ENTER to GO
 const START_CLEAR = 40;             // metres below the start with nothing to hit near the line
 const START_ROOM = 3;               // ...within this many metres of it (a lift tower, a tree, a hut)
+// The least average gradient (drop per metre) for each kind of race
+const MIN_GRADE: Record<Discipline, number> = { slalom: 0.08, gs: 0.08, superg: 0.13, downhill: 0.12 };
+// No flat (or uphill) run-up to the start: it moves down the line until
+// the first metres fall properly, the next 20 m at least 6% and the next
+// 80 m at least 10% (moving no more than FLAT_MAX of the course)
+const FLAT_CHECKS: [number, number][] = [[20, 0.06], [80, 0.1]];
+const FLAT_MAX = 0.3;
 const DUEL_PRIZE = 0.3;             // a first duel win over a rival on a course: this share of the race's prize and reputation
 const DUEL_REPEAT = 0.08;           // ...beating them there again
 const RIVAL_SPREAD = 0.008;         // the rival's time from run to run (about ±0.8%)
@@ -340,7 +347,9 @@ export class ResortRaces {
                     }
                     if (climb > 6) continue;
                     const drop = g.baseHeight(course[0][0], course[0][1]) - g.baseHeight(course[course.length - 1][0], course[course.length - 1][1]);
-                    if (drop / cut < 0.08) continue;
+                    // (speed races need a steep enough piste: on a gentle one you're
+                    // poling along at 25 km/h)
+                    if (drop / cut < MIN_GRADE[slot.discipline]) continue;
                     // GS courses need width for their turns
                     const narrow = Math.min(...c.halves.slice(1));
                     if (slot.discipline !== 'downhill' && narrow < 7) continue;
@@ -375,6 +384,24 @@ export class ResortRaces {
         if (first > 0) {
             fine.points = fine.points.slice(first);
             fine.along = fine.along.slice(first).map(a => a - fine.along[first]);
+        }
+        // No flat run-up: start where the slope does (on a gentle first
+        // stretch you'd only be skating), if the course stays long enough
+        const falls = (i: number) => FLAT_CHECKS.every(([look, grade]) => {
+            const j = fine.along.findIndex(a => a >= fine.along[i] + look);
+            if (j < 0) return true;
+            return g.baseHeight(fine.points[i][0], fine.points[i][1]) - g.baseHeight(fine.points[j][0], fine.points[j][1]) >= grade * (fine.along[j] - fine.along[i]);
+        });
+        const total = fine.along[fine.along.length - 1];
+        let flat = 0;
+        if (!falls(0)) {
+            while (flat < fine.points.length - 1 && fine.along[flat] < total * FLAT_MAX && total - fine.along[flat] > slot.minLength &&
+                (!falls(flat) || blocked(flat))) flat++;
+        }
+        // (it ends up on a stretch that's blocked or too short: keep the start as it was)
+        if (flat > 0 && falls(flat) && !blocked(flat)) {
+            fine.points = fine.points.slice(flat);
+            fine.along = fine.along.slice(flat).map(a => a - fine.along[flat]);
         }
         // (and it finishes before anything standing on the line, a lift
         // station say, if the course is still long enough)
@@ -447,7 +474,7 @@ export class ResortRaces {
         // (the rival of this stage of your career is in it: see rivalStory.ts)
         placeStoryRival(field, slot.level, RIVALS);
 
-        const start = { x: line[0][0], z: line[0][1], heading: Math.atan2(line[3][0] - line[0][0], line[3][1] - line[0][1]) * 180 / Math.PI };
+        const start = { x: line[0][0], z: line[0][1], heading: Math.atan2(line[Math.min(8, line.length - 1)][0] - line[0][0], line[Math.min(8, line.length - 1)][1] - line[0][1]) * 180 / Math.PI };
         const venue = new pc.Entity('Race venue');
         app.root.addChild(venue);
         const banners = new pc.Entity('Race banners');

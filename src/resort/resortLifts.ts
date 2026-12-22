@@ -1069,6 +1069,9 @@ export class ResortLifts {
     private queues: QueueLink | null = null;
     private walkIn: { access: Access; lane: number; through: boolean } | null = null;
     private queuedAt: Access | null = null;
+    // (in the queue at a lift without gates: a gondola, a cable car, a drag lift)
+    private queuedLine: LiftLine | null = null;
+    private keepOutLine: LiftLine | null = null;     // (just left its queue: not straight back in)
     private keepOut: Access | null = null;  // left its queue: not again until you've skied off
     private queueBrakeWas = false;
     private doorMesh: pc.Mesh | null = null;
@@ -1716,6 +1719,14 @@ export class ResortLifts {
 
     // Your row is at the front: through your gate
     yourTurn(line: LiftLine) {
+        // (a lift without gates: on you get, from the front of the queue)
+        if (this.queuedLine === line && player.queued) {
+            this.queuedLine = null;
+            player.queued = false;
+            this.setHint('');
+            this.board(line);
+            return;
+        }
         const access = this.accesses.find(a => a.line === line);
         if (!access || !player.queued || this.queuedAt !== access) return;
         this.startWalkIn(access);
@@ -1750,20 +1761,30 @@ export class ResortLifts {
             this.updateWalkIn(dt);
             return true;
         }
+        // (moved out of the queue some other way: a restart, the map)
+        if (!player.queued && (this.queuedAt || this.queuedLine)) {
+            this.queues?.leave();
+            this.queuedAt = null;
+            this.queuedLine = null;
+        }
         if (player.queued) {
             const spot = this.queues?.spot();
             const access = this.queuedAt;
+            const queuedFor = access?.line ?? this.queuedLine;
             // (the queue's gone: the lift closed, you were moved off)
-            if (!spot || !access) {
+            if (!spot || !queuedFor) {
                 player.queued = false;
                 this.queuedAt = null;
+                this.queuedLine = null;
                 return false;
             }
             if (braked) {
                 this.queues!.leave();
                 player.queued = false;
                 this.queuedAt = null;
-                this.keepOut = access;
+                if (access) this.keepOut = access;
+                else this.keepOutLine = this.queuedLine;
+                this.queuedLine = null;
                 this.setHint('');
                 return false;
             }
@@ -1776,7 +1797,7 @@ export class ResortLifts {
             const turn = ((spot.heading - player.heading + 540) % 360) - 180;
             player.heading += Math.sign(turn) * Math.min(Math.abs(turn), 150 * dt);
             player.speed = 0;
-            const name = access.line.name;
+            const name = queuedFor.name;
             this.setHint(spot.ahead > 0
                 ? `IN THE QUEUE FOR THE ${name} · ${spot.ahead} ROW${spot.ahead > 1 ? 'S' : ''} AHEAD · HOLD W TO HURRY · S TO LEAVE THE QUEUE`
                 : `IN THE QUEUE FOR THE ${name} · YOU'RE NEXT · S TO LEAVE THE QUEUE`);
@@ -2075,6 +2096,10 @@ export class ResortLifts {
 
     // Near the bottom of a lift? Show the way on, or offer a ride (E).
     private offerRide(pressed: boolean) {
+        if (this.keepOutLine) {
+            const q = this.queueAt(this.keepOutLine);
+            if (Math.hypot(player.x - q.x, player.z - q.z) > 12) this.keepOutLine = null;
+        }
         if (player.riding || player.onCarpet || player.queued || player.towed >= 0 || player.airborne) return;
         let best: LiftLine | null = null, bestD = BOARDING_DISTANCE;
         for (const line of this.lines) {
@@ -2100,7 +2125,8 @@ export class ResortLifts {
             const here = this.toStation(line, player.x, player.z);
             const wall = this.stationWidth(line) / 2;
             if (Math.abs(here.along - line.loadAt) < DOOR_HALF + 0.6 && here.out > wall - 1.5 && here.out < wall + 1.2) {
-                if (this.passOk(line, pressed)) this.board(line);
+                if (this.keepOutLine === line) return;
+                if (this.passOk(line, pressed)) this.boardOrQueue(line);
                 return;
             }
         }
@@ -2130,7 +2156,7 @@ export class ResortLifts {
         }
         // an Italian lift without the international pass: buy it first
         if (best && canBoard && this.needsPass(best)) {
-            if (this.passOk(best, pressed) && pressed) this.board(best);
+            if (this.passOk(best, pressed) && pressed) this.boardOrQueue(best);
             return;
         }
         // closed (before the morning opening, after the last ride)
@@ -2142,11 +2168,27 @@ export class ResortLifts {
             // (passOk: closed, or E buys the Italian pass; its own hint)
             if (this.passOk(gates.line, pressed)) this.setHint(`${gates.line.name}: SKI INTO THE QUEUE · THE GATE OPENS WHEN IT'S YOUR TURN`);
         } else if (best) {
-            this.setHint(canBoard ? `PRESS E TO TAKE THE ${best.name}` : `SLOW DOWN TO TAKE THE ${best.name}`);
+            const rows = this.queues?.rows(best) ?? 0;
+            this.setHint(!canBoard ? `SLOW DOWN TO TAKE THE ${best.name}`
+                : rows > 0 ? `PRESS E TO JOIN THE QUEUE FOR THE ${best.name} · ${rows} ROW${rows > 1 ? 'S' : ''} WAITING`
+                : `PRESS E TO TAKE THE ${best.name}`);
         } else if (this.hint) {
             this.setHint('');
         }
-        if (best && canBoard && pressed) this.board(best);
+        if (best && canBoard && pressed) this.boardOrQueue(best);
+    }
+
+    // Onto a lift without gates, or (people waiting) into its queue at
+    // the back: you shuffle up with them and get on from the front
+    private boardOrQueue(line: LiftLine) {
+        const rows = this.queues?.rows(line) ?? 0;
+        if (rows > 0 && this.queues!.join(line)) {
+            this.queuedLine = line;
+            player.queued = true;
+            player.speed = 0;
+            return;
+        }
+        this.board(line);
     }
 
     // Facing up the lift? (the way you face: after a 180 you ski backwards)

@@ -67,8 +67,32 @@ function circuitOf(level: number): Circuit {
 export function setSeasonRaces(list: SeasonRace[]) {
     races = list;
     const s = state();
+    if (s) replaceMissing(s);
     // (a saved season whose races aren't here any more: start a new one)
     if (!s || s.events.some(id => !races.some(r => r.id === id))) startSeason();
+}
+
+// A course the resort no longer races on (it chose a better piste for
+// that race since the season was saved): the race of the same discipline
+// that took its place in this circuit stands in for it, so the season
+// carries on rather than starting again
+function replaceMissing(s: SeasonSave) {
+    const circuit = circuitNamed(s.circuit);
+    let changed = false;
+    s.events = s.events.map(id => {
+        if (races.some(r => r.id === id)) return id;
+        const discipline = id.split('-')[0];
+        const stand = races.find(r => r.slot.discipline === discipline && !s.events.includes(r.id) &&
+            r.slot.level >= circuit.from && r.slot.level <= circuit.to);
+        if (!stand) return id;
+        for (const f of stand.field) {
+            if (!(f.name in s.standings)) s.standings[f.name] = 0;
+            s.nations[f.name] = f.nation;
+        }
+        changed = true;
+        return stand.id;
+    });
+    if (changed) saveCareer();
 }
 
 function startSeason() {
