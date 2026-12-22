@@ -6,7 +6,7 @@ import { snapCamera } from '../camera';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { isMenuOpen } from '../menu';
 import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
-import { addObstacle, removeObstacle, type TreeTrunk } from '../world/obstacles';
+import { addObstacle, findTreeCollision, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
 import { sponsorRace, updateSponsors } from './sponsors.ts';
@@ -78,6 +78,8 @@ const START_REACH = 14;             // metres: this close to a start you can ent
 const OFF_COURSE = 70;              // metres from the line: out of the race
 const IDLE_LIMIT = 25;              // seconds standing still: out of the race
 const COUNTDOWN = 3.5;              // seconds from ENTER to GO
+const START_CLEAR = 40;             // metres below the start with nothing to hit near the line
+const START_ROOM = 3;               // ...within this many metres of it (a lift tower, a tree, a hut)
 const DUEL_PRIZE = 0.3;             // a first duel win over a rival on a course: this share of the race's prize and reputation
 const DUEL_REPEAT = 0.08;           // ...beating them there again
 const RIVAL_SPREAD = 0.008;         // the rival's time from run to run (about ±0.8%)
@@ -337,6 +339,33 @@ export class ResortRaces {
     private makeRace(slot: Slot, index: number, c: { shape: PisteShape; line: Point[]; along: number[]; halves: number[] }, cut: number): Race {
         const g = this.ground;
         const fine = resample(cutLine(c.line, c.along, cut), 2);
+        // The start: where the piste's line begins on the map may be right
+        // on a lift tower or among trees. Moved down the line until the
+        // first metres of the course are clear.
+        const blocked = (i: number) => {
+            for (let j = i; j < fine.points.length && fine.along[j] - fine.along[i] < START_CLEAR; j++) {
+                if (findTreeCollision(fine.points[j][0], fine.points[j][1], START_ROOM)) return true;
+            }
+            return false;
+        };
+        let first = 0;
+        while (first < fine.points.length - 1 && fine.along[first] < fine.along[fine.along.length - 1] * 0.25 && blocked(first)) first++;
+        if (first > 0) {
+            fine.points = fine.points.slice(first);
+            fine.along = fine.along.slice(first).map(a => a - fine.along[first]);
+        }
+        // (and it finishes before anything standing on the line, a lift
+        // station say, if the course is still long enough)
+        const hit = fine.points.findIndex(([x, z]) => !!findTreeCollision(x, z, 1.5));
+        if (hit > 0) {
+            const end = fine.along[hit] - START_CLEAR;
+            let last = fine.along.findIndex(a => a > end);
+            if (last < 0) last = fine.along.length;
+            if (end > Math.min(slot.minLength, 400)) {
+                fine.points = fine.points.slice(0, last);
+                fine.along = fine.along.slice(0, last);
+            }
+        }
         const line = fine.points, along = fine.along;
         const halves = line.map(([x, z]) => halfAt(c.line, c.halves, x, z));
         const length = along[along.length - 1];
@@ -430,7 +459,11 @@ export class ResortRaces {
         const s = at(0);
         const rx = -s.dz, rz = s.dx;
         const half = Math.min(6, (race.halves[0] || 6) - 0.5);
-        const hx = s.x + rx * (half + 3.5) - s.dx * 1.5, hz = s.z + rz * (half + 3.5) - s.dz * 1.5, hy = g.surfaceHeight(hx, hz);
+        // (on whichever side has room for it)
+        const houseAt = (side: number) => ({ x: s.x + rx * (half + 3.5) * side - s.dx * 1.5, z: s.z + rz * (half + 3.5) * side - s.dz * 1.5 });
+        let spot = houseAt(1);
+        if (findTreeCollision(spot.x, spot.z, 2.6) && !findTreeCollision(houseAt(-1).x, houseAt(-1).z, 2.6)) spot = houseAt(-1);
+        const hx = spot.x, hz = spot.z, hy = g.surfaceHeight(hx, hz);
         const yaw = Math.atan2(s.dx, s.dz) * 180 / Math.PI;
         solid.transform = new pc.Mat4().setTRS(new pc.Vec3(hx, hy, hz), new pc.Quat().setFromEulerAngles(0, yaw, 0), pc.Vec3.ONE);
         solid.addRoundedBox([0, 1.3, 0], [4.2, 2.6, 2.6], 0.03, WOOD);
