@@ -294,6 +294,15 @@ export function registerSeason(html: () => string) {
     seasonHtml = html;
 }
 
+// Sponsors: their offers and contracts (resort/sponsors.ts registers them)
+let sponsors: { html: () => string; sign: (id: string) => string } = { html: () => '', sign: () => '' };
+export function registerSponsors(s: typeof sponsors) {
+    sponsors = s;
+}
+export function signSponsor(id: string): string {
+    return sponsors.sign(id);
+}
+
 // Your rivals' story (resort/rivalStory.ts registers it)
 let rivalsHtml: () => string = () => '';
 export function registerRivals(html: () => string) {
@@ -511,6 +520,7 @@ export function careerPageHtml(extra = ''): string {
             ${row('Jobs done', String(s.jobs))}
         </div>
         ${seasonHtml()}
+        ${sponsors.html()}
         ${extra}
         ${racesHtml()}
         <div class="menu-section">

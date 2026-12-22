@@ -1945,3 +1945,82 @@ body.piste-map-open .now-playing {
     color: #ff9d8a;
     opacity: 1;
 }
+
+/* sponsors and their contracts (resort/sponsors.ts) */
+.sponsor {
+    padding: 9px 10px;
+    margin: 6px 0;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    border-left: 3px solid rgba(255, 255, 255, 0.25);
+}
+
+.sponsor.signed {
+    border-left-color: #3ad17a;
+}
+
+.sponsor-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.sponsor-name {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+}
+
+.sponsor-line {
+    flex: 1;
+    font-size: 10px;
+    opacity: 0.65;
+}
+
+.sponsor-goal {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.sponsor-goal > span:first-child {
+    flex: 1;
+}
+
+.sponsor-goal.done {
+    color: #3ad17a;
+}
+
+.sponsor-bar {
+    width: 90px;
+    height: 5px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.15);
+    overflow: hidden;
+}
+
+.sponsor-bar span {
+    display: block;
+    height: 100%;
+    background: #3ad17a;
+}
+
+.sponsor-count {
+    width: 34px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.sponsor-pay {
+    margin-top: 5px;
+    font-size: 10px;
+    font-weight: 700;
+    color: #f5bd35;
+}
+
+.sponsor-offers {
+    margin-top: 12px;
+}

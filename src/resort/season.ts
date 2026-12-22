@@ -1,5 +1,6 @@
 import { career, earn, formatChf, levelOf, placeName, raceName, registerSeason, saveCareer } from '../career';
 import { STORY } from './rivalStory.ts';
+import { sponsorSeasonEnded } from './sponsors.ts';
 
 // --------------------------------------------------
 // THE SEASON
@@ -140,6 +141,7 @@ function endSeason(s: SeasonSave): string {
     const circuit = circuitNamed(s.circuit);
     const share = PODIUM[rank - 1] ?? 0;
     let line = `<br>SEASON OVER · YOU FINISH ${placeName(rank).toUpperCase()} OVERALL`;
+    sponsorSeasonEnded(rank);
     if (share) {
         const chf = Math.round(circuit.prize * share), rep = Math.round(circuit.reputation * share);
         earn(chf, rep, rank === 1 ? `${s.circuit.toUpperCase()} CHAMPION!` : `${placeName(rank).toUpperCase()} IN THE ${s.circuit.toUpperCase()}`);

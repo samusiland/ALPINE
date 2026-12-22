@@ -9,6 +9,7 @@ import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, for
 import { addObstacle, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
+import { sponsorRace, updateSponsors } from './sponsors.ts';
 import { setSeasonRaces, isNextEvent, nextEvent, seasonResult } from './season.ts';
 import { STORY, met, placeStoryRival, updateStory, afterRace, afterGrudge, type StoryRival } from './rivalStory.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
@@ -543,6 +544,7 @@ export class ResortRaces {
         const race = this.race;
         this.fans.update(dt);
         updateStory(dt, this.active);
+        updateSponsors();
 
         if (this.state === 'idle') {
             this.updateHint(keys.enter, keys.duel, keys.grudge);
@@ -836,9 +838,11 @@ export class ResortRaces {
 
         // the duel: who was faster?
         let duel = '';
+        let duelWon = false;
         if (this.mode !== 'field') {
             const rival = this.rival;
             const won = rival.crashed || time < rival.time;
+            duelWon = won;
             const firstWin = careerDuel(rival.name, race.id, won);
             const record = career.duels![rival.name];
             const gap = rival.crashed ? '' : ` ${won ? '−' : '+'}${Math.abs(time - rival.time).toFixed(2)}`;
@@ -862,6 +866,7 @@ export class ResortRaces {
             </div>`;
         }
         if (this.mode === 'field') afterRace(board);
+        sponsorRace(place, race.slot.discipline, duelWon);
         const season = seasonResult(race.id, board);
         // your ghost: kept if this was your best run here
         const missedAny = race.gates.some(g => g.result === 'missed');

@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { career, careerPageHtml, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
+import { career, careerPageHtml, signSponsor, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
 import { passHtml } from './liftPass';
 import { flag } from './nations';
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
@@ -617,6 +617,12 @@ export function initMenu(onRestart: () => void) {
             const message = bookHeli(target.closest<HTMLElement>('[data-heli]')?.dataset.heli ?? '');
             if (message) showPage(menu, 'heli', message);
             else setMenuOpen(menu, false);
+        }
+        if (action === 'sponsor-sign') {
+            const id = target.closest<HTMLElement>('[data-offer]')?.dataset.offer;
+            const problem = id ? signSponsor(id) : '';
+            if (problem) window.alert(problem);
+            showPage(menu, 'career');
         }
         if (action === 'race-go') {
             const id = target.closest<HTMLElement>('[data-race]')?.dataset.race;
