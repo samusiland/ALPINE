@@ -5,6 +5,7 @@ import { player, placePlayer } from '../player';
 import { snapCamera } from '../camera';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { isMenuOpen } from '../menu';
+import { settings, type RaceDifficulty } from '../settings';
 import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
 import { addObstacle, findTreeCollision, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
@@ -88,6 +89,16 @@ const RIVAL_FALLS = 0.05;           // the chance they go down
 
 type Mode = 'field' | 'duel' | 'grudge';
 
+// The menu's race difficulty: how fast the other racers are (their times
+// times `time`), and how much more (or less) the prizes pay
+export const DIFFICULTY: Record<RaceDifficulty, { time: number; pay: number; label: string }> = {
+    easy: { time: 1.06, pay: 0.75, label: 'Easy' },
+    normal: { time: 1, pay: 1, label: 'Normal' },
+    hard: { time: 0.95, pay: 1.25, label: 'Hard' },
+    pro: { time: 0.91, pay: 1.5, label: 'Pro' },
+    legend: { time: 0.87, pay: 2, label: 'Legend' }
+};
+
 // The races: one slot each, filled with the best piste for it
 interface Slot { title: string; discipline: Discipline; levels: Difficulty[]; minLength: number; maxLength: number; level: number; pace: number; prize: number; reputation: number }
 // (`pace`: the winner's time against a good clean run on rental gear;
@@ -154,7 +165,7 @@ interface Race {
     start: { x: number; z: number; heading: number };
     gates: Gate[];
     ideal: number[];                // a perfect run's time at each point of the line
-    field: { name: string; nation: string; time: number }[];   // the rivals, fastest first
+    field: { name: string; nation: string; time: number; base: number }[];   // the rivals, fastest first (`base`: their time on Normal)
     venue: pc.Entity;
     banners: pc.Entity;             // the START banner, the finish arch, the timing board: only up for your run
     posts: { x: number; z: number; radius: number; name: string }[];    // (their posts, solid while up)
@@ -212,6 +223,7 @@ export class ResortRaces {
         this.fans = new RaceFans(ground, macro);
 
         this.chooseRaces();
+        this.applyDifficulty();
         const won = this.races.filter(r => career.races[r.id]?.place === 1);
         for (const race of this.races) this.buildVenue(race);
         setSeasonRaces(this.races);
@@ -255,6 +267,15 @@ export class ResortRaces {
             }
         });
         console.log(`ALPINE: ${this.races.length} races (${won.length} won): ${this.races.map(r => `${r.slot.title} ${DISCIPLINE_NAMES[r.slot.discipline]} on ${r.name} (${Math.round(r.length)} m, ideal ${r.ideal[r.ideal.length - 1].toFixed(1)} s)`).join('; ')}`);
+    }
+
+    // The rivals' times for the menu's difficulty
+    private difficulty: RaceDifficulty | '' = '';
+    private applyDifficulty() {
+        if (settings.raceDifficulty === this.difficulty) return;
+        this.difficulty = settings.raceDifficulty;
+        const k = (DIFFICULTY[this.difficulty] ?? DIFFICULTY.normal).time;
+        for (const race of this.races) for (const f of race.field) f.time = f.base * k;
     }
 
     // For the career page and the piste map
@@ -419,7 +440,7 @@ export class ResortRaces {
         let t = winner;
         for (let k = 0; k < FIELD; k++) {
             const [name, nation] = names.splice(Math.floor(random() * names.length), 1)[0];
-            field.push({ name, nation, time: t });
+            field.push({ name, nation, time: t, base: t });
             // (a tight field: the podium is close behind the winner)
             t += (0.05 + random() * 0.55) * winner / 60;
         }
@@ -577,6 +598,7 @@ export class ResortRaces {
         this.keys = { enter: false, duel: false, grudge: false, close: false, restart: false };
         const race = this.race;
         this.fans.update(dt);
+        this.applyDifficulty();
         updateStory(dt, this.active);
         updateSponsors();
 
@@ -866,7 +888,8 @@ export class ResortRaces {
         // it, only a better time is left to race for)
         const share = PLACE_SHARE[place - 1] ?? 0;
         const repeat = first ? 1 : wonBefore ? 0 : 0.5;
-        let chf = Math.round(race.slot.prize * share * repeat);
+        const pay = (DIFFICULTY[settings.raceDifficulty] ?? DIFFICULTY.normal).pay;
+        let chf = Math.round(race.slot.prize * share * repeat * pay);
         let rep = Math.round(race.slot.reputation * share * repeat) + 10;
         earn(chf, rep, place === 1 ? 'RACE WON!' : `${placeName(place).toUpperCase()} PLACE`);
 
@@ -886,7 +909,7 @@ export class ResortRaces {
             let bonus = '';
             if (won) {
                 const k = settledNow ? 1 : firstWin ? DUEL_PRIZE : DUEL_REPEAT;
-                const dChf = Math.round(race.slot.prize * k), dRep = Math.round(race.slot.reputation * k);
+                const dChf = Math.round(race.slot.prize * k * pay), dRep = Math.round(race.slot.reputation * k);
                 earn(dChf, dRep, `${story ? 'GRUDGE MATCH' : 'DUEL'} WON VS ${rival.name.toUpperCase()}`);
                 chf += dChf; rep += dRep;
                 bonus = settledNow ? ' · RIVALRY SETTLED' : firstWin ? ' · FIRST WIN OVER THEM HERE' : '';
@@ -923,7 +946,7 @@ export class ResortRaces {
             <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${duel}
             ${season ? `<div class="season-line">${season}</div>` : ''}
             <div class="race-board">${rows}</div>
-            <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
+            <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${pay !== 1 ? `  ·  ${DIFFICULTY[settings.raceDifficulty].label.toUpperCase()}: PRIZES ×${pay}` : ''}${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
             <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
         this.results.classList.add('open');
         this.hud.classList.remove('open');

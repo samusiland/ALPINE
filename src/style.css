@@ -2024,3 +2024,171 @@ body.piste-map-open .now-playing {
 .sponsor-offers {
     margin-top: 12px;
 }
+
+/* the career hub: the start screen (resort/careerHub.ts) */
+.hub-grid {
+    display: flex;
+    gap: 12px;
+    margin-top: 6px;
+}
+
+.hub-column {
+    flex: 1;
+    min-width: 0;
+}
+
+.hub-card {
+    margin-bottom: 10px;
+    padding: 11px 13px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.hub-heading {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 2.5px;
+    color: #f5bd35;
+    margin-bottom: 6px;
+}
+
+.hub-name {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 2px;
+}
+
+.hub-name span {
+    font-size: 11px;
+    opacity: 0.75;
+    letter-spacing: 1px;
+}
+
+.hub-level {
+    margin: 4px 0 6px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2px;
+}
+
+.hub-money {
+    margin-top: 6px;
+    font-size: 16px;
+    font-weight: 800;
+    color: #f5bd35;
+}
+
+.hub-big {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1.2px;
+}
+
+.hub-small {
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.85;
+    margin-top: 2px;
+}
+
+.hub-gold {
+    color: #f5bd35;
+    opacity: 1;
+    font-weight: 800;
+}
+
+.hub-standing {
+    margin: 8px 0 4px;
+    font-weight: 800;
+}
+
+.hub-event {
+    padding: 8px 10px;
+    border-left: 3px solid #f5bd35;
+    background: rgba(245, 189, 53, 0.08);
+    border-radius: 4px;
+}
+
+.hub-go,
+.hub-ski {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    padding: 9px 0;
+    border: none;
+    border-radius: 6px;
+    background: #f5bd35;
+    color: #111;
+    font-weight: 800;
+    letter-spacing: 2px;
+    cursor: pointer;
+}
+
+.hub-deal + .hub-deal {
+    margin-top: 8px;
+}
+
+.hub-difficulty {
+    margin-bottom: 4px;
+}
+
+.hub-buttons {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}
+
+.hub-buttons .hub-ski {
+    flex: 2;
+    margin-top: 0;
+    padding: 12px 0;
+    font-size: 15px;
+}
+
+.hub-buttons .menu-button {
+    flex: 1;
+}
+
+.hub-open {
+    width: 100%;
+    margin: 8px 0 4px;
+}
+
+.hub-row {
+    display: grid;
+    grid-template-columns: 1fr 64px 56px;
+    gap: 6px;
+    padding: 3px 0;
+    font-size: 11px;
+    font-weight: 700;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.hub-row span:last-child {
+    text-align: right;
+}
+
+.hub-row.you {
+    color: #f5bd35;
+}
+
+.hub-difficulty button {
+    padding-left: 0;
+    padding-right: 0;
+    font-size: 10px;
+    letter-spacing: 0.5px;
+}
+
+/* behind the hub: the tour of Zermatt fades through black between views,
+   with the game's own HUD out of the way */
+.hub-fade {
+    position: absolute;
+    inset: 0;
+    background: #05080c;
+    opacity: 0;
+    pointer-events: none;
+}
+
+body.hub-scenery #hud {
+    opacity: 0;
+}

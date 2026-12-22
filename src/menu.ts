@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { career, careerPageHtml, signSponsor, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
+import { career, careerPageHtml, hubPageHtml, signSponsor, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
 import { passHtml } from './liftPass';
 import { flag } from './nations';
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
@@ -12,7 +12,7 @@ import { jobsPageHtml, quitJob, takeJob } from './jobs';
 import { sun } from './engine';
 import { clearKeys } from './input';
 import { settings, saveSettings } from './settings';
-import type { Outfit, ShadowQuality, Weather } from './settings';
+import type { Outfit, RaceDifficulty, ShadowQuality, Weather } from './settings';
 import { applyWeather } from './weather';
 import { forecast, weatherName, freshSnow } from './weatherCycle';
 import { dangerLabel } from './avalanche';
@@ -180,6 +180,14 @@ export function openProperty(id: string) {
 }
 
 // Walk into a sports shop: the menu opens on the shop's page
+// The career hub: the start screen (false: this world has none)
+export function openHub(): boolean {
+    if (!menuElement || hubPageHtml() === null) return false;
+    setMenuOpen(menuElement, true);
+    showPage(menuElement, 'hub');
+    return true;
+}
+
 // The job board (J)
 export function openJobs() {
     if (!menuElement) return;
@@ -273,6 +281,21 @@ function buildMenu(): HTMLDivElement {
                 <span class="career-button-text"></span>
                 <span class="outfit-edit">CAREER &rsaquo;</span>
             </button>
+            <button class="menu-button hub-open" data-action="hub">CAREER HUB · NEXT RACE · STANDINGS</button>
+
+            <div class="menu-section">
+                <div class="menu-heading">RACES</div>
+                <div class="menu-row">
+                    <div class="menu-label">Race difficulty</div>
+                    <div class="segmented" data-choice="raceDifficulty">
+                        <button data-option="easy">EASY</button>
+                        <button data-option="normal">NORMAL</button>
+                        <button data-option="hard">HARD</button>
+                        <button data-option="pro">PRO</button>
+                        <button data-option="legend">LEGEND</button>
+                    </div>
+                </div>
+            </div>
 
             <div class="menu-section">
                 <div class="menu-heading">WEATHER</div>
@@ -366,6 +389,13 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-footer">ESC &nbsp; RESUME</div>
           </div>
 
+          <div class="menu-page" data-page="hub">
+            <div class="menu-title">ALPINE<span>.</span></div>
+            <div class="menu-subtitle">YOUR CAREER · ZERMATT</div>
+            <div class="hub-page"></div>
+            <div class="menu-footer">ENTER OR ESC &nbsp; SKI</div>
+          </div>
+
           <div class="menu-page" data-page="career">
             <button class="back-button" data-action="back">&lsaquo; BACK</button>
             <div class="menu-title">CAREER<span>.</span></div>
@@ -447,6 +477,12 @@ function buildMenu(): HTMLDivElement {
 
 // Highlights the currently chosen options and shows current values
 function refreshMenu(menu: HTMLDivElement) {
+    menu.querySelectorAll<HTMLButtonElement>('[data-choice="raceDifficulty"] button').forEach(button => {
+        button.classList.toggle('selected', button.dataset.option === settings.raceDifficulty);
+    });
+    // (the career hub only where there is one)
+    const hubButton = menu.querySelector<HTMLElement>('.hub-open');
+    if (hubButton) hubButton.style.display = hubPageHtml() === null ? 'none' : '';
     const level = levelOf(career.reputation);
     const me = profile();
     const who = me.name.trim() ? `${flag(me.nation)} ${me.name.trim().toUpperCase()} · ` : '';
@@ -520,8 +556,11 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-type Page = 'main' | 'colours' | 'profile' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant';
+type Page = 'hub' | 'main' | 'colours' | 'profile' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant';
 let menuPage: Page = 'main';
+export function currentMenuPage(): string {
+    return menuPage;
+}
 let shopName = '';
 let propertyId = '';
 let menuElement: HTMLDivElement | null = null;
@@ -530,6 +569,7 @@ function showPage(menu: HTMLDivElement, page: Page, message = '') {
     menuPage = page;
     if (page === 'career') menu.querySelector('.career-page')!.innerHTML = careerPageHtml(passHtml() + gearSummaryHtml() + propertiesSummaryHtml() + restaurantsSummaryHtml());
     if (page === 'profile') menu.querySelector('.profile-page')!.innerHTML = profilePageHtml();
+    if (page === 'hub') menu.querySelector('.hub-page')!.innerHTML = hubPageHtml() ?? '';
     if (page === 'shop') menu.querySelector('.shop-page')!.innerHTML = shopPageHtml(shopName, message);
     if (page === 'property') menu.querySelector('.property-page')!.innerHTML = propertyPageHtml(propertyId, message);
     if (page === 'jobs') menu.querySelector('.jobs-page')!.innerHTML = jobsPageHtml(message);
@@ -618,6 +658,8 @@ export function initMenu(onRestart: () => void) {
             if (message) showPage(menu, 'heli', message);
             else setMenuOpen(menu, false);
         }
+        if (action === 'hub-ski') setMenuOpen(menu, false);
+        if (action === 'hub') showPage(menu, 'hub');
         if (action === 'sponsor-sign') {
             const id = target.closest<HTMLElement>('[data-offer]')?.dataset.offer;
             const problem = id ? signSponsor(id) : '';
@@ -646,6 +688,11 @@ export function initMenu(onRestart: () => void) {
         if (choice === 'shadowQuality') {
             settings.shadowQuality = target.dataset.option as ShadowQuality;
             settingsChanged(menu);
+        }
+        if (choice === 'raceDifficulty') {
+            settings.raceDifficulty = target.dataset.option as RaceDifficulty;
+            settingsChanged(menu);
+            if (menuPage === 'hub') showPage(menu, 'hub');
         }
         if (choice === 'timeSpeed') {
             settings.timeSpeed = target.dataset.option as TimeSpeed;
@@ -686,13 +733,21 @@ export function initMenu(onRestart: () => void) {
         if ((event.target as HTMLElement).closest('.profile-input') && event.key !== 'Escape') event.stopPropagation();
     });
 
+    // ENTER on the career hub: off skiing
+    window.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && menuOpen && menuPage === 'hub') {
+            event.preventDefault();
+            setMenuOpen(menu, false);
+        }
+    });
+
     // ESC opens and closes the menu
     window.addEventListener('keydown', event => {
         if (event.key === 'Escape' && !isKeyForPisteMap(event)) {
             event.preventDefault();
             // On the colours page ESC goes back; otherwise it opens/closes
             // (and in a shop it takes you out of the shop)
-            if (menuOpen && (menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi' || menuPage === 'jobs' || menuPage === 'heli' || menuPage === 'restaurant')) setMenuOpen(menu, false);
+            if (menuOpen && (menuPage === 'hub' || menuPage === 'shop' || menuPage === 'property' || menuPage === 'taxi' || menuPage === 'jobs' || menuPage === 'heli' || menuPage === 'restaurant')) setMenuOpen(menu, false);
             else if (menuOpen && menuPage === 'profile') showPage(menu, 'career');
             else if (menuOpen && menuPage !== 'main') showPage(menu, 'main');
             else setMenuOpen(menu, !menuOpen);

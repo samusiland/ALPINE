@@ -26,6 +26,7 @@ import { ResortSkiers } from './resortSkiers.ts';
 import { LiftQueues } from './liftQueues.ts';
 import { ResortLifts } from './resortLifts.ts';
 import { ResortRaces } from './resortRaces.ts';
+import './careerHub.ts';      // the start screen (registers itself)
 import { ResortShops } from './resortShops.ts';
 import { ResortProperties } from './resortProperties.ts';
 import { ResortHeli } from './resortHeli.ts';

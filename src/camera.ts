@@ -37,6 +37,17 @@ export function setIndoorView(view: ((position: pc.Vec3, target: pc.Vec3) => boo
     indoorView = view;
 }
 
+// Behind a start screen (the career hub): a camera of its own, away from
+// the skier. Called every frame (menuOpen says whether the menu is up);
+// fills in position and target and gives the field of view, or null
+// when it isn't showing.
+type SceneryView = (dt: number, menuOpen: boolean, position: pc.Vec3, target: pc.Vec3) => number | null;
+let menuScenery: SceneryView | null = null;
+let sceneryShowing = false;
+export function setMenuScenery(view: SceneryView | null) {
+    menuScenery = view;
+}
+
 let focusY = 0;                 // smoothed skier height
 let cameraY = 0;                // smoothed camera height
 let lastBodyY = 0;              // (flying: the heights last frame)
@@ -207,6 +218,23 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     // inside the walls (and no swinging round to the front for the menu)
     let mix = blend;
     if (indoorView && indoorView(chasePosition, chaseTarget)) mix = 0;
+
+    // ---------- THE START SCREEN'S OWN VIEW ----------
+    const sceneryFov = menuScenery ? menuScenery(dt, menuOpen, finalPosition, finalTarget) : null;
+    if (sceneryFov !== null) {
+        sceneryShowing = true;
+        cameraEntity.setPosition(finalPosition);
+        cameraEntity.lookAt(finalTarget);
+        cameraEntity.camera!.fov = sceneryFov;
+        return;
+    }
+    if (sceneryShowing) {
+        // (cut straight back to the skier: no long glide across the mountains)
+        sceneryShowing = false;
+        showcaseAmount = menuOpen ? 1 : 0;
+        if (!menuOpen) mix = 0;
+        else if (mix > 0) mix = 1;
+    }
 
     // ---------- COMBINE ----------
     finalPosition.lerp(chasePosition, showcasePosition, mix);

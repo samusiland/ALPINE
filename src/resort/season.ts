@@ -198,3 +198,25 @@ registerSeason(() => {
             ${rows}
         </div>`;
 });
+
+// ---------- FOR THE CAREER HUB ----------
+
+export function seasonSummary(): {
+    number: number; circuit: string; done: number; count: number; rank: number; points: number;
+    next: SeasonRace | null; top: { name: string; nation: string; points: number; you: boolean }[];
+} | null {
+    const s = state();
+    if (!s) return null;
+    const t = table(s);
+    const rank = t.findIndex(r => r.you);
+    const next = nextEvent();
+    return {
+        number: s.number, circuit: s.circuit, done: s.results.length, count: s.events.length,
+        rank: rank + 1, points: t[rank]?.points ?? 0, next: next?.race ?? null,
+        top: t.slice(0, 5).concat(rank >= 5 ? [t[rank]] : [])
+    };
+}
+
+export function disciplineName(d: string): string {
+    return DISCIPLINE[d] ?? d;
+}

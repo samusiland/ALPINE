@@ -260,3 +260,14 @@ registerSponsors({
     },
     sign: signContract
 });
+
+// ---------- FOR THE CAREER HUB ----------
+
+export function sponsorSummary(): { active: { sponsor: string; done: number; goals: string[] }[]; offers: number; free: number } {
+    const s = save();
+    return {
+        active: s.active.map(c => ({ sponsor: c.sponsor, done: c.goals.filter(g => g.done).length, goals: c.goals.map(g => `${g.done ? '✓ ' : ''}${goalText(g)}${g.done || g.kind === 'season' ? '' : ` (${g.progress}/${g.target})`}`) })),
+        offers: s.offers.length,
+        free: MAX_ACTIVE - s.active.length
+    };
+}

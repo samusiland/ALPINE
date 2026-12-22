@@ -18,7 +18,7 @@ import { readInput } from './input';
 import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
 import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
 import { initCamera, updateCamera, snapCamera } from './camera';
-import { initMenu, isMenuOpen } from './menu';
+import { initMenu, isMenuOpen, openHub } from './menu';
 import { updateAudio, audioLevels } from './audio';
 import { isPhotoMode, updatePhotoMode } from './photoMode';
 
@@ -66,6 +66,8 @@ initMenu(() => {
 });
 
 loading.remove();
+// (the career hub first, where the world has one: the resort)
+openHub();
 console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)} ms`);
 
 // --------------------------------------------------

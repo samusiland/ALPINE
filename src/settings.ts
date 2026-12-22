@@ -19,6 +19,9 @@ export type ShadowQuality = 'low' | 'medium' | 'high';
 
 export type Weather = 'clear' | 'cloudy' | 'snowing' | 'blizzard';
 
+// How fast the other racers are (resort/resortRaces.ts)
+export type RaceDifficulty = 'easy' | 'normal' | 'hard' | 'pro' | 'legend';
+
 export interface Settings {
     map: string;              // which map to play (see world/maps.ts)
     outfit: Outfit;
@@ -31,6 +34,7 @@ export interface Settings {
     musicVolume: number;      // background music volume, 0 = off, 1 = full
     npcs: number;             // how many other skiers: 0 none .. 6 peak season
     timeSpeed: 'stopped' | 'normal' | 'fast';    // how fast the day goes (see dayClock.ts)
+    raceDifficulty: RaceDifficulty;
 }
 
 const STORAGE_KEY = 'alpine.settings.v1';
@@ -54,7 +58,8 @@ const DEFAULT_SETTINGS: Settings = {
     volume: 0.8,
     musicVolume: 0.5,
     npcs: 2,
-    timeSpeed: 'normal'
+    timeSpeed: 'normal',
+    raceDifficulty: 'normal'
 };
 
 function loadSettings(): Settings {
@@ -74,6 +79,7 @@ function loadSettings(): Settings {
             settings.volume = saved.volume ?? settings.volume;
             settings.musicVolume = saved.musicVolume ?? settings.musicVolume;
             settings.npcs = saved.npcs ?? settings.npcs;
+            settings.raceDifficulty = saved.raceDifficulty ?? settings.raceDifficulty;
         }
     } catch {
         // Broken or missing saved settings: just use the defaults

@@ -288,6 +288,16 @@ function racesHtml(): string {
         ${duelsHtml()}`;
 }
 
+// The career hub: the start screen (resort/careerHub.ts registers it;
+// none: the game starts straight on the mountain)
+let hub: (() => string) | null = null;
+export function registerHub(html: () => string) {
+    hub = html;
+}
+export function hubPageHtml(): string | null {
+    return hub ? hub() : null;
+}
+
 // The season: calendar and standings (resort/season.ts registers it)
 let seasonHtml: () => string = () => '';
 export function registerSeason(html: () => string) {

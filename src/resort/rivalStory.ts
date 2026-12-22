@@ -227,3 +227,13 @@ registerRivals(() => {
             ${rows}
         </div>`;
 });
+
+// ---------- FOR THE CAREER HUB ----------
+
+// The rival of your stage, and where you stand with them
+export function rivalSummary(): { rival: StoryRival; met: boolean; settled: boolean; won: number; lost: number } | null {
+    const r = rivalOfLevel(levelOf(career.reputation).level);
+    if (!r) return null;
+    const duel = career.duels?.[r.short];
+    return { rival: r, met: met(r), settled: settled(r), won: duel?.won ?? 0, lost: duel?.lost ?? 0 };
+}
