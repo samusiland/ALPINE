@@ -30,7 +30,7 @@ const CIRCUITS: Circuit[] = [
     { name: 'Zermatt Club Series', from: 1, to: 2, prize: 1200, reputation: 600 },
     { name: 'Swiss Cup', from: 3, to: 5, prize: 3500, reputation: 1600 },
     { name: 'Europa Cup', from: 6, to: 7, prize: 9000, reputation: 3200 },
-    { name: 'World Cup', from: 8, to: 10, prize: 25000, reputation: 7000 }
+    { name: 'World Cup', from: 8, to: 99, prize: 25000, reputation: 7000 }
 ];
 const PODIUM = [1, 0.5, 0.3];          // share of the circuit's prize for 1st, 2nd, 3rd overall
 

@@ -1,10 +1,10 @@
-import { career, formatChf, levelOf, placeName, profile, raceName, registerHub } from '../career';
+import { career, formatChf, levelOf, TOP_RACE_LEVEL, placeName, profile, raceName, registerHub } from '../career';
 import { settings } from '../settings';
 import { flag } from '../nations';
 import { seasonSummary, disciplineName } from './season.ts';
 import { rivalSummary } from './rivalStory.ts';
 import { sponsorSummary } from './sponsors.ts';
-import { DIFFICULTY } from './resortRaces.ts';
+import { DIFFICULTY, ELITE_PACE } from './resortRaces.ts';
 import * as pc from 'playcanvas';
 import { setMenuScenery } from '../camera';
 import { currentMenuPage } from '../menu';
@@ -89,6 +89,7 @@ registerHub(() => {
         <div class="hub-card">
             <div class="hub-heading">RACE DIFFICULTY</div>
             <div class="segmented hub-difficulty" data-choice="raceDifficulty">${buttons}</div>
+            ${level.level > TOP_RACE_LEVEL ? `<div class="hub-small hub-gold">ELITE LEVEL ${level.level}: THE WORLD CUP FIELD IS ${(ELITE_PACE * (level.level - TOP_RACE_LEVEL) * 100).toFixed(1)}% FASTER AGAINST YOU</div>` : ''}
             <div class="hub-small">The other racers ${d.time === 1 ? 'at their usual pace' : `${Math.round(Math.abs(1 - d.time) * 100)}% ${d.time < 1 ? 'faster' : 'slower'}`} · prizes ×${d.pay}</div>
         </div>`;
 

@@ -66,7 +66,7 @@ export const STORY: StoryRival[] = [
         grudgeLost: ['You blinked.', 'Too careful. Let them run!']
     },
     {
-        id: 'moretti', name: 'Paolo Moretti', short: 'P. Moretti', nation: 'ITA', from: 8, to: 10,
+        id: 'moretti', name: 'Paolo Moretti', short: 'P. Moretti', nation: 'ITA', from: 8, to: 99,
         grudge: { title: 'WORLD CUP', discipline: 'downhill' },
         style: 'Italian · downhill · the champion from Cervinia, just over the border',
         intro: 'Benvenuto. I\'ve won here more times than I can count. The Matterhorn has two sides. Both of them are mine.',

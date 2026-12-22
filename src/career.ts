@@ -21,21 +21,36 @@ import { NATIONS, flag, nationName } from './nations';
 
 const SAVE_KEY = 'alpine.career.v1';
 const KM_PAY = 30;                   // CHF per kilometre skied
-const KM_REPUTATION = 15;
+const KM_REPUTATION = 8;
 
 // [reputation needed, title]
+// Levels 1-10 open the races, the circuits and the shop; from 11 you're
+// at the top of the World Cup, and the field races you harder each level
+// (resortRaces.ts ELITE_PACE)
 export const LEVELS: [number, string][] = [
     [0, 'Rookie'],
-    [400, 'Local Ripper'],
-    [1200, 'Club Racer'],
-    [2800, 'Regional Talent'],
-    [5500, 'National Junior'],
-    [9500, 'National Team'],
-    [15000, 'Europa Cup'],
-    [23000, 'World Cup Rookie'],
-    [34000, 'World Cup Podium'],
-    [50000, 'Legend of Zermatt']
+    [800, 'Local Ripper'],
+    [2500, 'Club Racer'],
+    [5500, 'Regional Talent'],
+    [10000, 'National Junior'],
+    [17000, 'National Team'],
+    [27000, 'Europa Cup'],
+    [40000, 'World Cup Rookie'],
+    [58000, 'World Cup Regular'],
+    [80000, 'World Cup Podium'],
+    [110000, 'World Cup Winner'],
+    [145000, 'Globe Contender'],
+    [185000, 'Crystal Globe Winner'],
+    [230000, 'World Champion'],
+    [285000, 'Double World Champion'],
+    [345000, 'Overall Champion'],
+    [415000, 'Hall of Fame'],
+    [500000, 'Living Legend'],
+    [600000, 'Legend of Zermatt'],
+    [750000, 'Greatest of All Time']
 ];
+// The highest level that opens anything (races, circuits): above it, elite levels
+export const TOP_RACE_LEVEL = 10;
 
 export interface CareerSave {
     version: 1;
@@ -203,7 +218,7 @@ export function spend(chf: number): boolean {
 export function careerTrick(points: number) {
     career.stats.tricks++;
     career.stats.bestTrick = Math.max(career.stats.bestTrick, points);
-    earn(Math.max(5, Math.round(points / 25)), Math.max(5, Math.round(points / 8)), 'TRICK');
+    earn(Math.max(5, Math.round(points / 25)), Math.max(3, Math.round(points / 16)), 'TRICK');
 }
 
 export function careerFlight() {

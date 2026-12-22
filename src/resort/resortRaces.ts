@@ -6,7 +6,7 @@ import { snapCamera } from '../camera';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { isMenuOpen } from '../menu';
 import { settings, type RaceDifficulty } from '../settings';
-import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, type RaceRow } from '../career';
+import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, TOP_RACE_LEVEL, type RaceRow } from '../career';
 import { addObstacle, findTreeCollision, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
@@ -89,6 +89,11 @@ const MIN_GRADE: Record<Discipline, number> = { slalom: 0.08, gs: 0.08, superg: 
 // 80 m at least 10% (moving no more than FLAT_MAX of the course)
 const FLAT_CHECKS: [number, number][] = [[20, 0.06], [80, 0.1]];
 const FLAT_MAX = 0.3;
+// From level 11 (elite) the World Cup field is this much faster per level
+export const ELITE_PACE = 0.006;
+const ELITE_FROM = 8;               // ...in the World Cup races (this level and up)
+// A race you've raced before: this share of its reputation (times the difficulty's ×)
+const REPEAT_REP = 0.15;
 const DUEL_PRIZE = 0.3;             // a first duel win over a rival on a course: this share of the race's prize and reputation
 const DUEL_REPEAT = 0.08;           // ...beating them there again
 const RIVAL_SPREAD = 0.008;         // the rival's time from run to run (about ±0.8%)
@@ -278,11 +283,19 @@ export class ResortRaces {
 
     // The rivals' times for the menu's difficulty
     private difficulty: RaceDifficulty | '' = '';
+    private eliteLevel = 0;
     private applyDifficulty() {
-        if (settings.raceDifficulty === this.difficulty) return;
+        const level = levelOf(career.reputation).level;
+        if (settings.raceDifficulty === this.difficulty && level === this.eliteLevel) return;
         this.difficulty = settings.raceDifficulty;
+        this.eliteLevel = level;
         const k = (DIFFICULTY[this.difficulty] ?? DIFFICULTY.normal).time;
-        for (const race of this.races) for (const f of race.field) f.time = f.base * k;
+        // (at the elite levels the World Cup field raises its game against you)
+        const elite = 1 - ELITE_PACE * Math.max(0, level - TOP_RACE_LEVEL);
+        for (const race of this.races) {
+            const e = race.slot.level >= ELITE_FROM ? elite : 1;
+            for (const f of race.field) f.time = f.base * k * e;
+        }
     }
 
     // For the career page and the piste map
@@ -915,9 +928,11 @@ export class ResortRaces {
         // it, only a better time is left to race for)
         const share = PLACE_SHARE[place - 1] ?? 0;
         const repeat = first ? 1 : wonBefore ? 0 : 0.5;
+        // (reputation: a repeat still counts a little, more on the harder settings)
+        const repeatRep = first ? 1 : REPEAT_REP;
         const pay = (DIFFICULTY[settings.raceDifficulty] ?? DIFFICULTY.normal).pay;
         let chf = Math.round(race.slot.prize * share * repeat * pay);
-        let rep = Math.round(race.slot.reputation * share * repeat) + 10;
+        let rep = Math.round(race.slot.reputation * share * repeatRep * pay) + 10;
         earn(chf, rep, place === 1 ? 'RACE WON!' : `${placeName(place).toUpperCase()} PLACE`);
 
         // the duel: who was faster?
@@ -936,7 +951,7 @@ export class ResortRaces {
             let bonus = '';
             if (won) {
                 const k = settledNow ? 1 : firstWin ? DUEL_PRIZE : DUEL_REPEAT;
-                const dChf = Math.round(race.slot.prize * k * pay), dRep = Math.round(race.slot.reputation * k);
+                const dChf = Math.round(race.slot.prize * k * pay), dRep = Math.round(race.slot.reputation * k * pay);
                 earn(dChf, dRep, `${story ? 'GRUDGE MATCH' : 'DUEL'} WON VS ${rival.name.toUpperCase()}`);
                 chf += dChf; rep += dRep;
                 bonus = settledNow ? ' · RIVALRY SETTLED' : firstWin ? ' · FIRST WIN OVER THEM HERE' : '';
