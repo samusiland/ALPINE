@@ -20,9 +20,11 @@ import type { Place } from './villageData.ts';
 //     at: they follow you there
 //   • a DROPPED GLOVE: it fell off further down the piste; find it and
 //     bring it to its owner, who waits at the bottom
-// Whoever follows you follows your tracks, at their own speed: too fast
-// and they fall behind (lose them and it's over), and they can't come
-// on a lift with you. A small reward in money and reputation.
+// Whoever follows you skis after you: straight at you when you're close
+// (a few metres behind), along your tracks further back (smoothed: they
+// don't copy every wiggle). They speed up to catch up, but go too fast
+// for too long and they fall behind (lose them and it's over), and they
+// can't come on a lift with you. A small reward in money and reputation.
 // --------------------------------------------------
 
 const FIRST_AFTER = 40;             // seconds of skiing before the first one
@@ -35,8 +37,14 @@ const HELP_REACH = 9;               // metres from them to press ENTER
 const FOLLOW_GAP = 5;               // metres behind you that they follow
 const SLOW_DOWN = 60;               // metres behind: "slow down"
 const LOST = 220;                   // metres behind: lost
-const KID_SPEED = 7;                // m/s (a child on skis)
-const TOURIST_SPEED = 10;           // m/s
+const KID_SPEED = 9;                // m/s (a child on skis)
+const TOURIST_SPEED = 12;           // m/s
+const KID_TOP = 17;                 // m/s: as fast as they'll go to catch up with you
+const TOURIST_TOP = 22;
+const CATCH_UP_RATE = 0.2;          // m/s faster for every metre further behind than ...
+const CLOSE = 14;                   // ... this
+const DIRECT = 45;                  // metres: closer than this they ski straight at you
+const LOOK_AHEAD = 15;              // metres along your tracks they aim (further back)
 const ARRIVE = 28;                  // metres from where they're going
 const GLOVE_REACH = 4;              // metres from the glove to pick it up
 const OWNER_REACH = 10;
@@ -316,13 +324,32 @@ export class Encounters {
             return;
         }
         this.addTrail(e, player.x, player.z);
-        const speed = e.kind === 'child' ? KID_SPEED : TOURIST_SPEED;
         const who = e.who;
-        const want = e.trailLength - FOLLOW_GAP;
+        const apart = Math.hypot(player.x - who.x, player.z - who.z);
+        // faster the further behind they are (close by: your pace)
+        const base = e.kind === 'child' ? KID_SPEED : TOURIST_SPEED, top = e.kind === 'child' ? KID_TOP : TOURIST_TOP;
+        const speed = Math.min(top, Math.max(base + Math.max(0, apart - CLOSE) * CATCH_UP_RATE, apart < CLOSE ? Math.min(top, player.speed) : 0));
+        // how far along your tracks they are: the nearest point of them, a
+        // little further on than before
+        let best = Infinity;
+        for (const p of e.trail) {
+            if (p.d < e.at - 5 || p.d > e.at + 80) continue;
+            const d = Math.hypot(p.x - who.x, p.z - who.z);
+            if (d < best) { best = d; e.at = Math.max(e.at, p.d); }
+        }
         if (!who.updateDown(dt) && who.standing >= 1) {
-            e.at += Math.min(speed * dt, Math.max(0, want - e.at));
-            const spot = this.trailPoint(e, e.at);
-            who.moveTo(spot.x, spot.z, dt, speed);
+            let target: { x: number; z: number };
+            if (apart < DIRECT) {
+                // close: a few metres behind you
+                const rad = player.heading * Math.PI / 180;
+                target = { x: player.x - Math.sin(rad) * FOLLOW_GAP, z: player.z - Math.cos(rad) * FOLLOW_GAP };
+            } else {
+                target = this.trailPoint(e, Math.min(e.at + LOOK_AHEAD, e.trailLength - FOLLOW_GAP));
+            }
+            // (right behind you already: they stop, rather than turn on the spot)
+            const there = Math.hypot(target.x - who.x, target.z - who.z) < 1.5 || apart < FOLLOW_GAP - 1;
+            if (there) who.moveTo(who.x, who.z, dt, 0);       // (standing: slowing to a stop, facing the same way)
+            else who.moveTo(target.x, target.z, dt, speed);
         }
         who.place(this.ground, dt);
         // (forget the tracks behind them)
@@ -336,7 +363,7 @@ export class Encounters {
             e.reward[0] = Math.round(e.reward[0] * 0.6 / 5) * 5;
             showTrick('CAREFUL! YOU KNOCKED THEM OVER · SMALLER TIP', 2.5);
         }
-        if (e.trailLength - e.at > LOST) {
+        if (apart > LOST) {
             this.fail(e.kind === 'child' ? 'YOU LOST THE CHILD' : 'YOU LOST THEM');
             return;
         }
@@ -437,7 +464,7 @@ export class Encounters {
                 break;
             }
             case 'follow': {
-                const behind = e.trailLength - e.at;
+                const behind = Math.hypot(player.x - e.who.x, player.z - e.who.z);
                 warn = behind > SLOW_DOWN;
                 title = e.kind === 'child' ? 'LOST CHILD' : 'LOST TOURIST';
                 objective = warn ? 'Slow down! They can\'t keep up'

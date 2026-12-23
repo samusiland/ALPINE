@@ -14,6 +14,12 @@ export interface Street {
     points: Point[];
 }
 
+// A paved square (the station square, the church square...): its outline
+export interface Square {
+    name: string;               // '' if it has none
+    outline: Point[];           // (not closed: the last point isn't the first again)
+}
+
 export type PlaceKind = 'shop' | 'sports' | 'restaurant' | 'cafe' | 'bar' | 'bank' | 'hotel' | 'hut' | 'museum';
 
 export interface Place {
@@ -26,6 +32,7 @@ export interface Place {
 export interface VillageData {
     streets: Street[];
     places: Place[];
+    squares?: Square[];         // (older village files have none)
 }
 
 export async function loadVillage(slug: string): Promise<VillageData> {

@@ -19,7 +19,7 @@ import { RESORTS } from './resorts.ts';
 import { toLocal } from '../../src/resort/geo.ts';
 import { OVERPASS_SERVERS, type BoundingBox } from '../../src/resort/osm.ts';
 import type { Origin, Point } from '../../src/resort/types.ts';
-import type { Place, PlaceKind, Street, VillageData } from '../../src/resort/villageData.ts';
+import type { Place, PlaceKind, Square, Street, VillageData } from '../../src/resort/villageData.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
@@ -127,6 +127,7 @@ console.log(`Village of ${resort.name}:`);
 const json = await ask();
 const streets: Street[] = [];
 const places: Place[] = [];
+const squares: Square[] = [];
 for (const element of json.elements) {
     const tags = element.tags ?? {};
     const points = element.type === 'node'
@@ -142,16 +143,21 @@ for (const element of json.elements) {
         for (const p of ring) { x += p[0]; z += p[1]; }
         places.push({ kind, name: tags.name, detail: tags.shop ?? tags.cuisine ?? '', point: round([x / ring.length, z / ring.length]) });
     } else if (tags.highway && element.type === 'way' && points.length > 1) {
+        // a square: a pedestrian street drawn as an area
+        if (tags.area === 'yes' && tags.highway === 'pedestrian' && points.length > 3 && !tags.indoor) {
+            squares.push({ name: tags.name ?? '', outline: points.slice(0, -1).map(round) });
+            continue;
+        }
         if (tags.area === 'yes' || tags.tunnel === 'yes' || tags.indoor === 'yes') continue;
         const width = parseFloat(tags.width ?? '') || WIDTHS[tags.highway] || 3;
         streets.push({ kind: tags.highway, name: tags.name ?? '', width: Math.min(12, width), points: points.map(round) });
     }
 }
 
-const data: VillageData = { streets, places };
+const data: VillageData = { streets, places, squares };
 writeFileSync(join(outDir, 'village.json'), JSON.stringify(data));
 const count = (k: PlaceKind) => places.filter(p => p.kind === k).length;
 console.log(`streets ${streets.length} (named ${streets.filter(s => s.name).length}), places ${places.length}: ` +
     `shops ${count('shop')}, sports ${count('sports')}, restaurants ${count('restaurant')}, cafes ${count('cafe')}, ` +
-    `bars ${count('bar')}, hotels ${count('hotel')}, huts ${count('hut')}`);
+    `bars ${count('bar')}, hotels ${count('hotel')}, huts ${count('hut')}; squares ${squares.length}`);
 console.log(`-> public/resorts/${slug}/village.json`);

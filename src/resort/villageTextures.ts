@@ -469,71 +469,197 @@ function barnFacade(random: () => number) {
 }
 
 // Shop fronts. Two pictures: what you see, and the light from inside
-// (only the windows glow, so they look lit even in the shade)
+// (only the glass glows, so the windows look lit even in the shade).
+// As on Zermatt's Bahnhofstrasse: a dark fascia board along the top (the
+// shop's sign goes there), display windows in bronze frames on a stone
+// sill, a glass door, and a stone pier between one shop and the next.
+// Inside: a room lit by ceiling spots, with what the shop sells: jackets
+// on a rail, a wall of skis, boots on shelves, a mannequin.
 function shopFacade(random: () => number) {
     const { c, ctx } = canvas(TILE * FACADE_BAYS, TILE);
     const glow = canvas(TILE * FACADE_BAYS, TILE);
     paintStone(ctx, c.width, random);
     glow.ctx.fillStyle = 'black';
     glow.ctx.fillRect(0, 0, c.width, TILE);
+    const FRAME = rgb(46, 40, 34);
+    const fasciaTop = TILE - 2.75 * MV, fasciaBottom = TILE - 2.42 * MV;
+    const sill = TILE - 0.42 * MV;
     for (let bay = 0; bay < FACADE_BAYS; bay++) {
-        const x0 = bay * TILE + 0.28 * M, x1 = (bay + 1) * TILE - 0.28 * M;
-        const top = TILE - 2.45 * MV, bottom = TILE - 0.3 * MV;
-        const w = x1 - x0, h = bottom - top;
-        // dark frame
-        ctx.fillStyle = rgb(38, 32, 28);
-        ctx.fillRect(x0 - 5, top - 5, w + 10, h + 10 + 0.3 * MV);
-        // the room inside: warm light, shelves and goods
-        const inside = ctx.createLinearGradient(0, top, 0, bottom);
-        inside.addColorStop(0, rgb(255, 222, 170));
-        inside.addColorStop(1, rgb(190, 130, 80));
-        ctx.fillStyle = inside;
-        ctx.fillRect(x0, top, w, h);
-        for (let shelf = 0; shelf < 3; shelf++) {
-            const sy = top + h * (0.3 + shelf * 0.25);
-            ctx.fillStyle = rgb(110, 75, 50);
-            ctx.fillRect(x0, sy, w, 3);
-            for (let k = 0; k < 9; k++) {
-                const hue = random();
-                ctx.fillStyle = hue < 0.3 ? rgb(40, 60, 120) : hue < 0.5 ? rgb(180, 40, 40) : hue < 0.7 ? rgb(230, 230, 225) : rgb(60, 55, 50);
-                const gw = 6 + random() * 12, gh = 8 + random() * 16;
-                ctx.fillRect(x0 + random() * (w - gw), sy - gh, gw, gh);
+        const pier = bay === 3;                         // (between two shops)
+        const door = bay === 1;
+        const x0 = bay * TILE + (pier ? 0.75 : 0.12) * M, x1 = (bay + 1) * TILE - (pier ? 0.75 : 0.12) * M;
+        const top = fasciaBottom + 4, bottom = door ? TILE - 0.05 * MV : sill;
+        // the fascia board (dark painted wood, a lighter moulding)
+        if (!pier) {
+            ctx.fillStyle = rgb(40, 36, 32);
+            ctx.fillRect(bay * TILE, fasciaTop, TILE, fasciaBottom - fasciaTop);
+            ctx.fillStyle = rgb(92, 80, 66);
+            ctx.fillRect(bay * TILE, fasciaTop, TILE, 3);
+            ctx.fillRect(bay * TILE, fasciaBottom - 2, TILE, 2);
+        }
+        // the frame
+        ctx.fillStyle = FRAME;
+        ctx.fillRect(x0 - 6, top - 4, x1 - x0 + 12, bottom - top + 8);
+        // the stone sill under a window
+        if (!door) {
+            ctx.fillStyle = rgb(150, 146, 138);
+            ctx.fillRect(x0 - 8, sill + 4, x1 - x0 + 16, 6);
+        }
+        // the panes: a door and a side light, or a big window with a transom
+        const panes: [number, number, number, number][] = [];
+        if (door) {
+            const dw = 1.0 * M;
+            panes.push([x0, top, x1 - dw - 6, sill]);           // (the side window, on the sill)
+            panes.push([x1 - dw, top + 0.32 * MV, x1, bottom]);  // (the door, to the floor)
+            panes.push([x1 - dw, top, x1, top + 0.32 * MV - 5]); // (the light over it)
+        } else {
+            const transom = top + (bottom - top) * 0.22;
+            const mid = pier ? -1 : (x0 + x1) / 2;
+            if (mid > 0) {
+                panes.push([x0, transom, mid - 3, bottom], [mid + 3, transom, x1, bottom]);
+                panes.push([x0, top, mid - 3, transom - 5], [mid + 3, top, x1, transom - 5]);
+            } else {
+                panes.push([x0, transom, x1, bottom], [x0, top, x1, transom - 5]);
             }
         }
-        // a door in one bay, else a display on a stand
-        if (bay === 1) {
-            ctx.fillStyle = rgb(38, 32, 28);
-            ctx.fillRect(x0 + w * 0.3, top, 6, h);
-            ctx.fillRect(x0 + w * 0.7, top, 6, h);
-            ctx.fillStyle = rgb(210, 200, 180);
-            ctx.fillRect(x0 + w * 0.62, top + h * 0.55, 3, 18);
-        } else {
-            ctx.fillStyle = rgb(38, 32, 28);
-            ctx.fillRect(x0 + w / 2 - 2, top, 4, h);
+        // the room behind the glass, then the glass itself
+        const roomTop = top, roomBottom = bottom, w = x1 - x0, h = roomBottom - roomTop;
+        const room = canvas(Math.ceil(w), Math.ceil(h));
+        paintShopRoom(room.ctx, w, h, bay, random);
+        for (const [a, b, c2, d] of panes) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(a, b, c2 - a, d - b);
+            ctx.clip();
+            ctx.drawImage(room.c, x0, roomTop);
+            // the sky and the street reflected, faintly, at the top of the glass
+            const sky = ctx.createLinearGradient(0, b, 0, d);
+            sky.addColorStop(0, 'rgba(190, 210, 235, 0.28)');
+            sky.addColorStop(0.35, 'rgba(190, 210, 235, 0.06)');
+            sky.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = sky;
+            ctx.fillRect(a, b, c2 - a, d - b);
+            ctx.fillStyle = 'rgba(230, 240, 255, 0.10)';
+            ctx.beginPath();
+            ctx.moveTo(a + (c2 - a) * 0.15, b);
+            ctx.lineTo(a + (c2 - a) * 0.32, b);
+            ctx.lineTo(a + (c2 - a) * 0.12, d);
+            ctx.lineTo(a, d);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+            // the light from inside: brighter up by the spots, dimmer by the floor
+            const g = glow.ctx.createLinearGradient(0, b, 0, d);
+            g.addColorStop(0, rgb(205, 160, 105));
+            g.addColorStop(1, rgb(115, 82, 52));
+            glow.ctx.fillStyle = g;
+            glow.ctx.fillRect(a, b, c2 - a, d - b);
+            if (relief) { relief.fillStyle = rgb(20, 20, 20); relief.fillRect(a, b, c2 - a, d - b); }
+            if (shine) { shine.fillStyle = GLASS_SHINE; shine.fillRect(a, b, c2 - a, d - b); }
+            if (lit) { lit.fillStyle = rgb(235, 185, 125); lit.fillRect(a, b, c2 - a, d - b); }
         }
-        // reflections on the glass
-        ctx.fillStyle = 'rgba(200, 220, 255, 0.18)';
-        ctx.beginPath();
-        ctx.moveTo(x0 + w * 0.1, top);
-        ctx.lineTo(x0 + w * 0.3, top);
-        ctx.lineTo(x0 + w * 0.05, bottom);
-        ctx.lineTo(x0, bottom);
-        ctx.closePath();
-        ctx.fill();
-        // the glow: just the glass
-        glow.ctx.fillStyle = rgb(255, 196, 130);
-        glow.ctx.fillRect(x0, top, w, h);
+        // the door's handle: a long brass bar
+        if (door) {
+            ctx.fillStyle = rgb(196, 160, 92);
+            ctx.fillRect(x1 - 1.0 * M + 10, top + 0.32 * MV + h * 0.25, 4, h * 0.3);
+        }
         if (relief) {
-            relief.fillStyle = rgb(110, 110, 110);
-            relief.fillRect(x0 - 5, top - 5, w + 10, h + 10 + 0.3 * MV);
-            relief.fillStyle = rgb(20, 20, 20);
-            relief.fillRect(x0, top, w, h);
+            relief.fillStyle = rgb(120, 120, 120);
+            for (const [a, b, c2, d] of panes) relief.strokeRect(a - 2, b - 2, c2 - a + 4, d - b + 4);
         }
-        if (shine) { shine.fillStyle = GLASS_SHINE; shine.fillRect(x0, top, w, h); }
-        // (shops stay lit in the evening)
-        if (lit) { lit.fillStyle = rgb(255, 205, 140); lit.fillRect(x0, top, w, h); }
     }
     return { c, glow: glow.c };
+}
+
+// What's in a shop window (w x h pixels): a lit room, with goods
+function paintShopRoom(ctx: CanvasRenderingContext2D, w: number, h: number, bay: number, random: () => number) {
+    // walls, ceiling and floor
+    const wall = ctx.createLinearGradient(0, 0, 0, h);
+    wall.addColorStop(0, rgb(236, 220, 196));
+    wall.addColorStop(0.75, rgb(196, 168, 132));
+    wall.addColorStop(1, rgb(120, 96, 72));
+    ctx.fillStyle = wall;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = rgb(250, 240, 222);
+    ctx.fillRect(0, 0, w, h * 0.08);
+    // ceiling spots
+    for (let k = 0; k < 3; k++) {
+        const x = w * (0.2 + 0.3 * k);
+        const spot = ctx.createRadialGradient(x, h * 0.06, 0, x, h * 0.06, w * 0.14);
+        spot.addColorStop(0, 'rgba(255, 252, 235, 0.95)');
+        spot.addColorStop(1, 'rgba(255, 240, 210, 0)');
+        ctx.fillStyle = spot;
+        ctx.fillRect(x - w * 0.14, 0, w * 0.28, h * 0.25);
+    }
+    // a wooden floor
+    ctx.fillStyle = rgb(110, 78, 50);
+    ctx.fillRect(0, h * 0.9, w, h * 0.1);
+    const JACKETS = [[180, 30, 34], [24, 40, 80], [30, 30, 32], [235, 235, 230], [220, 170, 30], [40, 110, 90], [120, 30, 60]];
+    const pick = () => { const [r, g, b] = JACKETS[Math.floor(random() * JACKETS.length)]; return rgb(r, g, b); };
+    const what = bay % 3;
+    if (what === 0) {
+        // jackets on a rail
+        const railY = h * 0.3;
+        ctx.fillStyle = rgb(160, 160, 160);
+        ctx.fillRect(w * 0.05, railY, w * 0.9, 3);
+        for (let x = w * 0.08; x < w * 0.9; x += w * (0.07 + random() * 0.03)) {
+            const jw = w * 0.08, jh = h * (0.28 + random() * 0.08);
+            ctx.fillStyle = pick();
+            ctx.beginPath();
+            ctx.moveTo(x, railY + 6);
+            ctx.lineTo(x + jw, railY + 6);
+            ctx.lineTo(x + jw * 0.95, railY + 6 + jh);
+            ctx.lineTo(x + jw * 0.05, railY + 6 + jh);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+            ctx.fillRect(x + jw * 0.48, railY + 8, 2, jh - 4);
+        }
+        // and a mannequin in front, in a ski suit
+        const mx = w * (0.55 + random() * 0.25), my = h * 0.42;
+        ctx.fillStyle = rgb(225, 215, 200);
+        ctx.beginPath(); ctx.arc(mx, my, w * 0.035, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = pick();
+        ctx.fillRect(mx - w * 0.06, my + w * 0.035, w * 0.12, h * 0.2);
+        ctx.fillStyle = rgb(30, 32, 40);
+        ctx.fillRect(mx - w * 0.05, my + w * 0.035 + h * 0.2, w * 0.1, h * 0.22);
+    } else if (what === 1) {
+        // a wall of skis, standing in rows
+        for (let x = w * 0.06; x < w * 0.94; x += w * 0.045) {
+            ctx.fillStyle = pick();
+            const sh = h * (0.52 + random() * 0.1);
+            ctx.fillRect(x, h * 0.88 - sh, w * 0.028, sh);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.fillRect(x + w * 0.008, h * 0.88 - sh + 6, 2, sh * 0.6);
+        }
+    } else {
+        // shelves of boots, helmets and boxes
+        for (let shelf = 0; shelf < 3; shelf++) {
+            const sy = h * (0.35 + shelf * 0.2);
+            ctx.fillStyle = rgb(120, 86, 56);
+            ctx.fillRect(w * 0.04, sy, w * 0.92, 4);
+            for (let x = w * 0.06; x < w * 0.9; x += w * (0.09 + random() * 0.05)) {
+                const bw = w * 0.06, bh = h * (0.07 + random() * 0.06);
+                ctx.fillStyle = pick();
+                if (random() < 0.5) {
+                    ctx.beginPath();
+                    ctx.arc(x + bw / 2, sy - bh / 2, bw / 2, Math.PI, 0);
+                    ctx.lineTo(x + bw, sy);
+                    ctx.lineTo(x, sy);
+                    ctx.closePath();
+                    ctx.fill();
+                } else {
+                    ctx.fillRect(x, sy - bh, bw, bh);
+                }
+            }
+        }
+    }
+    // the far corners darker (it's a room, not a picture)
+    const shade = ctx.createRadialGradient(w / 2, h * 0.45, Math.min(w, h) * 0.2, w / 2, h * 0.45, Math.max(w, h) * 0.8);
+    shade.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    shade.addColorStop(1, 'rgba(30, 18, 8, 0.45)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, w, h);
 }
 
 // The church: white render between grey pilasters, one tall round-topped

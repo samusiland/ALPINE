@@ -232,7 +232,7 @@ export function createResortWorld(slug: string): World {
             onProgress('Clearing the streets');
             await nextFrame();
             // (after the houses: lamps and lights go between them, not inside)
-            streets = new VillageStreets(ground, macro, streetList);
+            streets = new VillageStreets(ground, macro, streetList, village.squares ?? []);
             const square = stationSquare(resort.railStops ?? []);
             if (square) addChristmasSquare(ground, macro, square);
             people = new VillagePeople(ground, macro, streetList, middle);
@@ -411,7 +411,7 @@ export function createResortWorld(slug: string): World {
 
         // The street you're on (shown instead of OFF-PISTE in the village)
         // (and between the houses, the village's name)
-        placeAt: (x, z) => (palace?.isInside ? 'Glacier Palace · 15 m under the ice' : iglu?.isInside ? 'Iglu-Dorf · 2,727 m' : '') || streets.index.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
+        placeAt: (x, z) => (palace?.isInside ? 'Glacier Palace · 15 m under the ice' : iglu?.isInside ? 'Iglu-Dorf · 2,727 m' : '') || streets.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
 
         mapOpen: () => map.isOpen(),
         updateMap: dt => map.update(dt),

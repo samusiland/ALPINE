@@ -9,7 +9,8 @@ import { createRoadTexture, createStreetTexture } from './villageTextures.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
-import type { Street } from './villageData.ts';
+import type { Square, Street } from './villageData.ts';
+import { insidePolygon } from './osm.ts';
 
 // --------------------------------------------------
 // THE VILLAGE STREETS
@@ -139,9 +140,14 @@ const TRODDEN: RGB = [176, 170, 164];
 
 export class VillageStreets {
     readonly index: StreetIndex;
+    private readonly squares: { square: Square; minX: number; maxX: number; minZ: number; maxZ: number }[];
 
-    constructor(ground: ResortGround, macro: MacroMaps, streets: Street[]) {
+    constructor(ground: ResortGround, macro: MacroMaps, streets: Street[], squares: Square[] = []) {
         this.index = new StreetIndex(streets);
+        this.squares = squares.map(square => {
+            const xs = square.outline.map(p => p[0]), zs = square.outline.map(p => p[1]);
+            return { square, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+        });
         if (!streets.length) return;
 
         // footpaths: trodden snow
@@ -215,6 +221,8 @@ export class VillageStreets {
         const mainIndex = new StreetIndex(streets.filter(isMain));
         // (0 = inside another road: buried, 1 = clear of any)
         const openness = (x: number, z: number, self: Street, dx: number, dz: number) => {
+            // (on a square: no snow bank across it)
+            if (this.squareAt(x, z, 1.5)) return 0;
             const hit = mainIndex.nearest(x, z, 12, (st, ox, oz) => st !== self && Math.abs(ox * dx + oz * dz) < 0.9);
             if (!hit) return 1;
             const t = Math.max(0, Math.min(1, (hit.distance - hit.street.width / 2 - 0.1) / 1.4));
@@ -369,6 +377,28 @@ export class VillageStreets {
             }
         }
 
+        // The squares: paved and cleared like the streets, from edge to edge
+        for (const { square, minX, maxX, minZ, maxZ } of this.squares) {
+            const g = groupAt((minX + maxX) / 2, (minZ + maxZ) / 2);
+            const CELL = 1;
+            for (let z = Math.floor(minZ); z < maxZ; z += CELL) {
+                // (runs of cells inside it along each row, one strip each)
+                let start = -1;
+                for (let x = Math.floor(minX); x <= maxX + CELL; x += CELL) {
+                    const inside = x <= maxX && insidePolygon([x + CELL / 2, z + CELL / 2], square.outline);
+                    if (inside && start < 0) start = x;
+                    if (!inside && start >= 0) {
+                        const x0 = start, cells = Math.round((x - start) / CELL);
+                        g.asphalt.addSurface(1, cells, (r, c) => {
+                            const px = x0 + c * CELL, pz = z + r * CELL;
+                            return [px, height(px, pz) + 0.12, pz];
+                        }, { color: () => [255, 255, 255], uv: (r, c) => [(x0 + c * CELL) / 8, (z + r * CELL) / 8], facing: [0, 1, 0] });
+                        start = -1;
+                    }
+                }
+            }
+        }
+
         const root = new pc.Entity('Village streets');
         app.root.addChild(root);
         const add = (builder: MeshBuilder, material: pc.Material, shadows: boolean, name: string) => {
@@ -392,7 +422,26 @@ export class VillageStreets {
         }
         // their light on the snow after dark (the glass is 3.6 m up)
         setLampPositions(lamps.map(([x, z]) => [x, height(x, z) + 3.55, z]));
-        console.log(`ALPINE: ${streets.length} streets, ${lamps.length} street lamps`);
+        console.log(`ALPINE: ${streets.length} streets, ${this.squares.length} squares, ${lamps.length} street lamps`);
+    }
+
+    // The square at a spot (with `margin` metres round it), or null
+    squareAt(x: number, z: number, margin = 0): Square | null {
+        for (const s of this.squares) {
+            if (x < s.minX - margin || x > s.maxX + margin || z < s.minZ - margin || z > s.maxZ + margin) continue;
+            if (insidePolygon([x, z], s.square.outline)) return s.square;
+            if (margin > 0) {
+                for (const [dx, dz] of [[margin, 0], [-margin, 0], [0, margin], [0, -margin]]) {
+                    if (insidePolygon([x + dx, z + dz], s.square.outline)) return s.square;
+                }
+            }
+        }
+        return null;
+    }
+
+    // The name of the street or square here ('' if none)
+    nameAt(x: number, z: number): string {
+        return this.squareAt(x, z)?.name || this.index.nameAt(x, z);
     }
 }
 

@@ -33,9 +33,9 @@ import type { ResortGround } from './resortGround.ts';
 // --------------------------------------------------
 
 const HELIPORT = { lat: 46.0286, lon: 7.7531 };   // Zermatt's heliport
-const CRUISE = 70;                  // m/s (about 250 km/h: flat out, as the real ones on a rescue)
-const ACCELERATION = 7;             // m/s² (nose down hard: it gets going quickly)
-const CLIMB = 9;                    // m/s straight up or down near the ground
+const CRUISE = 115;                 // m/s (about 415 km/h: faster than a real one, so the mountains go by)
+const ACCELERATION = 12;            // m/s² (nose down hard: it gets going quickly)
+const CLIMB = 14;                   // m/s straight up or down near the ground
 const HOVER = 22;                   // metres above a landing spot before going straight down
 const CLEARANCE = 110;
 const JUMP_HEIGHT = 120;            // metres above the ground to jump out in the wingsuit              // metres above the mountains in flight
@@ -54,12 +54,12 @@ const AWAY_FROM_PISTES = 400;       // metres from any piste
 const LEAST_VERTICAL = 650;
 
 // You at the controls (see pilot())
-const PILOT_FORWARD = 9;            // m/s² with W
-const PILOT_BACK = 6;               // m/s² with S (slowing down, then backwards)
-const PILOT_DRAG = 0.13;            // top speed about 9 / 0.13 = 69 m/s (250 km/h)
-const PILOT_YAW = 55;               // degrees per second turning (A D)
-const PILOT_CLIMB = 9;              // m/s up (SPACE)
-const PILOT_SINK = 7;               // m/s down (SHIFT)
+const PILOT_FORWARD = 15;           // m/s² with W
+const PILOT_BACK = 9;               // m/s² with S (slowing down, then backwards)
+const PILOT_DRAG = 0.13;            // top speed about 15 / 0.13 = 115 m/s (415 km/h)
+const PILOT_YAW = 70;               // degrees per second turning (A D)
+const PILOT_CLIMB = 14;             // m/s up (SPACE)
+const PILOT_SINK = 11;              // m/s down (SHIFT)
 const PILOT_CEILING = 5200;         // metres: as high as it goes
 const AT_DROP = 150;                // metres from the pin: landed at the drop
 const PIN_HEIGHT = 45;              // metres the pin floats above the drop
