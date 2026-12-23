@@ -247,6 +247,22 @@ export class Wildlife {
 
     // ---------- EACH FRAME ----------
 
+    // The animals drawn now, for the photo book (photoSpots.ts): where they
+    // are and about how big (metres)
+    photoTargets(): { kind: 'ibex' | 'ibexFemale' | 'chamois' | 'hare' | 'chough'; x: number; y: number; z: number; size: number }[] {
+        const out: ReturnType<Wildlife['photoTargets']> = [];
+        for (const herd of this.herds) {
+            if (!herd.shown) continue;
+            for (const a of herd.animals) out.push({ kind: a.kind, x: a.x, y: a.y + 0.6 * a.scale, z: a.z, size: (a.kind === 'chamois' ? 0.9 : 1.1) * a.scale });
+        }
+        for (const h of this.hares) if (h.shown) out.push({ kind: 'hare', x: h.x, y: h.y + 0.2, z: h.z, size: 0.45 });
+        for (const f of this.flocks) {
+            if (!f.shown) continue;
+            for (const b of f.birds) out.push({ kind: 'chough', x: b.x, y: b.y + 0.15, z: b.z, size: 0.6 });
+        }
+        return out;
+    }
+
     update(dt: number, camera: pc.Entity) {
         this.time += dt;
         const cam = camera.getPosition();

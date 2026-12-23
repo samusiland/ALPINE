@@ -40,6 +40,19 @@ panel.innerHTML = 'PHOTO MODE<br><span style="font-weight:400; font-size:0.85em"
     + 'W A S D FLY · SPACE / Q UP, DOWN · SHIFT FAST · ARROWS OR DRAG: LOOK · WHEEL: ZOOM<br>'
     + 'H HIDE THE SCREEN · ENTER SAVE THE PICTURE · P BACK TO THE GAME</span>';
 document.body.appendChild(panel);
+// (the photo book's line: what's in the picture now)
+const bookLine = document.createElement('div');
+bookLine.className = 'photo-book-line';
+panel.prepend(bookLine);
+
+// The photo book (photoBook.ts): `live` says what's in the picture now,
+// `snap` judges the picture as it's taken and keeps what it needs of it
+interface PhotoJudge { live: () => string; snap: () => ((canvas: HTMLCanvasElement) => void) | null }
+let judge: PhotoJudge | null = null;
+let liveWait = 0;
+export function setPhotoJudge(j: PhotoJudge) {
+    judge = j;
+}
 
 export function isPhotoMode(): boolean {
     return active;
@@ -67,6 +80,7 @@ function start() {
     yaw = Math.atan2(-f.x, -f.z) * 180 / Math.PI;
     pitch = Math.asin(Math.max(-1, Math.min(1, f.y))) * 180 / Math.PI;
     fov = cameraEntity.camera!.fov;
+    liveWait = 0;
     setScreen(false);
 }
 
@@ -80,7 +94,9 @@ function stop() {
 
 // The picture: the canvas just after it's drawn (it's cleared after that)
 function savePicture() {
+    const keep = judge?.snap() ?? null;
     app.once('frameend', () => {
+        keep?.(app.graphicsDevice.canvas as HTMLCanvasElement);
         app.graphicsDevice.canvas.toBlob(blob => {
             if (!blob) return;
             const now = new Date();
@@ -160,4 +176,10 @@ export function updatePhotoMode(dt: number) {
     cameraEntity.setPosition(position);
     cameraEntity.setEulerAngles(pitch, yaw, 0);
     cameraEntity.camera!.fov = fov;
+
+    liveWait -= dt;
+    if (judge && liveWait <= 0) {
+        liveWait = 0.25;
+        bookLine.innerHTML = judge.live();
+    }
 }

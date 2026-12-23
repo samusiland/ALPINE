@@ -69,6 +69,8 @@ import { weatherAt, updateWeatherCycle, takeOvernightSnow } from '../weatherCycl
 import { enableSnowConditions } from '../snowConditions';
 import { dangerLabel } from '../avalanche';
 import { showTrick } from '../hud';
+import { setPhotoSubjects } from '../photoBook';
+import { photoSubjects } from './photoSpots.ts';
 import * as pc from 'playcanvas';
 import { setYardSaleBlocked } from '../yardSale';
 
@@ -313,6 +315,8 @@ export function createResortWorld(slug: string): World {
                 ...restaurants.list.map(r => ({ name: r.name, x: r.x, z: r.z })),
                 ...resort.stations.map(st => ({ name: st.name, x: st.point[0], z: st.point[1] }))
             ]);
+            // the photo book: the animals, the peaks, the famous views
+            setPhotoSubjects(photoSubjects(ground, wildlife));
             tours = new SkiTours(ground);
             border = new ResortBorder(ground);
             snowcats = new Snowcats(ground, macro, skiers.pisteLines);

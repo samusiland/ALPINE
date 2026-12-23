@@ -2440,3 +2440,18 @@ body.hub-scenery #hud {
 .replay-bar span { display: block; height: 100%; background: #f5c542; }
 .replay-keys { font-size: 10px; font-weight: normal; color: rgba(255, 255, 255, 0.7); text-align: center; }
 @keyframes replay-blink { 50% { opacity: 0.25; } }
+
+/* Photo book (photoBook.ts) */
+.photo-book-line { font-size: 0.9em; margin-bottom: 4px; }
+.photo-book-line:empty { display: none; }
+.photo-ok { color: #6fe08f; }
+.photo-missing { color: #f5c542; }
+.photo-page-title { margin: 12px 0 6px; font-size: 11px; letter-spacing: 2px; color: rgba(255, 255, 255, 0.75); }
+.photo-page-title span { color: rgba(255, 255, 255, 0.45); }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+.photo-card { background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 4px; padding: 5px; font-size: 10px; }
+.photo-card img, .photo-empty { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 2px; margin-bottom: 5px; }
+.photo-empty { background: rgba(255, 255, 255, 0.06); color: rgba(255, 255, 255, 0.3); font-size: 20px; display: flex; align-items: center; justify-content: center; }
+.photo-card b { display: block; font-size: 11px; letter-spacing: 0.5px; margin-bottom: 2px; }
+.photo-card span { color: rgba(255, 255, 255, 0.5); line-height: 1.35; }
+.photo-card.got { border-color: rgba(111, 224, 143, 0.35); }
