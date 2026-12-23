@@ -20,7 +20,7 @@ import type { Point } from './types.ts';
 // CALLING A TAXI
 // T on a street in the village: the taxi page opens (see taxi.ts). Pick
 // where to go; the nearest free taxi drives to the street beside you and
-// waits. Walk up to it and press E: you pay and get in, and it drives
+// waits (E skips the wait: it's there at once). Walk up to it and press E: you pay and get in, and it drives
 // you there along the streets. At the end you step out on the kerb.
 // --------------------------------------------------
 
@@ -239,9 +239,15 @@ export class ResortTaxis {
             return;
         }
         if (this.phase === 'coming') {
+            // E: no waiting, it's at the kerb now (it arrives next frame)
+            if (board && dt > 0) {
+                this.traffic.jumpTo(taxi, Math.max(taxi.distance, taxi.route!.length - 3));
+                this.boardWas = true;       // (the same E doesn't get you in as well)
+                return;
+            }
             const seconds = (taxi.route!.length - taxi.distance) / taxi.cruise;
             const eta = seconds > 60 ? `${Math.ceil(seconds / 60)} MIN` : `${Math.max(1, Math.ceil(seconds))} S`;
-            this.setHint(`YOUR TAXI IS ON ITS WAY · ${eta} · WAIT BY THE STREET · T TO CANCEL`);
+            this.setHint(`YOUR TAXI IS ON ITS WAY · ${eta} · E TO SKIP THE WAIT · T TO CANCEL`);
             return;
         }
         // waiting at the kerb
