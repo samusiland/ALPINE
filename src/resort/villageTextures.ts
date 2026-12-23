@@ -378,25 +378,6 @@ function paintWindow(ctx: CanvasRenderingContext2D, cx: number, sill: number, w:
     }
 }
 
-// A door (bottom of the storey), wood with a small window
-function paintDoor(ctx: CanvasRenderingContext2D, cx: number, w: number, color: number[], random: () => number) {
-    const pw = w * M, ph = 2.1 * MV;
-    const x = cx - pw / 2, y = TILE - ph;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.fillRect(x - 6, y - 6, pw + 12, ph + 6);
-    ctx.fillStyle = rgb(color[0], color[1], color[2]);
-    ctx.fillRect(x, y, pw, ph);
-    if (relief) { relief.fillStyle = rgb(70, 70, 70); relief.fillRect(x, y, pw, ph); }
-    // panels
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x + 6, y + ph * 0.45, pw - 12, ph * 0.5);
-    paintGlass(ctx, x + 8, y + 10, pw - 16, ph * 0.3, random);
-    // handle
-    ctx.fillStyle = rgb(200, 190, 160);
-    ctx.fillRect(x + pw - 12, y + ph * 0.55, 5, 3);
-}
-
 // ---------- THE PICTURES ----------
 
 function logsFacade(random: () => number) {
@@ -418,8 +399,7 @@ function boardsFacade(random: () => number) {
     weather(ctx, c.width, random, 0.8);
     const frame = rgb(70, 48, 32);
     paintWindow(ctx, TILE * 0.5, 0.8, 1.1, 1.35, frame, random, { panes: 2 });
-    // a glazed balcony door
-    paintWindow(ctx, TILE * 1.5, 0.05, 0.95, 2.15, frame, random, { panes: 3 });
+    paintWindow(ctx, TILE * 1.5, 0.8, 1.1, 1.35, frame, random, { panes: 2 });
     paintWindow(ctx, TILE * 2.5, 0.8, 1.1, 1.35, frame, random, { panes: 2, box: true });
     paintWindow(ctx, TILE * 3.5, 0.9, 0.7, 1.1, frame, random, { panes: 2 });
     return c;
@@ -427,8 +407,7 @@ function boardsFacade(random: () => number) {
 
 // Hotels and big houses in render. As in the village: grey stone
 // surrounds painted round the windows, dark larch shutters folded back,
-// French windows with a little iron railing (a "Juliet" balcony), fir
-// boughs in some window boxes, and a slab band at each floor.
+// fir boughs in some window boxes, and a slab band at each floor.
 function plasterFacade(random: () => number) {
     const { c, ctx } = canvas(TILE * FACADE_BAYS, TILE);
     paintPlaster(ctx, c.width, random);
@@ -444,23 +423,12 @@ function plasterFacade(random: () => number) {
         ctx.fillRect(x - b - 0.07 * M, y - b - 0.07 * M, pw + 2 * b + 0.14 * M, 3);
         if (relief) { relief.fillStyle = rgb(150, 150, 150); relief.fillRect(x - b - 0.07 * M, y - b - 0.07 * M, pw + 2 * b + 0.14 * M, ph + 2 * b + 0.07 * M); }
     };
-    const juliet = (cx: number, w: number) => {
-        const pw = w * M, top = TILE - 1.0 * MV, bottom = TILE - 0.08 * MV;
-        const x = cx - pw / 2 - 0.08 * M, x1 = cx + pw / 2 + 0.08 * M;
-        ctx.fillStyle = rgb(30, 30, 32);
-        ctx.fillRect(x, top, x1 - x, 4);
-        ctx.fillRect(x, bottom - 4, x1 - x, 4);
-        for (let bx = x; bx <= x1; bx += 0.12 * M) ctx.fillRect(bx, top, 2.5, bottom - top);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
-        for (let bx = x + 3; bx <= x1; bx += 0.12 * M) ctx.fillRect(bx, top + 4, 2, bottom - top - 4);
-    };
     // bay 0: a window with shutters and a box of fir boughs
     surround(TILE * 0.5, 0.85, 0.8, 1.35);
     paintWindow(ctx, TILE * 0.5, 0.85, 0.8, 1.35, frame, random, { shutters, box: true });
-    // bay 1: French windows onto a Juliet balcony
-    surround(TILE * 1.5, 0.05, 0.9, 2.1);
-    paintWindow(ctx, TILE * 1.5, 0.05, 0.9, 2.1, frame, random, { shutters, panes: 4 });
-    juliet(TILE * 1.5, 0.9);
+    // bay 1: a taller window with shutters
+    surround(TILE * 1.5, 0.7, 0.85, 1.55);
+    paintWindow(ctx, TILE * 1.5, 0.7, 0.85, 1.55, frame, random, { shutters, panes: 4 });
     // bay 2: a window with shutters
     surround(TILE * 2.5, 0.85, 0.8, 1.35);
     paintWindow(ctx, TILE * 2.5, 0.85, 0.8, 1.35, frame, random, { shutters });
@@ -482,7 +450,8 @@ function stoneFacade(random: () => number) {
     weather(ctx, c.width, random, 1.2);
     const frame = rgb(225, 222, 214);
     paintWindow(ctx, TILE * 0.5, 1.0, 0.55, 0.8, frame, random, { panes: 2 });
-    paintDoor(ctx, TILE * 2.5, 1.0, [86, 56, 34], random);
+    // (the front door is built on its own, once per house: resortVillage.ts)
+    paintWindow(ctx, TILE * 2.5, 1.0, 0.55, 0.8, frame, random, { panes: 2 });
     paintWindow(ctx, TILE * 3.5, 1.0, 0.55, 0.8, frame, random, { panes: 2 });
     return c;
 }

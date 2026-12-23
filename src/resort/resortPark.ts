@@ -222,6 +222,14 @@ export class ResortParks {
 
     // ---------- KICKERS (snow) ----------
 
+    // Where each kicker's lip is (for the jump zones: challenges.ts)
+    get kickerSpots(): { name: string; x: number; z: number; dx: number; dz: number; half: number; table: number }[] {
+        return this.kickers.map(k => ({
+            name: k.size.name, x: k.ox + k.dx * k.size.takeoff, z: k.oz + k.dz * k.size.takeoff,
+            dx: k.dx, dz: k.dz, half: k.size.half, table: k.size.table
+        }));
+    }
+
     private addKicker(size: KickerSize, ox: number, oz: number, dx: number, dz: number) {
         const k: PlacedKicker = { size, ox, oz, dx, dz };
         this.kickers.push(k);

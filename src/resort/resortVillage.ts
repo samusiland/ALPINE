@@ -418,6 +418,11 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
         }
     }
 
+    // ---- the front door: one, at street level, on the street side ----
+    if (!shop && style !== 'stadel' && style !== 'church') {
+        addFrontDoor(mesh('plain'), outline, plan.centre, ground, streets, bay, offset, style, random);
+    }
+
     // ---- the roof, over the best-fitting rectangle ----
     const frame = roofFrame(outline, ground);
     // (an odd-shaped building, an L or round a courtyard, gets a flat
@@ -522,6 +527,61 @@ function streetWalls(outline: Point[], streets: StreetIndex, place: Point): Set<
     }
     if (!walls.size && nearest >= 0) walls.add(nearest);
     return walls;
+}
+
+// The house's front door (built, not painted on the walls, so there's
+// one, not one on every floor): on the longest wall facing a street (or
+// the longest wall), where the wall's picture has a gap between two
+// windows nearest the middle of that wall. A stone frame, a wooden door,
+// a step and a little roof over it.
+function addFrontDoor(plain: VillageMesh, outline: Point[], centre: Point, ground: ResortGround, streets: StreetIndex,
+    bay: number, offset: number, style: Style, random: () => number) {
+    const facing = streetWalls(outline, streets, centre);
+    let best = -1, bestLength = 0, start = 0, along = 0;
+    for (let i = 0; i < outline.length; i++) {
+        const [ax, az] = outline[i], [bx, bz] = outline[(i + 1) % outline.length];
+        const length = Math.hypot(bx - ax, bz - az);
+        // (a street-side wall wins over a longer one round the back)
+        const score = length + (facing.has(i) ? 100 : 0);
+        if (length >= 3 && score > bestLength) { bestLength = score; best = i; start = along; }
+        along += length;
+    }
+    if (best < 0) return;
+    const [ax, az] = outline[best], [bx, bz] = outline[(best + 1) % outline.length];
+    const length = Math.hypot(bx - ax, bz - az);
+    const tx = (bx - ax) / length, tz = (bz - az) / length;
+    const nx = -tz, nz = tx;                            // (outwards: the outline runs clockwise seen from above)
+    // between two windows: where the picture's bays meet, nearest the middle
+    const u = (start + length / 2) / bay + offset;
+    let d = (Math.round(u) - offset) * bay - start;
+    if (d < 0.9 || d > length - 0.9) d = length / 2;
+    const x = ax + tx * d, z = az + tz * d;
+    const y = ground.landHeight(x + nx * 0.8, z + nz * 0.8);
+    const at = (out: number): [number, number] => [x + nx * out, z + nz * out];
+    const wood: RGB = style === 'old' ? [0.24, 0.15, 0.09] : style === 'hotel' || style === 'grand' ? [0.18, 0.12, 0.08] : [0.36, 0.23, 0.13];
+    const STONE: RGB = [0.66, 0.64, 0.6];
+    // the stone frame, the door in it, its handle
+    let [px, pz] = at(0.04);
+    box(plain, px, y + 1.2, pz, tx, tz, 0.68, 1.2, 0.05, STONE);
+    [px, pz] = at(0.08);
+    box(plain, px, y + 1.07, pz, tx, tz, 0.52, 1.07, 0.03, wood);
+    // (panels: two darker grooves)
+    [px, pz] = at(0.115);
+    for (const k of [0.55, 1.5]) box(plain, px, y + k, pz, tx, tz, 0.4, 0.018, 0.006, [wood[0] * 0.6, wood[1] * 0.6, wood[2] * 0.6]);
+    [px, pz] = at(0.13);
+    box(plain, px + tx * 0.38, y + 1.05, pz + tz * 0.38, tx, tz, 0.025, 0.1, 0.025, [0.78, 0.64, 0.36]);
+    // the step
+    [px, pz] = at(0.3);
+    box(plain, px, y + 0.08, pz, tx, tz, 0.8, 0.12, 0.3, STONE, false);
+    // the little roof over it, on two brackets, snow on top
+    [px, pz] = at(0.35);
+    box(plain, px, y + 2.62, pz, tx, tz, 0.85, 0.05, 0.38, [0.3, 0.2, 0.13], false);
+    box(plain, px, y + 2.71, pz, tx, tz, 0.82, 0.05, 0.36, SNOW);
+    for (const s of [-0.7, 0.7]) {
+        [px, pz] = at(0.2);
+        box(plain, px + tx * s, y + 2.45, pz + tz * s, nx, nz, 0.2, 0.12, 0.04, [0.3, 0.2, 0.13]);
+    }
+    void random;
 }
 
 // ---------- ROOFS ----------

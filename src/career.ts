@@ -78,7 +78,8 @@ export interface CareerSave {
     tours?: string[];                                          // ski tours done (see resort/skiTours.ts)
     rescues?: number;                                          // buried skiers dug out (see resort/avalancheRescue.ts)
     duels?: Record<string, DuelRecord>;                        // 1v1 duels, by rival's name (see resort/resortRaces.ts)
-    internationalPass?: string;                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
+    internationalPass?: string;
+    challenges?: { speed: Record<string, number>; jump: Record<string, number> };   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 
 // Your skier: shown on the career card, the badge and race results
@@ -328,6 +329,12 @@ export function signSponsor(id: string): string {
     return sponsors.sign(id);
 }
 
+// Speed traps and jump zones (resort/challenges.ts registers them)
+let challengesHtml: () => string = () => '';
+export function registerChallenges(html: () => string) {
+    challengesHtml = html;
+}
+
 // Your rivals' story (resort/rivalStory.ts registers it)
 let rivalsHtml: () => string = () => '';
 export function registerRivals(html: () => string) {
@@ -545,6 +552,7 @@ export function careerPageHtml(extra = ''): string {
             ${row('Jobs done', String(s.jobs))}
         </div>
         ${seasonHtml()}
+        ${challengesHtml()}
         ${sponsors.html()}
         ${extra}
         ${racesHtml()}

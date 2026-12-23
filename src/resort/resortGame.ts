@@ -51,6 +51,7 @@ import { ResortJobs } from './resortJobs.ts';
 import { Encounters } from './encounters.ts';
 import { Terraces } from './terraces.ts';
 import { VillageStreetLife } from './villageStreetLife.ts';
+import { Challenges } from './challenges.ts';
 import { Paragliders } from './paragliders.ts';
 import { Snowmobiles } from './snowmobiles.ts';
 import { Freeriders } from './freeriders.ts';
@@ -116,6 +117,7 @@ export function createResortWorld(slug: string): World {
     let encounters: Encounters;
     let terraces: Terraces;
     let streetLife: VillageStreetLife;
+    let challenges: Challenges;
     let paragliders: Paragliders;
     let snowmobiles: Snowmobiles;
     let freeriders: Freeriders;
@@ -248,6 +250,7 @@ export function createResortWorld(slug: string): World {
             onProgress('Setting the race courses');
             await nextFrame();
             races = new ResortRaces(ground, macro);
+            challenges = new Challenges(ground, parks.kickerSpots);
             skiJump?.build(macro);
             setYardSaleBlocked(() => races.active);
             shops = new ResortShops(village.places);
@@ -411,6 +414,7 @@ export function createResortWorld(slug: string): World {
             streetLife.update(dt, cameraEntity.getPosition());
             // (your taxi first: it tells the traffic where your taxi goes)
             taxis.update(dt, races.active);
+            challenges.update(dt, races.active);
             traffic.update(dt, cameraEntity.getPosition());
             miniMap.update(dt);
         },
@@ -425,7 +429,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

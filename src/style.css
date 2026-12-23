@@ -2279,3 +2279,29 @@ body.hub-scenery #hud {
     text-align: center;
     opacity: 0.45;
 }
+
+/* Speed traps and jump zones: the result card (resort/challenges.ts) */
+.challenge-card {
+    position: absolute;
+    top: 120px;
+    left: 50%;
+    transform: translate(-50%, -12px);
+    min-width: 300px;
+    padding: 12px 22px 14px;
+    background: rgba(12, 14, 18, 0.78);
+    border-top: 3px solid #f06e14;
+    color: #fff;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s, transform 0.25s;
+    z-index: 5;
+}
+.challenge-card.jump { border-top-color: #3a78e0; }
+.challenge-card.shown { opacity: 1; transform: translate(-50%, 0); }
+.challenge-title { font-size: 12px; letter-spacing: 2px; font-weight: bold; color: #f6a35c; }
+.challenge-card.jump .challenge-title { color: #8fb4f2; }
+.challenge-value { font-size: 40px; font-weight: bold; line-height: 1.15; margin-top: 2px; }
+.challenge-stars { font-size: 26px; letter-spacing: 6px; color: rgba(255, 255, 255, 0.25); }
+.challenge-stars .on { color: #f5c542; text-shadow: 0 0 8px rgba(245, 197, 66, 0.6); }
+.challenge-detail { font-size: 12px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.8); margin-top: 4px; }
