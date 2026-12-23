@@ -14,6 +14,7 @@ import { sponsorRace, updateSponsors } from './sponsors.ts';
 import { setSeasonRaces, isNextEvent, nextEvent, seasonResult } from './season.ts';
 import { STORY, met, placeStoryRival, updateStory, afterRace, afterGrudge, type StoryRival } from './rivalStory.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
+import { trackMaterial } from '../materials';
 import type { Difficulty } from '../world/maps';
 import type { MacroMaps } from './macroMaps.ts';
 import type { PisteShape, ResortGround } from './resortGround.ts';
@@ -94,6 +95,18 @@ export const ELITE_PACE = 0.006;
 const ELITE_FROM = 8;               // ...in the World Cup races (this level and up)
 // A race you've raced before: this share of its reputation (times the difficulty's ×)
 const REPEAT_REP = 0.15;
+// Live splits: timing points down the course (as on TV), and the gap
+// under the clock (you against the leader, or your rival in a duel)
+const SPLITS: Record<Discipline, number> = { slalom: 3, gs: 3, superg: 4, downhill: 4 };
+const SPLIT_SHOWN = 4;              // seconds a split stays on screen
+const LIVE_FROM = 30;               // metres down before the live gap shows (the start is too noisy)
+const SPLITS_KEY = 'alpine.splits.v1.';     // your best run's split times on each course
+// The racing line: blue dye on the snow (as on a real race course),
+// through each gate close to its inner pole
+const DYE_STEP = 1.5;               // metres between its points
+const DYE_HALF = 0.13;              // half its width (soft edges to twice that)
+const DYE_LIFT = 0.035;             // above the snow (no flickering)
+const DYE: RGB = [70, 94, 128];     // how it tints the snow (128: not at all): blue
 const DUEL_PRIZE = 0.3;             // a first duel win over a rival on a course: this share of the race's prize and reputation
 const DUEL_REPEAT = 0.08;           // ...beating them there again
 const RIVAL_SPREAD = 0.008;         // the rival's time from run to run (about ±0.8%)
@@ -183,6 +196,7 @@ interface Race {
     posts: { x: number; z: number; radius: number; name: string }[];    // (their posts, solid while up)
     solidPosts: TreeTrunk[];
     course: pc.Entity | null;       // the gates, put up for your run
+    dye: pc.Entity | null;          // the racing line, put up with them
     house: TreeTrunk | null;        // (the start house, solid)
 }
 
@@ -221,6 +235,12 @@ export class ResortRaces {
     private readonly ghost: Ghost;
     private readonly recorder = new GhostRecorder();
     private ghostTime = 0;              // your ghost's time on this course (0: no ghost)
+    private splitAt: number[] = [];     // metres down the course of each timing point
+    private nextSplit = 0;
+    private splitLog: { time: number; diff: number; rank: number; best: number | null }[] = [];
+    private bestSplits: number[] | null = null;     // your best run's times there
+    private splitBoxTimer = 0;
+    private lastLive = '';
 
     constructor(ground: ResortGround, macro: MacroMaps) {
         this.ground = ground;
@@ -496,7 +516,7 @@ export class ResortRaces {
         return {
             id: `${slot.discipline}-${c.shape.piste.id}`,
             slot, name: c.shape.info.name || c.shape.piste.ref || 'Piste',
-            line, along, halves, length, drop, start, gates, ideal, field, venue, banners, posts: [], solidPosts: [], course: null, house: null
+            line, along, halves, length, drop, start, gates, ideal, field, venue, banners, posts: [], solidPosts: [], course: null, dye: null, house: null
         };
     }
 
@@ -612,12 +632,80 @@ export class ResortRaces {
         race.course = new pc.Entity('Race course');
         race.course.addComponent('render', { meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), this.plain)], castShadows: true, receiveShadows: true });
         app.root.addChild(race.course);
+        race.dye = this.buildDye(race);
+        race.dye.enabled = settings.racingLine;
+    }
+
+    // The racing line: how far right of the course's line it runs at each
+    // point. Through every gate a little inside its inner pole (the turn's
+    // apex), curving smoothly from one gate to the next.
+    private racingLine(race: Race): { along: number; lateral: number }[] {
+        const knots = [{ along: 0, lateral: 0 }];
+        for (const gate of race.gates) {
+            const side = Math.sign(gate.offset) || 1;
+            const margin = Math.min(gate.width / 2 - 0.4, Math.max(1, gate.width * 0.2));
+            knots.push({ along: gate.along, lateral: side * (Math.abs(gate.offset) - gate.width / 2 + margin) });
+        }
+        knots.push({ along: race.length, lateral: 0 });
+        const out: { along: number; lateral: number }[] = [];
+        let k = 1;
+        for (let d = 0; d <= race.length; d += DYE_STEP) {
+            while (k < knots.length - 1 && knots[k].along < d) k++;
+            const a = knots[k - 1], b = knots[k];
+            const t = Math.max(0, Math.min(1, (d - a.along) / (b.along - a.along || 1)));
+            // (level at each apex, swinging across in between)
+            out.push({ along: d, lateral: a.lateral + (b.lateral - a.lateral) * (1 - Math.cos(t * Math.PI)) / 2 });
+        }
+        return out;
+    }
+
+    private buildDye(race: Race): pc.Entity {
+        const g = this.ground;
+        const path = this.racingLine(race);
+        const centre = path.map(({ along, lateral }) => {
+            const p = pointAt(race.line, race.along, along);
+            return [p.x + p.rx * lateral, p.z + p.rz * lateral] as Point;
+        });
+        // across it: soft edge, the line, the line, soft edge. (Drawn like
+        // the ski tracks: it tints the snow under it, which keeps its own
+        // light and shade; 128 leaves the snow as it is.)
+        const across = [-2 * DYE_HALF, -DYE_HALF, DYE_HALF, 2 * DYE_HALF];
+        const strength = [0, 1, 1, 0];
+        const positions: number[] = [], colors: number[] = [], indices: number[] = [];
+        for (let i = 0; i < centre.length; i++) {
+            const [ax, az] = centre[Math.max(0, i - 1)], [bx, bz] = centre[Math.min(centre.length - 1, i + 1)];
+            const l = Math.hypot(bx - ax, bz - az) || 1;
+            const rx = -(bz - az) / l, rz = (bx - ax) / l;
+            // (sprayed by hand: a little patchy along its length)
+            const patchy = 0.75 + 0.25 * Math.sin(i * 0.9) * Math.sin(i * 0.37 + 1.3);
+            for (let k = 0; k < across.length; k++) {
+                const x = centre[i][0] + rx * across[k], z = centre[i][1] + rz * across[k];
+                positions.push(x, g.surfaceHeight(x, z) + g.drawnLift(x, z) + DYE_LIFT, z);
+                const a = strength[k] * patchy;
+                colors.push(Math.round(128 - (128 - DYE[0]) * a), Math.round(128 - (128 - DYE[1]) * a), Math.round(128 - (128 - DYE[2]) * a), 255);
+            }
+            if (i) {
+                const a = (i - 1) * across.length, b = i * across.length;
+                for (let k = 0; k < across.length - 1; k++) indices.push(a + k, a + k + 1, b + k, a + k + 1, b + k + 1, b + k);   // (facing up)
+            }
+        }
+        const mesh = new pc.Mesh(app.graphicsDevice);
+        mesh.setPositions(positions);
+        mesh.setColors32(colors);
+        mesh.setIndices(indices);
+        mesh.update();
+        const entity = new pc.Entity('Racing line');
+        entity.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, trackMaterial)], castShadows: false, receiveShadows: false });
+        app.root.addChild(entity);
+        return entity;
     }
 
     private takeDownCourse(race: Race | null) {
         if (!race) return;
         this.showBanners(race, false);
         this.fans.clear();
+        race.dye?.destroy();
+        race.dye = null;
         if (!race.course) return;
         race.course.destroy();
         race.course = null;
@@ -639,6 +727,7 @@ export class ResortRaces {
         const race = this.race;
         this.fans.update(dt);
         this.applyDifficulty();
+        if (race?.dye) race.dye.enabled = settings.racingLine;
         updateStory(dt, this.active);
         updateSponsors();
 
@@ -693,6 +782,7 @@ export class ResortRaces {
         if (this.state === 'running' && race) {
             this.time += dt;
             this.splitTimer -= dt;
+            this.splitBoxTimer -= dt;
             if (this.rival.racing) this.rival.update(this.time, dt);
             this.ghost.update(this.time, dt);
             this.recorder.add(this.time, player.x, player.y, player.z, player.heading, player.carvingLean);
@@ -718,19 +808,19 @@ export class ResortRaces {
                     const missed = race.gates.filter(g => g.result === 'missed').length;
                     if (missed >= DISQUALIFIED) return this.abandon(`${missed} GATES MISSED: DISQUALIFIED`);
                     this.flash(`MISSED GATE  +${MISSED_GATE.toFixed(2)}  (${missed} OF ${DISQUALIFIED - 1} ALLOWED)`, 'bad');
-                } else {
-                    // the split: you against the leader at this point (in a
-                    // duel: against your rival)
-                    if (this.mode !== 'field' && this.rival.crashed) {
-                        this.flash(`${this.rival.name.toUpperCase()} IS OUT`, 'good');
-                    } else {
-                        const leader = this.mode !== 'field' ? this.rival.timeAt(gate.along) : this.leaderAt(race, gate.along);
-                        const diff = this.time + this.penalty - leader;
-                        const who = this.mode !== 'field' ? `  VS ${this.rival.name.toUpperCase()}` : '';
-                        this.flash(`${diff < 0 ? '−' : '+'}${Math.abs(diff).toFixed(2)}${who}`, diff < 0 ? 'good' : 'bad');
-                    }
+                } else if (this.mode !== 'field' && this.rival.crashed && !this.rivalOutShown) {
+                    this.rivalOutShown = true;
+                    this.flash(`${this.rival.name.toUpperCase()} IS OUT`, 'good');
                 }
             }
+            // timing points passed this frame
+            while (this.nextSplit < this.splitAt.length && this.progress >= this.splitAt[this.nextSplit]) {
+                const at = this.splitAt[this.nextSplit];
+                const t = this.progress > before ? (at - before) / (this.progress - before) : 1;
+                this.split(race, at, this.time - dt * (1 - t) + this.penalty);
+                this.nextSplit++;
+            }
+            this.showLive(race);
             // the finish line
             if (this.progress >= race.length) {
                 const t = this.progress > before ? (race.length - before) / (this.progress - before) : 1;
@@ -802,6 +892,53 @@ export class ResortRaces {
         return r && met(r) && race.field.some(f => f.name === r.short) ? r : null;
     }
 
+    private rivalOutShown = false;
+
+    // Who you're timed against at a point: the leader (racing the field)
+    // or your rival (a duel); null: no one (your rival went down)
+    private referenceAt(race: Race, along: number): number | null {
+        if (this.mode === 'field') return this.leaderAt(race, along);
+        return this.rival.crashed ? null : this.rival.timeAt(along);
+    }
+
+    // A timing point: your time there against the leader, your place
+    // there, and against your best run
+    private split(race: Race, along: number, time: number) {
+        const n = this.splitLog.length;
+        const ref = this.referenceAt(race, along);
+        const share = this.idealShare(race, along);
+        const rank = 1 + race.field.filter(r => r.time * share < time).length;
+        const best = this.bestSplits?.[n] ?? null;
+        this.splitLog.push({ time, diff: ref === null ? 0 : time - ref, rank, best });
+        const box = this.hud.querySelector<HTMLDivElement>('.race-hud-splitbox');
+        if (!box) return;
+        const sign = (d: number) => `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`;
+        const who = this.mode === 'field' ? 'LEADER' : this.rival.name.toUpperCase();
+        const gap = ref === null ? `<span class="split-gap good">${who} IS OUT</span>` : `<span class="split-gap ${time < ref ? 'good' : 'bad'}">${sign(time - ref)}</span><span class="split-who">VS ${who}</span>`;
+        const place = this.mode === 'field' ? `<span class="split-rank">${placeName(rank).toUpperCase()}</span>` : '';
+        const pb = best !== null ? `<div class="split-pb ${time < best ? 'good' : 'bad'}">YOUR BEST ${sign(time - best)}</div>` : '';
+        box.innerHTML = `<div class="split-head">SPLIT ${n + 1} OF ${this.splitAt.length}  ·  ${formatTime(time)}</div><div class="split-main">${gap}${place}</div>${pb}`;
+        box.classList.add('open');
+        this.splitBoxTimer = SPLIT_SHOWN;
+    }
+
+    // The gap under the clock, as you ski
+    private showLive(race: Race) {
+        const el = this.hud.querySelector<HTMLDivElement>('.race-hud-live');
+        if (!el) return;
+        const ref = this.progress > LIVE_FROM ? this.referenceAt(race, Math.min(this.progress, race.length)) : null;
+        let text = '', kind = '';
+        if (ref !== null) {
+            const d = this.time + this.penalty - ref;
+            text = `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}  ${this.mode === 'field' ? 'LEADER' : this.rival.name.toUpperCase()}`;
+            kind = d < 0 ? 'good' : 'bad';
+        }
+        if (text === this.lastLive) return;
+        this.lastLive = text;
+        el.textContent = text;
+        el.className = `race-hud-live ${kind}`;
+    }
+
     private begin(race: Race, mode: Mode) {
         if (this.race && this.race !== race) this.takeDownCourse(this.race);
         this.race = race;
@@ -839,12 +976,22 @@ export class ResortRaces {
         this.segment = 1;
         this.idle = 0;
         this.nextGate = 0;
+        const splits = SPLITS[race.slot.discipline];
+        this.splitAt = Array.from({ length: splits }, (_, k) => race.length * (k + 1) / (splits + 1));
+        this.nextSplit = 0;
+        this.splitLog = [];
+        this.bestSplits = loadSplits(race.id);
+        this.splitBoxTimer = 0;
+        this.lastLive = '';
+        this.rivalOutShown = false;
         this.results.classList.remove('open');
         this.hud.classList.add('open');
         this.hud.innerHTML = `
             <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'grudge' ? ` · GRUDGE MATCH VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
             <div class="race-hud-clock">0:00.00</div>
+            <div class="race-hud-live"></div>
             <div class="race-hud-gates"></div>
+            <div class="race-hud-splitbox"></div>
             <div class="race-hud-split"></div>
             <div class="race-countdown"></div>
             <button class="race-quit">QUIT RACE (X)</button>`;
@@ -906,11 +1053,16 @@ export class ResortRaces {
 
     // The winner's time at a point of the course (in step with a perfect run)
     private leaderAt(race: Race, along: number): number {
+        return this.idealShare(race, along) * race.field[0].time;
+    }
+
+    // How much of a perfect run's time is spent getting this far
+    private idealShare(race: Race, along: number): number {
         let i = 1;
         while (i < race.along.length - 1 && race.along[i] < along) i++;
         const t = (along - race.along[i - 1]) / (race.along[i] - race.along[i - 1] || 1);
         const ideal = race.ideal[i - 1] + (race.ideal[i] - race.ideal[i - 1]) * t;
-        return ideal / race.ideal[race.ideal.length - 1] * race.field[0].time;
+        return ideal / race.ideal[race.ideal.length - 1];
     }
 
     private finish(race: Race, time: number) {
@@ -970,6 +1122,11 @@ export class ResortRaces {
         // your ghost: kept if this was your best run here
         const missedAny = race.gates.some(g => g.result === 'missed');
         const ghostSaved = !missedAny && this.recorder.saveIfBest(race.id, time);
+        if (this.splitLog.length === this.splitAt.length) saveSplitsIfBest(race.id, time, this.splitLog.map(s => s.time));
+        const sign = (d: number) => `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`;
+        const winnerGap = time - (this.mode === 'field' ? race.field[0].time : this.rival.crashed ? time : this.rival.time);
+        const splitLine = this.splitLog.length ? `
+            <div class="race-results-splits">${this.splitLog.map((s, k) => `<span class="${s.diff < 0 ? 'good' : 'bad'}">SPLIT ${k + 1} ${sign(s.diff)}${this.mode === 'field' ? ` (${placeName(s.rank).toUpperCase()})` : ''}</span>`).join('')}<span class="${winnerGap < 0 ? 'good' : 'bad'}">FINISH ${sign(winnerGap)}</span></div>` : '';
 
         const missed = race.gates.filter(g => g.result === 'missed').length;
         const winner = board[0].time;
@@ -985,7 +1142,7 @@ export class ResortRaces {
             <div class="race-results-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
             <div class="race-results-piste">${race.name}</div>
             <div class="race-results-place place-${Math.min(place, 4)}">${place === 1 ? 'WINNER' : placeName(place).toUpperCase()}</div>
-            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${duel}
+            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${splitLine}${duel}
             ${season ? `<div class="season-line">${season}</div>` : ''}
             <div class="race-board">${rows}</div>
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${pay !== 1 ? `  ·  ${DIFFICULTY[settings.raceDifficulty].label.toUpperCase()}: PRIZES ×${pay}` : ''}${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
@@ -1007,6 +1164,7 @@ export class ResortRaces {
             const split = this.hud.querySelector<HTMLDivElement>('.race-hud-split');
             if (split && split.textContent) split.textContent = '';
         }
+        if (this.splitBoxTimer <= 0) this.hud.querySelector('.race-hud-splitbox.open')?.classList.remove('open');
         if (this.state === 'running') this.showCountdown(this.time < 0.8 ? 'GO!' : '');
     }
 
@@ -1083,6 +1241,26 @@ export class ResortRaces {
 export type { Race };
 
 // ---------- HELPERS ----------
+
+// Your best run's split times on a course (kept beside its ghost)
+function loadSplits(raceId: string): number[] | null {
+    try {
+        const saved = JSON.parse(localStorage.getItem(SPLITS_KEY + raceId) ?? 'null') as { time: number; splits: number[] } | null;
+        return saved && Array.isArray(saved.splits) ? saved.splits : null;
+    } catch {
+        return null;
+    }
+}
+
+function saveSplitsIfBest(raceId: string, time: number, splits: number[]) {
+    try {
+        const saved = JSON.parse(localStorage.getItem(SPLITS_KEY + raceId) ?? 'null') as { time: number } | null;
+        if (saved && saved.time <= time) return;
+        localStorage.setItem(SPLITS_KEY + raceId, JSON.stringify({ time, splits }));
+    } catch {
+        // (storage full or broken: no splits kept)
+    }
+}
 
 function dirX(gate: Gate) { return gate.rz; }       // (the course's direction from its right)
 function dirZ(gate: Gate) { return -gate.rx; }

@@ -1082,6 +1082,84 @@ body.piste-map-open .now-playing {
 .race-hud-split.good { color: #4fe07a; }
 .race-hud-split.bad { color: #ff5a4f; }
 
+/* the live gap under the clock */
+.race-hud-live {
+    margin-top: 4px;
+    min-height: 20px;
+    font-size: 16px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 1px;
+    text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.8);
+}
+.race-hud-live.good { color: #4fe07a; }
+.race-hud-live.bad { color: #ff5a4f; }
+
+/* a timing point: the TV-style split box */
+.race-hud-splitbox {
+    display: none;
+    width: fit-content;
+    margin: 10px auto 0;
+    min-width: 260px;
+    padding: 8px 16px 9px;
+    background: rgba(12, 20, 30, 0.72);
+    border-left: 4px solid #f5bd35;
+    border-radius: 4px;
+    text-align: left;
+}
+.race-hud-splitbox.open { display: block; }
+.split-head {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #f5bd35;
+}
+.split-main {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-top: 3px;
+    font-variant-numeric: tabular-nums;
+}
+.split-gap {
+    font-size: 28px;
+    font-weight: 800;
+}
+.split-gap.good, .split-pb.good, .race-results-splits .good { color: #4fe07a; }
+.split-gap.bad, .split-pb.bad, .race-results-splits .bad { color: #ff5a4f; }
+.split-who {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    opacity: 0.8;
+}
+.split-rank {
+    margin-left: auto;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+.split-pb {
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* the splits again, on the results board */
+.race-results-splits {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 14px;
+    margin: 8px 0 4px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    font-variant-numeric: tabular-nums;
+}
+
 .race-countdown {
     position: fixed;
     top: 34vh;

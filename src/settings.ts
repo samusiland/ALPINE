@@ -35,6 +35,7 @@ export interface Settings {
     npcs: number;             // how many other skiers: 0 none .. 6 peak season
     timeSpeed: 'stopped' | 'normal' | 'fast';    // how fast the day goes (see dayClock.ts)
     raceDifficulty: RaceDifficulty;
+    racingLine: boolean;      // the blue line on the snow through a race's gates
 }
 
 const STORAGE_KEY = 'alpine.settings.v1';
@@ -59,7 +60,8 @@ const DEFAULT_SETTINGS: Settings = {
     musicVolume: 0.5,
     npcs: 2,
     timeSpeed: 'normal',
-    raceDifficulty: 'normal'
+    raceDifficulty: 'normal',
+    racingLine: true
 };
 
 function loadSettings(): Settings {
@@ -80,6 +82,7 @@ function loadSettings(): Settings {
             settings.musicVolume = saved.musicVolume ?? settings.musicVolume;
             settings.npcs = saved.npcs ?? settings.npcs;
             settings.raceDifficulty = saved.raceDifficulty ?? settings.raceDifficulty;
+            settings.racingLine = saved.racingLine ?? settings.racingLine;
         }
     } catch {
         // Broken or missing saved settings: just use the defaults

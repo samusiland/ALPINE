@@ -295,6 +295,13 @@ function buildMenu(): HTMLDivElement {
                         <button data-option="legend">LEGEND</button>
                     </div>
                 </div>
+                <div class="menu-row">
+                    <div class="menu-label">Racing line</div>
+                    <div class="segmented" data-choice="racingLine">
+                        <button data-option="true">ON</button>
+                        <button data-option="false">OFF</button>
+                    </div>
+                </div>
             </div>
 
             <div class="menu-section">
@@ -479,6 +486,9 @@ function buildMenu(): HTMLDivElement {
 function refreshMenu(menu: HTMLDivElement) {
     menu.querySelectorAll<HTMLButtonElement>('[data-choice="raceDifficulty"] button').forEach(button => {
         button.classList.toggle('selected', button.dataset.option === settings.raceDifficulty);
+    });
+    menu.querySelectorAll<HTMLButtonElement>('[data-choice="racingLine"] button').forEach(button => {
+        button.classList.toggle('selected', button.dataset.option === String(settings.racingLine));
     });
     // (the career hub only where there is one)
     const hubButton = menu.querySelector<HTMLElement>('.hub-open');
@@ -693,6 +703,10 @@ export function initMenu(onRestart: () => void) {
             settings.raceDifficulty = target.dataset.option as RaceDifficulty;
             settingsChanged(menu);
             if (menuPage === 'hub') showPage(menu, 'hub');
+        }
+        if (choice === 'racingLine') {
+            settings.racingLine = target.dataset.option === 'true';
+            settingsChanged(menu);
         }
         if (choice === 'timeSpeed') {
             settings.timeSpeed = target.dataset.option as TimeSpeed;
