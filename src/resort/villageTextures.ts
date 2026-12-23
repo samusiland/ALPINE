@@ -425,16 +425,54 @@ function boardsFacade(random: () => number) {
     return c;
 }
 
+// Hotels and big houses in render. As in the village: grey stone
+// surrounds painted round the windows, dark larch shutters folded back,
+// French windows with a little iron railing (a "Juliet" balcony), fir
+// boughs in some window boxes, and a slab band at each floor.
 function plasterFacade(random: () => number) {
     const { c, ctx } = canvas(TILE * FACADE_BAYS, TILE);
     paintPlaster(ctx, c.width, random);
     weather(ctx, c.width, random, 0.7);
-    const frame = rgb(96, 64, 40);
-    const shutters = rgb(104, 70, 44);
-    paintWindow(ctx, TILE * 0.5, 0.8, 0.8, 1.35, frame, random, { shutters });
-    paintWindow(ctx, TILE * 1.5, 0.8, 0.8, 1.35, frame, random, { shutters, box: true });
-    paintWindow(ctx, TILE * 2.5, 0.8, 0.8, 1.35, frame, random, { shutters });
-    paintWindow(ctx, TILE * 3.5, 0.05, 0.9, 2.15, frame, random, {});
+    const frame = rgb(232, 228, 218);
+    const shutters = rgb(92, 60, 36);
+    const surround = (cx: number, sill: number, w: number, h: number) => {
+        const pw = w * M, ph = h * MV, b = 0.16 * M;
+        const x = cx - pw / 2, y = TILE - (sill + h) * MV;
+        ctx.fillStyle = rgb(176, 170, 158);
+        ctx.fillRect(x - b - 0.07 * M, y - b - 0.07 * M, pw + 2 * b + 0.14 * M, ph + 2 * b + 0.07 * M);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+        ctx.fillRect(x - b - 0.07 * M, y - b - 0.07 * M, pw + 2 * b + 0.14 * M, 3);
+        if (relief) { relief.fillStyle = rgb(150, 150, 150); relief.fillRect(x - b - 0.07 * M, y - b - 0.07 * M, pw + 2 * b + 0.14 * M, ph + 2 * b + 0.07 * M); }
+    };
+    const juliet = (cx: number, w: number) => {
+        const pw = w * M, top = TILE - 1.0 * MV, bottom = TILE - 0.08 * MV;
+        const x = cx - pw / 2 - 0.08 * M, x1 = cx + pw / 2 + 0.08 * M;
+        ctx.fillStyle = rgb(30, 30, 32);
+        ctx.fillRect(x, top, x1 - x, 4);
+        ctx.fillRect(x, bottom - 4, x1 - x, 4);
+        for (let bx = x; bx <= x1; bx += 0.12 * M) ctx.fillRect(bx, top, 2.5, bottom - top);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+        for (let bx = x + 3; bx <= x1; bx += 0.12 * M) ctx.fillRect(bx, top + 4, 2, bottom - top - 4);
+    };
+    // bay 0: a window with shutters and a box of fir boughs
+    surround(TILE * 0.5, 0.85, 0.8, 1.35);
+    paintWindow(ctx, TILE * 0.5, 0.85, 0.8, 1.35, frame, random, { shutters, box: true });
+    // bay 1: French windows onto a Juliet balcony
+    surround(TILE * 1.5, 0.05, 0.9, 2.1);
+    paintWindow(ctx, TILE * 1.5, 0.05, 0.9, 2.1, frame, random, { shutters, panes: 4 });
+    juliet(TILE * 1.5, 0.9);
+    // bay 2: a window with shutters
+    surround(TILE * 2.5, 0.85, 0.8, 1.35);
+    paintWindow(ctx, TILE * 2.5, 0.85, 0.8, 1.35, frame, random, { shutters });
+    // bay 3: a wide window without shutters (a newer room)
+    surround(TILE * 3.5, 0.75, 1.25, 1.45);
+    paintWindow(ctx, TILE * 3.5, 0.75, 1.25, 1.45, frame, random, { panes: 2, box: random() < 0.5 });
+    // the floor band: a projecting slab edge with its shadow under it
+    ctx.fillStyle = rgb(200, 192, 176);
+    ctx.fillRect(0, TILE - 9, c.width, 9);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    ctx.fillRect(0, 0, c.width, 4);
+    if (relief) { relief.fillStyle = rgb(170, 170, 170); relief.fillRect(0, TILE - 9, c.width, 9); }
     return c;
 }
 
@@ -993,4 +1031,47 @@ export function createRoadTexture(): pc.Texture {
     ctx.fillStyle = rgb(28, 28, 30);
     for (let k = 0; k < 6; k++) ctx.fillRect(w * 0.085, dy + 4 + k * 5.5, w * 0.08, 2);
     return toTexture(c, 'Road');
+}
+
+// The village squares: granite setts (about 10 x 10 cm cobbles) laid in
+// fan-free straight rows, grey and brown-grey, a little snow and grit
+// packed in the joints, darker where feet keep them wet. 512 px = 4 m.
+export function createPavingTexture(): pc.Texture {
+    const S = 512, SETT = S / 40;               // (40 setts across 4 m)
+    const { c, ctx } = canvas(S, S);
+    const random = seeded(4242);
+    // the joints: grey grit with old snow in them
+    ctx.fillStyle = rgb(150, 150, 152);
+    ctx.fillRect(0, 0, S, S);
+    for (let row = 0; row < 40; row++) {
+        const shift = (row % 2) * SETT * 0.5;
+        for (let col = -1; col < 41; col++) {
+            const x = col * SETT + shift + (random() - 0.5) * 1.5, y = row * SETT + (random() - 0.5) * 1.5;
+            const w = SETT * (0.82 + random() * 0.12), h = SETT * (0.82 + random() * 0.12);
+            const tone = 70 + random() * 45, warm = random() * 10;
+            ctx.fillStyle = rgb(tone + warm, tone + warm * 0.6, tone);
+            ctx.beginPath();
+            ctx.roundRect(x + 1, y + 1, w, h, 2.5);
+            ctx.fill();
+            // a worn, lit top edge
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+            ctx.fillRect(x + 2, y + 1.5, w - 2, 1.5);
+        }
+    }
+    // patches of packed snow and damp, trodden-dark stone
+    for (let k = 0; k < 26; k++) {
+        const x = random() * S, y = random() * S, r = 14 + random() * 40;
+        const snow = random() < 0.55;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, snow ? 'rgba(232, 236, 242, 0.55)' : 'rgba(20, 20, 24, 0.28)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+            ctx.save();
+            ctx.translate(ox, oy);
+            ctx.fillRect(x - r, y - r, r * 2, r * 2);
+            ctx.restore();
+        }
+    }
+    return toTexture(c, 'Paving');
 }

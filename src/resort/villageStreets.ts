@@ -5,7 +5,7 @@ import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { findTreeCollision } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
-import { createRoadTexture, createStreetTexture } from './villageTextures.ts';
+import { createPavingTexture, createRoadTexture, createStreetTexture } from './villageTextures.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -164,6 +164,17 @@ export class VillageStreets {
         street.update();
 
         // the streets: damp asphalt (a little shiny)
+        // the squares: granite setts
+        const paving = new pc.StandardMaterial();
+        paving.diffuseMap = createPavingTexture();
+        paving.diffuseVertexColor = true;
+        paving.useMetalness = true;
+        paving.metalness = 0;
+        paving.gloss = 0.4;
+        paving.depthBias = -2;
+        paving.slopeDepthBias = -2;
+        applyMountainLight(paving, macro);
+        paving.update();
         const asphalt = new pc.StandardMaterial();
         asphalt.diffuseMap = createRoadTexture();
         asphalt.diffuseVertexColor = true;
@@ -200,11 +211,11 @@ export class VillageStreets {
         glowsAtNight(fairyGlow, 0.5, 2.8);
 
         // Groups of pieces, each drawn together
-        const groups = new Map<string, { road: MeshBuilder; asphalt: MeshBuilder; banks: MeshBuilder; metal: MeshBuilder; lantern: MeshBuilder; fairy: MeshBuilder }>();
+        const groups = new Map<string, { road: MeshBuilder; asphalt: MeshBuilder; paving: MeshBuilder; banks: MeshBuilder; metal: MeshBuilder; lantern: MeshBuilder; fairy: MeshBuilder }>();
         const groupAt = (x: number, z: number) => {
             const key = `${Math.floor(x / MESH_CELL)},${Math.floor(z / MESH_CELL)}`;
             let g = groups.get(key);
-            if (!g) groups.set(key, g = { road: new MeshBuilder(), asphalt: new MeshBuilder(), banks: new MeshBuilder(), metal: new MeshBuilder(), lantern: new MeshBuilder(), fairy: new MeshBuilder() });
+            if (!g) groups.set(key, g = { road: new MeshBuilder(), asphalt: new MeshBuilder(), paving: new MeshBuilder(), banks: new MeshBuilder(), metal: new MeshBuilder(), lantern: new MeshBuilder(), fairy: new MeshBuilder() });
             return g;
         };
 
@@ -389,10 +400,10 @@ export class VillageStreets {
                     if (inside && start < 0) start = x;
                     if (!inside && start >= 0) {
                         const x0 = start, cells = Math.round((x - start) / CELL);
-                        g.asphalt.addSurface(1, cells, (r, c) => {
+                        g.paving.addSurface(1, cells, (r, c) => {
                             const px = x0 + c * CELL, pz = z + r * CELL;
                             return [px, height(px, pz) + 0.12, pz];
-                        }, { color: () => [255, 255, 255], uv: (r, c) => [(x0 + c * CELL) / 8, (z + r * CELL) / 8], facing: [0, 1, 0] });
+                        }, { color: () => [255, 255, 255], uv: (r, c) => [(x0 + c * CELL) / 4, (z + r * CELL) / 4], facing: [0, 1, 0] });
                         start = -1;
                     }
                 }
@@ -415,6 +426,7 @@ export class VillageStreets {
         for (const g of groups.values()) {
             add(g.road, street, false, 'Footpath');
             add(g.asphalt, asphalt, false, 'Street');
+            add(g.paving, paving, false, 'Square');
             add(g.banks, banks, false, 'Kerbs and snow banks');
             add(g.metal, plain, true, 'Street lamps');
             add(g.lantern, lanternGlass, false, 'Lanterns');

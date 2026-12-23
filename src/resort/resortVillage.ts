@@ -54,6 +54,7 @@ type Style = 'old' | 'chalet' | 'hotel' | 'grand' | 'stadel' | 'mountain' | 'chu
 const SNOW: RGB = [0.97, 0.98, 1];
 const SLATE: RGB = [0.42, 0.43, 0.42];          // the stone slabs' edges
 const RAFTERS: RGB = [0.2, 0.14, 0.1];
+const SOFFIT: RGB = [0.46, 0.33, 0.22];         // the boards under the eaves, between the rafters
 const DARK_WOOD: RGB = [0.24, 0.16, 0.11];
 const STONE_DISC: RGB = [0.5, 0.49, 0.46];
 const METAL_ROOF: RGB = [0.36, 0.38, 0.4];
@@ -427,7 +428,12 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
     // corner of a big block leaves a lot of roof over nothing)
     const needFill = size > 300 ? 0.9 : size > 150 ? 0.86 : 0.8;
     if (fill < needFill && style !== 'church') {
-        addFlatRoof(mesh('plain'), outline, wallTop);
+        if (style === 'stadel') addFlatRoof(mesh('plain'), outline, wallTop);
+        else addEaveSkirt(mesh, outline, wallTop, style === 'grand' ? 0.9 : 1.1, 0.42, random);
+        // balconies along its long walls (it has no rectangle to hang them on)
+        if (style === 'hotel' || style === 'grand' || style === 'chalet' || style === 'old') {
+            addWallBalconies(mesh, outline, style, high + raised, storeys, streets, random);
+        }
         const chimneyAt = outline[Math.floor(random() * outline.length)];
         const inX = plan.centre[0] - chimneyAt[0], inZ = plan.centre[1] - chimneyAt[1], inL = Math.hypot(inX, inZ) || 1;
         const cx = chimneyAt[0] + inX / inL * 1.5, cz = chimneyAt[1] + inZ / inL * 1.5;
@@ -449,11 +455,12 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
     // (a wide building gets a flatter roof: the ridge stays at most
     // about 4.5 m above the eaves, as on the big hotels in the village)
     const pitch = Math.min(Math.tan(pitchDegrees * Math.PI / 180), (style === 'church' ? 8 : 4.5) / Math.max(1, frame.halfWidth));
-    const overhang = style === 'grand' ? 0.6 : style === 'stadel' ? 0.5 : 0.8 + random() * 0.3;
+    // (Valais roofs reach well out over the walls, to keep snow off them)
+    const overhang = style === 'grand' ? 0.9 : style === 'stadel' ? 0.6 : style === 'hotel' ? 1.0 + random() * 0.3 : 1.1 + random() * 0.4;
     const gableFacade: FacadeStyle = woodTop ? 'boards' : upperStyle;
     const gableTint = woodTop ? shade(0.8) : tint;
     addRoof(mesh, frame, wallTop, pitch, overhang, gableFacade, gableTint, bay, offset, high + raised,
-        style === 'church' ? METAL_ROOF : SNOW, random, style !== 'church' && style !== 'grand');
+        style === 'church' ? METAL_ROOF : SNOW, random, style !== 'church' && style !== 'grand', style !== 'church');
 
     // ---- the rest: chimneys, balconies, stilts, the tower, signs ----
     const ridge = wallTop + frame.halfWidth * pitch;
@@ -465,8 +472,10 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
             addChimney(mesh('plain'), frame, l, w, wallTop + (frame.halfWidth - Math.abs(w)) * pitch, ridge);
         }
     }
-    if (style === 'old' || style === 'chalet' || style === 'hotel' || style === 'mountain') {
-        addBalconies(mesh, plan, frame, style, high + raised, storeys, ground, random);
+    if (style === 'old' || style === 'chalet' || style === 'hotel' || style === 'mountain' || style === 'grand') {
+        if (!addBalconies(mesh, plan, frame, style, high + raised, storeys, ground, random) && style !== 'mountain') {
+            addWallBalconies(mesh, outline, style, high + raised, storeys, streets, random);
+        }
     }
     if (style === 'stadel') addStilts(mesh('plain'), outline, frame, ground, high + raised);
     if (style === 'church') addTower(mesh, frame, high, wallTop, plan.building.kind === 'chapel' || size < 250);
@@ -546,7 +555,7 @@ function roofFrame(outline: Point[], ground: ResortGround): Frame {
 
 function addRoof(mesh: (m: MaterialKey) => VillageMesh, f: Frame, wallTop: number, pitch: number, overhang: number,
     gableFacade: FacadeStyle, gableTint: RGB, bay: number, offset: number, base: number, cover: RGB,
-    random: () => number, icicles: boolean) {
+    random: () => number, icicles: boolean, rafters = true) {
     const at = (l: number, w: number, y: number) => [f.cx + f.ux * l + f.vx * w, y, f.cz + f.uz * l + f.vz * w];
     const halfL = f.halfLength + overhang, halfW = f.halfWidth + overhang;
     const ridge = wallTop + f.halfWidth * pitch;
@@ -560,7 +569,15 @@ function addRoof(mesh: (m: MaterialKey) => VillageMesh, f: Frame, wallTop: numbe
         const slopeOut = [f.vx * side * pitch, 1, f.vz * side * pitch];
         // underside: the rafters you see under the eaves
         plain.face([at(-halfL, 0, ridge), at(halfL, 0, ridge), at(halfL, halfW * side, eave), at(-halfL, halfW * side, eave)],
-            null, RAFTERS, [-slopeOut[0], -1, -slopeOut[2]]);
+            null, SOFFIT, [-slopeOut[0], -1, -slopeOut[2]]);
+        // the rafters themselves, sticking out past the wall to the eave
+        if (rafters) {
+            const count = Math.max(2, Math.round((2 * halfL) / RAFTER_SPACING));
+            for (let k = 0; k <= count; k++) {
+                const l = -halfL + 0.12 + (k / count) * (2 * halfL - 0.24);
+                rafter(plain, at(l, f.halfWidth * side, wallTop), at(l, halfW * side, eave), [f.ux, 0, f.uz], out);
+            }
+        }
         // the stone slabs' edge along the eave, then the snow on top
         plain.face([at(-halfL, halfW * side, eave), at(halfL, halfW * side, eave), at(halfL, halfW * side, eave + DECK), at(-halfL, halfW * side, eave + DECK)],
             null, SLATE, out);
@@ -591,6 +608,19 @@ function addRoof(mesh: (m: MaterialKey) => VillageMesh, f: Frame, wallTop: numbe
             }
         }
     }
+    // the purlins: the long beams under the roof, their ends showing
+    // under the verge at both gables (the ridge beam and one each side)
+    if (rafters) {
+        for (const w of [0, f.halfWidth * 0.55, -f.halfWidth * 0.55]) {
+            const y = ridge - Math.abs(w) * pitch - 0.2;
+            for (const end of [1, -1]) {
+                const l = end * (halfL - overhang / 2 + 0.05);
+                const [x, , z] = at(l, w, y);
+                box(plain, x, y, z, f.ux, f.uz, overhang / 2 + 0.05, 0.12, 0.09, RAFTERS, false);
+            }
+        }
+    }
+
     // the snow along the ridge: a soft rounded top
     plain.face([at(-halfL, -0.25, ridge + snowUp - 0.25 * pitch), at(halfL, -0.25, ridge + snowUp - 0.25 * pitch), at(halfL, 0, ridge + snowUp + 0.08), at(-halfL, 0, ridge + snowUp + 0.08)],
         null, cover, [-f.vx, 2, -f.vz]);
@@ -607,6 +637,80 @@ function addRoof(mesh: (m: MaterialKey) => VillageMesh, f: Frame, wallTop: numbe
             [at(l, -f.halfWidth, wallTop), at(l, f.halfWidth, wallTop), at(l, 0, ridge)],
             [[u(-f.halfWidth), v(wallTop)], [u(f.halfWidth), v(wallTop)], [u(0), v(ridge)]],
             gableTint, [f.ux * end, 0, f.uz * end]);
+    }
+}
+
+// A rafter end under the eaves: a dark beam (0.1 m wide, 0.14 m deep)
+// along the roof's slope from the wall `a` to the eave `b`, just under
+// the boards. `along`: the way the roof's ridge runs; `out`: away from the wall.
+const RAFTER_SPACING = 0.9;
+function rafter(plain: VillageMesh, a: number[], b: number[], along: number[], out: number[]) {
+    const hw = 0.05, depth = 0.14;
+    const p = (q: number[], side: number, down: number) => [q[0] + along[0] * hw * side, q[1] - 0.02 - down, q[2] + along[2] * hw * side];
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const below = [-dx * dy, dx * dx + dz * dz, -dz * dy];         // (perpendicular to the slope, upwards)
+    const len = Math.hypot(below[0], below[1], below[2]) || 1;
+    plain.face([p(a, -1, depth), p(b, -1, depth), p(b, 1, depth), p(a, 1, depth)], null, RAFTERS, [-below[0] / len, -below[1] / len, -below[2] / len]);
+    for (const side of [-1, 1]) {
+        plain.face([p(a, side, 0), p(b, side, 0), p(b, side, depth), p(a, side, depth)], null, RAFTERS, [along[0] * side, 0, along[2] * side]);
+    }
+    // the end, cut plumb
+    plain.face([p(b, -1, 0), p(b, 1, 0), p(b, 1, depth), p(b, -1, depth)], null, DARK_WOOD, out);
+}
+
+// A roof edge round an odd-shaped building (an L, a block round a
+// courtyard) with a flat top: the roof slopes down past the walls to
+// eaves like a pitched roof's, rafters and snow and all, so from the
+// street it looks like the real thing (its flat middle can't be seen).
+function addEaveSkirt(mesh: (m: MaterialKey) => VillageMesh, outline: Point[], wallTop: number, overhang: number, pitch: number,
+    random: () => number) {
+    const plain = mesh('plain');
+    const n = outline.length;
+    const top = wallTop + DECK + SNOW_ON_ROOF;
+    const eave = wallTop - overhang * pitch;
+    // each wall's outward direction, then each corner pushed out along both
+    const normals = outline.map((a, i) => {
+        const b = outline[(i + 1) % n];
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return [(a[1] - b[1]) / length, (b[0] - a[0]) / length];
+    });
+    const pushed = outline.map((a, i) => {
+        const n1 = normals[(i + n - 1) % n], n2 = normals[i];
+        let mx = n1[0] + n2[0], mz = n1[1] + n2[1];
+        const ml = Math.hypot(mx, mz);
+        if (ml < 1e-3) { mx = n2[0]; mz = n2[1]; } else { mx /= ml; mz /= ml; }
+        const cos = Math.max(0.5, mx * n2[0] + mz * n2[1]);          // (no long spikes at sharp corners)
+        return [a[0] + mx * overhang / cos, a[1] + mz * overhang / cos];
+    });
+    // the flat middle
+    for (const [a, b, c] of triangulate(outline)) {
+        plain.face([[a[0], top, a[1]], [b[0], top, b[1]], [c[0], top, c[1]]], null, SNOW, [0, 1, 0]);
+    }
+    const ice = mesh('ice');
+    for (let i = 0; i < n; i++) {
+        const a = outline[i], b = outline[(i + 1) % n], pa = pushed[i], pb = pushed[(i + 1) % n];
+        const [nx, nz] = normals[i];
+        const out = [nx, 0, nz], slopeOut = [nx * pitch, 1, nz * pitch];
+        // boards underneath, the slabs' edge, the snow on top and its edge
+        plain.face([[a[0], wallTop, a[1]], [b[0], wallTop, b[1]], [pb[0], eave, pb[1]], [pa[0], eave, pa[1]]], null, SOFFIT, [-slopeOut[0], -1, -slopeOut[2]]);
+        plain.face([[pa[0], eave, pa[1]], [pb[0], eave, pb[1]], [pb[0], eave + DECK, pb[1]], [pa[0], eave + DECK, pa[1]]], null, SLATE, out);
+        plain.face([[pa[0], eave + DECK, pa[1]], [pb[0], eave + DECK, pb[1]], [pb[0], eave + DECK + SNOW_ON_ROOF, pb[1]], [pa[0], eave + DECK + SNOW_ON_ROOF, pa[1]]], null, SNOW, out);
+        plain.face([[a[0], top, a[1]], [b[0], top, b[1]], [pb[0], eave + DECK + SNOW_ON_ROOF, pb[1]], [pa[0], eave + DECK + SNOW_ON_ROOF, pa[1]]], null, SNOW, slopeOut);
+        // rafters along this wall
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const tx = (b[0] - a[0]) / (length || 1), tz = (b[1] - a[1]) / (length || 1);
+        for (let d = 0.4; d < length - 0.3; d += RAFTER_SPACING) {
+            const x = a[0] + tx * d, z = a[1] + tz * d;
+            rafter(plain, [x, wallTop, z], [x + nx * overhang, eave, z + nz * overhang], [tx, 0, tz], out);
+        }
+        // and a few icicles
+        for (let d = 0.3; d < length; d += 0.55) {
+            if (random() > 0.3) continue;
+            const t = d / length;
+            const x = pa[0] + (pb[0] - pa[0]) * t, z = pa[1] + (pb[1] - pa[1]) * t;
+            const icicle = 0.12 + random() * random() * 0.6, r = 0.025 + icicle * 0.03;
+            ice.face([[x - tx * r, eave, z - tz * r], [x + tx * r, eave, z + tz * r], [x, eave - icicle, z]], null, [0.85, 0.92, 1], out);
+        }
     }
 }
 
@@ -671,59 +775,123 @@ function triangulate(points: Point[]): [Point, Point, Point][] {
 // At most 1.4 m deep and 2/3 of the wall long, as the rules say.
 
 function addBalconies(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, f: Frame, style: Style,
-    base: number, storeys: number, ground: ResortGround, random: () => number) {
+    base: number, storeys: number, ground: ResortGround, random: () => number): boolean {
     // only where the roof's rectangle really is the house's shape (else a
     // balcony could float in the air beside an L-shaped house)
-    if (plan.size < (f.halfLength * f.halfWidth * 4) * 0.85) return;
+    if (plan.size < (f.halfLength * f.halfWidth * 4) * 0.85) return false;
     const faces: { nx: number; nz: number; half: number; distance: number }[] = [];
     const endFace = (end: number) => ({ nx: f.ux * end, nz: f.uz * end, half: f.halfWidth, distance: f.halfLength });
     const sideFace = (side: number) => ({ nx: f.vx * side, nz: f.vz * side, half: f.halfLength, distance: f.halfWidth });
     // the valley end: where the ground is lower
     const h = (l: number) => ground.landHeight(f.cx + f.ux * l, f.cz + f.uz * l);
     const valleyEnd = h(f.halfLength) < h(-f.halfLength) ? 1 : -1;
-    if (style === 'hotel') {
+    const big = style === 'hotel' || style === 'grand';
+    if (big) {
         faces.push(sideFace(1), sideFace(-1));
+        // (and often round the valley end too)
+        if (random() < 0.5) faces.push(endFace(valleyEnd));
     } else {
         faces.push(endFace(valleyEnd));
         // the sunny side (facing south, +z)
         if (random() < 0.5) faces.push(f.vz > 0 ? sideFace(1) : sideFace(-1));
     }
-    const depth = style === 'hotel' ? 1.3 : 1.1 + random() * 0.3;
-    const floors = Math.floor(storeys);
-    const plain = mesh('plain');
-    const railing = mesh('railing');
-    const wood: RGB = style === 'old' ? [0.3, 0.2, 0.14] : [0.5, 0.36, 0.25];
+    const depth = big ? 1.3 : 1.1 + random() * 0.3;
+    const wood = balconyWood(style, random);
     for (const face of faces) {
-        const width = Math.min(face.half * 2 - 1, face.half * 2 * (style === 'hotel' ? 0.85 : 0.67));
+        const width = Math.min(face.half * 2 - 1, face.half * 2 * (big ? 0.85 : 0.67));
         if (width < 2) continue;
         const tx = -face.nz, tz = face.nx;              // along the wall
-        for (let k = 1; k < floors; k++) {
-            const y = base + k * STOREY;
-            const mid = face.distance + depth / 2;
-            const cx = f.cx + face.nx * mid, cz = f.cz + face.nz * mid;
-            // the floor slab
-            box(plain, cx, y - 0.08, cz, tx, tz, width / 2, 0.08, depth / 2, wood, false);
-            // brackets under it
-            for (const s of [-1, 0, 1]) {
-                box(plain, cx + tx * s * (width / 2 - 0.3), y - 0.32, cz + tz * s * (width / 2 - 0.3), face.nx, face.nz, depth / 2 - 0.1, 0.16, 0.06, wood);
+        const cx = f.cx + face.nx * face.distance, cz = f.cz + face.nz * face.distance;
+        addBalconyStack(mesh, cx, cz, face.nx, face.nz, tx, tz, width, depth, base, storeys, wood, style, random);
+    }
+    return true;
+}
+
+// Balconies on an odd-shaped building: on its long walls, those away
+// from a street for a chalet (the garden side), any for a hotel
+function addWallBalconies(mesh: (m: MaterialKey) => VillageMesh, outline: Point[], style: Style,
+    base: number, storeys: number, streets: StreetIndex, random: () => number) {
+    if (storeys < 2) return;
+    const big = style === 'hotel' || style === 'grand';
+    const wood = balconyWood(style, random);
+    const depth = big ? 1.3 : 1.2;
+    const walls: { i: number; length: number }[] = [];
+    for (let i = 0; i < outline.length; i++) {
+        const [ax, az] = outline[i], [bx, bz] = outline[(i + 1) % outline.length];
+        const length = Math.hypot(bx - ax, bz - az);
+        if (length >= (big ? 6 : 5)) walls.push({ i, length });
+    }
+    walls.sort((a, b) => b.length - a.length);
+    let made = 0;
+    for (const { i, length } of walls) {
+        if (made >= (big ? 4 : 1)) break;
+        const [ax, az] = outline[i], [bx, bz] = outline[(i + 1) % outline.length];
+        const tx = (bx - ax) / length, tz = (bz - az) / length;
+        const nx = -tz, nz = tx;                        // (outwards: the outline runs clockwise seen from above)
+        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+        // (a chalet's go on the garden side; a hotel's may look over the
+        // street, but then they're shallower)
+        const overStreet = !!streets.nameAt(mx + nx * 2.5, mz + nz * 2.5);
+        if (overStreet && !big) continue;
+        // (not into another part of the same building)
+        if (insidePolygon([mx + nx * 2, mz + nz * 2], outline)) continue;
+        const width = Math.min(length - 1.2, length * (big ? 0.85 : 0.7));
+        addBalconyStack(mesh, mx, mz, nx, nz, tx, tz, width, overStreet ? 1.0 : depth, base, storeys, wood, style, random);
+        made++;
+    }
+}
+
+function balconyWood(style: Style, random: () => number): RGB {
+    if (style === 'old') return [0.3, 0.2, 0.14];
+    const k = 0.85 + random() * 0.3;
+    return [0.5 * k, 0.36 * k, 0.25 * k];
+}
+
+// One balcony on each upper floor of a wall: (cx, cz) the middle of the
+// wall, (nx, nz) out of it, (tx, tz) along it
+function addBalconyStack(mesh: (m: MaterialKey) => VillageMesh, cx: number, cz: number, nx: number, nz: number, tx: number, tz: number,
+    width: number, depth: number, base: number, storeys: number, wood: RGB, style: Style, random: () => number) {
+    const plain = mesh('plain');
+    const railing = mesh('railing');
+    const floors = Math.floor(storeys);
+    // flower boxes on the rails: fir boughs in winter, on most chalets
+    const boxes = style !== 'grand' && random() < 0.7;
+    for (let k = 1; k < floors; k++) {
+        const y = base + k * STOREY;
+        const mid = depth / 2;
+        const bx = cx + nx * mid, bz = cz + nz * mid;
+        // the floor slab, its front edge and the brackets under it
+        box(plain, bx, y - 0.08, bz, tx, tz, width / 2, 0.08, depth / 2, wood, false);
+        for (let s = -1; s <= 1; s += width > 5 ? 0.5 : 1) {
+            box(plain, bx + tx * s * (width / 2 - 0.3), y - 0.32, bz + tz * s * (width / 2 - 0.3), nx, nz, depth / 2 - 0.1, 0.16, 0.06, wood);
+        }
+        // the railing: the front and both ends (boards with cut-outs)
+        const front = depth - 0.03;
+        const corner = (a: number, out: number) => [cx + nx * out + tx * a, cz + nz * out + tz * a];
+        const [fx0, fz0] = corner(-width / 2, front), [fx1, fz1] = corner(width / 2, front);
+        const [wx0, wz0] = corner(-width / 2, 0), [wx1, wz1] = corner(width / 2, 0);
+        const panel = (ax: number, az: number, qx: number, qz: number) => {
+            const length = Math.hypot(qx - ax, qz - az);
+            railing.face([[ax, y, az], [qx, y, qz], [qx, y + 1, qz], [ax, y + 1, az]],
+                [[0, 1], [length, 1], [length, 0], [0, 0]], [1, 1, 1]);
+        };
+        panel(fx0, fz0, fx1, fz1);
+        panel(wx0, wz0, fx0, fz0);
+        panel(fx1, fz1, wx1, wz1);
+        // the hand rail along the top
+        box(plain, cx + nx * front, y + 1.02, cz + nz * front, tx, tz, width / 2 + 0.03, 0.03, 0.06, wood);
+        if (boxes) {
+            const boxW = Math.min(1.1, width / 3);
+            for (const s of width > 3.5 ? [-0.6, 0, 0.6] : [0]) {
+                const ox = cx + nx * (front + 0.12) + tx * s * width / 2, oz = cz + nz * (front + 0.12) + tz * s * width / 2;
+                box(plain, ox, y + 0.88, oz, tx, tz, boxW / 2, 0.1, 0.1, [0.28, 0.18, 0.11]);
+                box(plain, ox, y + 1.0, oz, tx, tz, boxW / 2 - 0.03, 0.05, 0.11, [0.07, 0.13, 0.08]);
+                box(plain, ox, y + 1.06, oz, tx, tz, boxW / 2 - 0.1, 0.02, 0.07, SNOW);
             }
-            // the railing: the front and both ends (boards with cut-outs)
-            const front = face.distance + depth - 0.03;
-            const corner = (a: number, out: number) => [f.cx + face.nx * out + tx * a, f.cz + face.nz * out + tz * a];
-            const [fx0, fz0] = corner(-width / 2, front), [fx1, fz1] = corner(width / 2, front);
-            const [wx0, wz0] = corner(-width / 2, face.distance), [wx1, wz1] = corner(width / 2, face.distance);
-            const panel = (ax: number, az: number, bx: number, bz: number) => {
-                const length = Math.hypot(bx - ax, bz - az);
-                railing.face([[ax, y, az], [bx, y, bz], [bx, y + 1, bz], [ax, y + 1, az]],
-                    [[0, 1], [length, 1], [length, 0], [0, 0]], [1, 1, 1]);
-            };
-            panel(fx0, fz0, fx1, fz1);
-            panel(wx0, wz0, fx0, fz0);
-            panel(fx1, fz1, wx1, wz1);
-            // snow along the top rail of the top balcony
-            if (k === floors - 1) {
-                box(plain, f.cx + face.nx * front, y + 1.03, f.cz + face.nz * front, tx, tz, width / 2, 0.04, 0.06, SNOW);
-            }
+        }
+        // snow along the top rail of the top balcony
+        if (k === floors - 1) {
+            box(plain, cx + nx * front, y + 1.07, cz + nz * front, tx, tz, width / 2, 0.03, 0.06, SNOW);
         }
     }
 }
