@@ -17,6 +17,7 @@ import type { GroundFeature } from './world/ground';
 import { findTreeCollision, pushOut, type TreeTrunk } from './world/obstacles';
 import { standAt } from './world/decks';
 import { judgeLanding, endRun, scoreSlide } from './tricks';
+import { airRotation } from './skierRating';
 import { showTrick } from './hud';
 import type { PlayerInput } from './input';
 import { settings } from './settings';
@@ -983,7 +984,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         const depth = powderDepth();
         const sinking = Math.exp(-player.speed / (POWDER_FLOAT_SPEED * Math.sqrt(depth)));   // 1 standing .. 0 flying along
         // (your skis' base and wax make the groomed snow faster; deep snow is deep snow)
-        const friction = SNOW_FRICTION * gear.friction * waxFriction() * snow.friction + powder * (DEEP_SNOW_FRICTION_FAST + (DEEP_SNOW_FRICTION_SLOW - DEEP_SNOW_FRICTION_FAST) * sinking);
+        const friction = SNOW_FRICTION * gear.friction * waxFriction() * snow.friction + powder * gear.powder * (DEEP_SNOW_FRICTION_FAST + (DEEP_SNOW_FRICTION_SLOW - DEEP_SNOW_FRICTION_FAST) * sinking);
         acceleration -= friction * GRAVITY / slopeLength;
         // (no snow on a road or at a station: the skis grind to a halt)
         if (noSnowAt(player.x, player.z)) acceleration -= BARE_FRICTION * GRAVITY;
@@ -1081,8 +1082,9 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             // open up to slow it, but never turn it back the other way.
             if (player.airTime <= dt) spin.reset();
             const windup = Math.min(1, player.airTime / SPIN_WINDUP);
-            player.airRotation = spin.yaw.step(player.airRotation, steering, SPIN_RATE * windup, player.airTime, dt);
-            player.flipRotation = spin.flip.step(player.flipRotation, player.flipInput, FLIP_RATE * windup, player.airTime, dt);
+            const skill = airRotation();     // (your AIR rating: skierRating.ts)
+            player.airRotation = spin.yaw.step(player.airRotation, steering, SPIN_RATE * windup * skill, player.airTime, dt);
+            player.flipRotation = spin.flip.step(player.flipRotation, player.flipInput, FLIP_RATE * windup * skill, player.airTime, dt);
 
             // SHIFT grabs the skis
             if (player.grabbing) player.grabTime += dt;

@@ -80,7 +80,9 @@ export interface CareerSave {
     rescues?: number;                                          // buried skiers dug out (see resort/avalancheRescue.ts)
     duels?: Record<string, DuelRecord>;                        // 1v1 duels, by rival's name (see resort/resortRaces.ts)
     internationalPass?: string;
-    challenges?: { speed: Record<string, number>; jump: Record<string, number> };   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
+    challenges?: { speed: Record<string, number>; jump: Record<string, number> };
+    rating?: Record<string, { value: number; xp: number }>;      // your attributes (see skierRating.ts)
+    spins?: number;                                            // reward spins waiting (see rewardSpins.ts)   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 
 // Your skier: shown on the career card, the badge and race results
@@ -202,6 +204,9 @@ export function earn(chf: number, reputation: number, reason: string) {
         const bonus = after.level * 250;
         career.chf += bonus;
         toast(`LEVEL ${after.level}: ${after.title.toUpperCase()}`, `SPONSOR BONUS +${formatChf(bonus)}`, true);
+        // ...and a reward spin (rewardSpins.ts)
+        career.spins = (career.spins ?? 0) + 1;
+        toast('REWARD SPIN EARNED', 'OPEN YOUR CAREER IN THE MENU TO SPIN', true);
     }
     refreshBadge();
 }
@@ -328,6 +333,17 @@ export function registerSponsors(s: typeof sponsors) {
 }
 export function signSponsor(id: string): string {
     return sponsors.sign(id);
+}
+
+// A message in the corner (for other modules)
+export function notify(title: string, detail: string) {
+    toast(title, detail);
+}
+
+// Your skier rating and reward spins (skierRating.ts, rewardSpins.ts)
+const ratingSections: (() => string)[] = [];
+export function registerRating(html: () => string) {
+    ratingSections.push(html);
 }
 
 // Speed traps and jump zones (resort/challenges.ts registers them)
@@ -541,6 +557,7 @@ export function careerPageHtml(extra = ''): string {
             <div class="career-card-next">${career.reputation} REP · ${toNext}</div>
             <div class="career-card-money">${formatChf(career.chf)}</div>
         </div>
+        ${ratingSections.map(html => html()).join('')}
         <div class="menu-section">
             <div class="menu-heading">STATS</div>
             ${row('Distance skied', `${(s.metres / 1000).toFixed(1)} km`)}

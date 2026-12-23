@@ -1,4 +1,5 @@
-import { career, formatChf, levelOf, saveCareer, spend } from './career';
+import { career, formatChf, levelOf, notify, saveCareer, spend } from './career';
+import { onRatingChange, ratingEffects } from './skierRating';
 import { avalancheHtml } from './avalanche';
 
 // --------------------------------------------------
@@ -25,6 +26,7 @@ export interface Effects {
     tuckDrag: number;       // air resistance in a tuck
     uprightDrag: number;    // air resistance standing up
     push: number;           // pushing with the poles
+    powder: number;         // how much deep snow holds you back (your POWDER rating)
 }
 
 export interface Item {
@@ -88,14 +90,17 @@ export function equippedItem(slot: Slot): Item {
 }
 
 // The multipliers the physics uses (worked out again when gear changes)
-export const gear: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1 };
+export const gear: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1 };
 
 export function refreshGear() {
-    const total: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1 };
+    const total: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1 };
     for (const { slot } of SLOTS) {
         const effects = equippedItem(slot).effects;
         for (const key of Object.keys(effects) as (keyof Effects)[]) total[key] *= effects[key]!;
     }
+    // ...and how good a skier you are (skierRating.ts)
+    const skill = ratingEffects();
+    for (const key of Object.keys(skill) as (keyof typeof skill)[]) total[key] *= skill[key];
     Object.assign(gear, total);
 }
 
@@ -229,3 +234,4 @@ export function gearSummaryHtml(): string {
 }
 
 refreshGear();
+onRatingChange(refreshGear, notify);

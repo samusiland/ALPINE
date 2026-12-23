@@ -7,6 +7,7 @@ import { settings } from '../settings';
 import { career, earn, registerChallenges, saveCareer } from '../career';
 import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { chainSkill } from '../skillChain';
+import { earnSpin } from '../rewardSpins';
 import type { ResortGround, PisteShape } from './resortGround.ts';
 import type { MapChallenge } from './resortMap.ts';
 
@@ -325,6 +326,7 @@ export class Challenges {
             let chf = 0, rep = 0;
             for (let k = had; k < stars; k++) { chf += STAR_CHF[k]; rep += STAR_REP[k]; }
             earn(chf, rep, `${c.kind === 'speed' ? 'SPEED TRAP' : 'JUMP ZONE'} ${'★'.repeat(stars)}`);
+            if (stars === 3) earnSpin('THREE STARS');
         }
     }
 

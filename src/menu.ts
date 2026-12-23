@@ -1,4 +1,6 @@
 import * as pc from 'playcanvas';
+import { coach, type Attribute } from './skierRating';
+import { openSpin } from './rewardSpins';
 import { career, careerPageHtml, hubPageHtml, signSponsor, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
 import { passHtml } from './liftPass';
 import { flag } from './nations';
@@ -683,6 +685,13 @@ export function initMenu(onRestart: () => void) {
             if (id) goToRace(id);
         }
         if (action === 'next-song') nextSong();
+        if (action === 'coach') {
+            const attr = target.closest<HTMLElement>('[data-attr]')?.dataset.attr as Attribute | undefined;
+            const problem = attr ? coach(attr) : '';
+            if (problem) window.alert(problem);
+            showPage(menu, 'career');
+        }
+        if (action === 'spin') openSpin(() => showPage(menu, 'career'));
 
         if (action === 'restart') {
             restartHandler();

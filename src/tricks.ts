@@ -3,6 +3,7 @@ import { careerTrick } from './career';
 import { playTrickChime } from './audio';
 import { worldId } from './world/ground';
 import { chainSkill } from './skillChain';
+import { landingTolerance } from './skierRating';
 
 // --------------------------------------------------
 // TRICKS, LANDINGS AND SCORING
@@ -126,16 +127,17 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
     const flipError = Math.abs(flip - flipTurns * 360);
 
     let quality: LandingQuality = 'clean';
+    const k = landingTolerance();      // (your TECHNIQUE rating: skierRating.ts)
 
-    if (spinError > CRASH_SPIN_ERROR || flipError > CRASH_FLIP_ERROR) {
+    if (spinError > CRASH_SPIN_ERROR * k || flipError > CRASH_FLIP_ERROR * k) {
         quality = 'crash';
-    } else if (spinError > SKETCHY_SPIN_ERROR || flipError > SKETCHY_FLIP_ERROR || impact > SKETCHY_IMPACT || trick.stillGrabbing) {
+    } else if (spinError > SKETCHY_SPIN_ERROR * k || flipError > SKETCHY_FLIP_ERROR * k || impact > SKETCHY_IMPACT * k || trick.stillGrabbing) {
         quality = 'sketchy';
     }
 
     if (quality === 'crash') {
         comboCount = 0;
-        showTrick(flipError > CRASH_FLIP_ERROR ? 'CRASHED! (LAND ON YOUR FEET)' : 'CRASHED!');
+        showTrick(flipError > CRASH_FLIP_ERROR * k ? 'CRASHED! (LAND ON YOUR FEET)' : 'CRASHED!');
         return quality;
     }
 
