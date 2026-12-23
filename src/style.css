@@ -752,7 +752,7 @@ body.piste-map-open #hud > :not(.piste-map):not(.screen-fade) {
 /* "Now playing" when a new song starts (music.ts) */
 .now-playing {
     position: fixed;
-    top: 88px;
+    top: 152px;             /* (below the money and level, above the controls) */
     left: 36px;
     color: rgba(255, 255, 255, 0.92);
     font: 600 13px/1 system-ui, sans-serif;

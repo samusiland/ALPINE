@@ -9,6 +9,7 @@ import { settings, type RaceDifficulty } from '../settings';
 import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, formatTime, levelOf, placeName, registerRaces, TOP_RACE_LEVEL, type RaceRow } from '../career';
 import { addObstacle, findTreeCollision, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
+import { prepareCrowd } from './raceCrowdSound.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
 import { sponsorRace, updateSponsors } from './sponsors.ts';
 import { setSeasonRaces, isNextEvent, nextEvent, seasonResult } from './season.ts';
@@ -103,8 +104,10 @@ const LIVE_FROM = 30;               // metres down before the live gap shows (th
 const SPLITS_KEY = 'alpine.splits.v1.';     // your best run's split times on each course
 // The racing line: blue dye on the snow (as on a real race course),
 // through each gate close to its inner pole
-const DYE_STEP = 1.5;               // metres between its points
+const DYE_STEP = 1;               // metres between its points
 const DYE_HALF = 0.13;              // half its width (soft edges to twice that)
+const DYE_BEFORE = 14;              // metres of it above each gate (at most)
+const DYE_AFTER = 5;                // ...and below it
 const DYE_LIFT = 0.035;             // above the snow (no flickering)
 const DYE: RGB = [70, 94, 128];     // how it tints the snow (128: not at all): blue
 const DUEL_PRIZE = 0.3;             // a first duel win over a rival on a course: this share of the race's prize and reputation
@@ -671,6 +674,21 @@ export class ResortRaces {
         // light and shade; 128 leaves the snow as it is.)
         const across = [-2 * DYE_HALF, -DYE_HALF, DYE_HALF, 2 * DYE_HALF];
         const strength = [0, 1, 1, 0];
+        // As on a real course: not one line all the way down, only a short
+        // arc at each gate, leading into the turn and round its inner pole
+        const sprayed = path.map(({ along }) => {
+            let w = 0;
+            race.gates.forEach((gate, k) => {
+                const before = gate.along - (k ? race.gates[k - 1].along : 0);
+                const after = (k < race.gates.length - 1 ? race.gates[k + 1].along : race.length) - gate.along;
+                const from = gate.along - Math.min(DYE_BEFORE, before * 0.4), to = gate.along + Math.min(DYE_AFTER, after * 0.2);
+                if (along <= from || along >= to) return;
+                // (fading in and out at its ends, where the spray runs thin)
+                const fadeIn = Math.min(1, (along - from) / 4), fadeOut = Math.min(1, (to - along) / 2.5);
+                w = Math.max(w, Math.min(fadeIn, fadeOut) ** 0.7);
+            });
+            return w;
+        });
         const positions: number[] = [], colors: number[] = [], indices: number[] = [];
         for (let i = 0; i < centre.length; i++) {
             const [ax, az] = centre[Math.max(0, i - 1)], [bx, bz] = centre[Math.min(centre.length - 1, i + 1)];
@@ -681,10 +699,10 @@ export class ResortRaces {
             for (let k = 0; k < across.length; k++) {
                 const x = centre[i][0] + rx * across[k], z = centre[i][1] + rz * across[k];
                 positions.push(x, g.surfaceHeight(x, z) + g.drawnLift(x, z) + DYE_LIFT, z);
-                const a = strength[k] * patchy;
+                const a = strength[k] * patchy * sprayed[i];
                 colors.push(Math.round(128 - (128 - DYE[0]) * a), Math.round(128 - (128 - DYE[1]) * a), Math.round(128 - (128 - DYE[2]) * a), 255);
             }
-            if (i) {
+            if (i && (sprayed[i - 1] > 0 || sprayed[i] > 0)) {
                 const a = (i - 1) * across.length, b = i * across.length;
                 for (let k = 0; k < across.length - 1; k++) indices.push(a + k, a + k + 1, b + k, a + k + 1, b + k + 1, b + k);   // (facing up)
             }
@@ -851,6 +869,7 @@ export class ResortRaces {
             if (d < best) { best = d; near = race; }
         }
         if (!near) return this.setHint('');
+        prepareCrowd();
         const level = levelOf(career.reputation).level;
         const label = `${near.slot.title} · ${DISCIPLINE_NAMES[near.slot.discipline].toUpperCase()} · ${near.name.toUpperCase()}${isNextEvent(near.id) ? ` · SEASON EVENT ${nextEvent()!.index + 1} OF ${nextEvent()!.count}` : ''}`;
         // (the season's next event is open to you, whatever its level)

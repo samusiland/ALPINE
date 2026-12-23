@@ -2,7 +2,7 @@ import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB } from '../meshBuilder';
 import { player } from '../player';
-import { soundSystem, soundOutput } from '../audio';
+import { CrowdSound } from './raceCrowdSound.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
 import { buildLook, PIVOTS, type Look } from './villagePeople.ts';
 import type { MacroMaps } from './macroMaps.ts';
@@ -38,8 +38,7 @@ export class RaceFans {
     private positions = new Float32Array(0);
     private normals = new Float32Array(0);
     private time = 0;
-    private bellClock = 0;
-    private roar: { gain: GainNode; source: AudioBufferSourceNode } | null = null;
+    private readonly crowd = new CrowdSound();
     private finishLine: Point = [0, 0];
 
     constructor(ground: ResortGround, macro: MacroMaps) {
@@ -164,7 +163,7 @@ export class RaceFans {
             this.fence.addComponent('render', { meshInstances: [new pc.MeshInstance(fence.toMesh(app.graphicsDevice), fenceMaterial)], castShadows: false, receiveShadows: true });
             app.root.addChild(this.fence);
         }
-        this.startRoar();
+        this.crowd.start();
     }
 
     clear() {
@@ -174,38 +173,42 @@ export class RaceFans {
         this.fence = null;
         this.mesh = null;
         this.fans = [];
-        if (this.roar) {
-            const ctx = soundSystem();
-            if (ctx) this.roar.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
-            const old = this.roar;
-            setTimeout(() => { try { old.source.stop(); } catch { /* (already stopped) */ } }, 1500);
-            this.roar = null;
-        }
+        this.crowd.stop();
     }
 
     // finished: the finish area goes wild for a few seconds
     private finishCheer = 0;
     cheerFinish() {
         this.finishCheer = 5;
+        this.crowd.roar();
     }
 
     update(dt: number) {
         if (!this.mesh || dt <= 0) return;
         this.time += dt;
         this.finishCheer = Math.max(0, this.finishCheer - dt);
-        let loudness = 0;
+        let loudness = 0, wild = 0, sx = 0, sz = 0, far = 0;
         for (const fan of this.fans) {
             const d = Math.hypot(fan.x - player.x, fan.z - player.z);
             const nearFinish = Math.hypot(fan.x - this.finishLine[0], fan.z - this.finishLine[1]) < FINISH_STRETCH + 20;
             const want = Math.max(d < EXCITED ? 1 - d / EXCITED * 0.4 : 0.2, nearFinish && this.finishCheer > 0 ? 1 : 0);
             fan.excitement += (want - fan.excitement) * Math.min(1, dt * 2);
-            loudness += fan.excitement / (1 + (d / 60) ** 2);
+            const heard = fan.excitement / (1 + (d / 60) ** 2);
+            loudness += heard;
+            wild += heard * Math.max(0, (fan.excitement - 0.35) / 0.65);
+            sx += heard * (fan.x - player.x) / (d || 1);
+            sz += heard * (fan.z - player.z) / (d || 1);
+            far += heard * d;
             this.draw(fan);
         }
         this.mesh.setPositions(this.positions);
         this.mesh.setNormals(this.normals);
         this.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
-        this.sound(dt, loudness);
+        // where the crowd is, against which way you face (right of your
+        // heading: (-cos h, sin h))
+        const h = player.heading * Math.PI / 180;
+        const pan = loudness > 0 ? (sx * -Math.cos(h) + sz * Math.sin(h)) / loudness : 0;
+        this.crowd.update(dt, { loudness, wild: loudness > 0 ? wild / loudness : 0, pan, distance: loudness > 0 ? far / loudness : 999 });
     }
 
     // Arms up and waving, jumping, clapping: a fan's pose this frame
@@ -247,75 +250,6 @@ export class RaceFans {
                 N[o + 2] = -nx * sh + nz * ch;
                 vertex++;
             }
-        }
-    }
-
-    // ---------- THE SOUND: the crowd's roar and cowbells ----------
-
-    private startRoar() {
-        const ctx = soundSystem();
-        if (!ctx) return;
-        // a few seconds of murmur: noise shaped like many voices
-        const length = 4;
-        const buffer = ctx.createBuffer(1, ctx.sampleRate * length, ctx.sampleRate);
-        const data = buffer.getChannelData(0);
-        let a = 0, b = 0;
-        for (let i = 0; i < data.length; i++) {
-            const white = Math.random() * 2 - 1;
-            a = a * 0.97 + white * 0.03;            // (low rumble)
-            b = b * 0.6 + white * 0.4;              // (the voices' hiss)
-            const swell = 0.75 + 0.25 * Math.sin(i / ctx.sampleRate * 2.3) * Math.sin(i / ctx.sampleRate * 0.9);
-            data[i] = (a * 2.2 + b * 0.5) * swell;
-        }
-        const source = ctx.createBufferSource();
-        source.buffer = buffer;
-        source.loop = true;
-        const voice = ctx.createBiquadFilter();
-        voice.type = 'bandpass';
-        voice.frequency.value = 700;
-        voice.Q.value = 0.6;
-        const gain = ctx.createGain();
-        gain.gain.value = 0;
-        source.connect(voice).connect(gain).connect(soundOutput());
-        source.start();
-        this.roar = { gain, source };
-    }
-
-    private sound(dt: number, loudness: number) {
-        const ctx = soundSystem();
-        if (!ctx || !this.roar) return;
-        const volume = Math.min(0.22, loudness * 0.012);
-        this.roar.gain.gain.setTargetAtTime(volume, ctx.currentTime, 0.25);
-        // cowbells: more of them the louder it is
-        this.bellClock -= dt * Math.min(12, loudness * 0.5);
-        if (this.bellClock <= 0 && loudness > 1) {
-            this.bellClock = 0.15 + Math.random() * 0.5;
-            this.cowbell(Math.min(0.06, 0.01 + loudness * 0.002));
-        }
-    }
-
-    // a cowbell: two clanging metal tones, a quick knock and a ring
-    private cowbell(volume: number) {
-        const ctx = soundSystem();
-        if (!ctx) return;
-        const t = ctx.currentTime + Math.random() * 0.05;
-        const base = 520 + Math.random() * 260;
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0, t);
-        gain.gain.linearRampToValueAtTime(volume, t + 0.004);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
-        const pan = ctx.createStereoPanner();
-        pan.pan.value = Math.random() * 1.6 - 0.8;
-        gain.connect(pan).connect(soundOutput());
-        for (const ratio of [1, 1.48, 2.3]) {
-            const osc = ctx.createOscillator();
-            osc.type = ratio === 1 ? 'square' : 'sine';
-            osc.frequency.value = base * ratio;
-            const g = ctx.createGain();
-            g.gain.value = ratio === 1 ? 0.35 : 0.5;
-            osc.connect(g).connect(gain);
-            osc.start(t);
-            osc.stop(t + 0.55);
         }
     }
 }
