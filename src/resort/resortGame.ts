@@ -50,6 +50,7 @@ import { ResortTaxis } from './resortTaxis.ts';
 import { ResortJobs } from './resortJobs.ts';
 import { Encounters } from './encounters.ts';
 import { Terraces } from './terraces.ts';
+import { VillageStreetLife } from './villageStreetLife.ts';
 import { Paragliders } from './paragliders.ts';
 import { Snowmobiles } from './snowmobiles.ts';
 import { Freeriders } from './freeriders.ts';
@@ -114,6 +115,7 @@ export function createResortWorld(slug: string): World {
     let jobs: ResortJobs;
     let encounters: Encounters;
     let terraces: Terraces;
+    let streetLife: VillageStreetLife;
     let paragliders: Paragliders;
     let snowmobiles: Snowmobiles;
     let freeriders: Freeriders;
@@ -235,6 +237,8 @@ export function createResortWorld(slug: string): World {
             streets = new VillageStreets(ground, macro, streetList, village.squares ?? []);
             const square = stationSquare(resort.railStops ?? []);
             if (square) addChristmasSquare(ground, macro, square);
+            streetLife = new VillageStreetLife(ground, streets.index, village.places, middle,
+                (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z));
             people = new VillagePeople(ground, macro, streetList, middle);
             traffic = new VillageTraffic(ground, macro, streetList, middle);
             taxis = new ResortTaxis(ground, traffic, village.places, middle);
@@ -327,6 +331,7 @@ export function createResortWorld(slug: string): World {
             crevasses.update(0, cameraEntity.getPosition());     // (the terrain's shader needs their places)
             forest.update(cameraEntity.getPosition());
             markers.update(cameraEntity.getPosition());
+            streetLife.update(1 / 30, cameraEntity.getPosition());   // (the menu's scenery: people at the cafés)
         },
 
         // (the lifts run first: they move you while you ride them)
@@ -403,6 +408,7 @@ export function createResortWorld(slug: string): World {
             palace.update(dt, races.active);
             iglu.update(dt, races.active);
             people.update(dt, cameraEntity.getPosition());
+            streetLife.update(dt, cameraEntity.getPosition());
             // (your taxi first: it tells the traffic where your taxi goes)
             taxis.update(dt, races.active);
             traffic.update(dt, cameraEntity.getPosition());
@@ -419,7 +425,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }
