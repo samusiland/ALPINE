@@ -190,6 +190,7 @@ const ALWAYS: Control[] = [
     ['J', 'JOBS'],
     ['H', 'HELI-SKIING'],
     ['P', 'PHOTO MODE'],
+    ['L', 'REPLAY (THE LAST 40 SECONDS)'],
     ['R', 'RESTART RUN'],
     ['ESC', 'MENU']
 ];

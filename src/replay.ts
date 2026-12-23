@@ -1,0 +1,308 @@
+import * as pc from 'playcanvas';
+import { cameraEntity } from './engine';
+import { surfaceHeight } from './world/ground';
+import { player } from './player';
+import { skier } from './skier';
+import { isMenuOpen } from './menu';
+import { snapCamera } from './camera';
+
+// --------------------------------------------------
+// REPLAY (L)
+// The last 40 seconds of skiing, watched again like on TV. While you ski
+// the whole skier (every joint of the body, the skis, the poles) is
+// written down 30 times a second; L stops the game and plays it back,
+// smoothly in between, from one of three cameras:
+//   TV       cameras by the side of the piste, zoomed in on you, cutting
+//            from one to the next as you go by
+//   CHASE    just behind you
+//   DRONE    high to one side, following
+//   C   camera      SPACE   pause        S   slow motion
+//   ← →  back / forward (hold)            H   hide the panel
+//   L   back to the game
+// A lift, a taxi, the map's teleport or the wing starts a new recording:
+// the replay is always of one stretch of skiing.
+// --------------------------------------------------
+
+const RATE = 30;                    // samples a second
+const KEEP = 40;                    // seconds kept
+const LEAST = 3;                    // seconds needed for a replay
+const JUMP = 40;                    // metres between two samples: teleported
+const SCRUB = 4;                    // times as fast holding ← →
+const SLOW = 0.25;
+
+type CameraMode = 'TV' | 'CHASE' | 'DRONE';
+const MODES: CameraMode[] = ['TV', 'CHASE', 'DRONE'];
+
+interface Sample {
+    x: number; y: number; z: number;
+    heading: number;
+    speed: number;
+    pose: Float32Array;             // every node: position (3) and rotation (4)
+}
+
+let nodes: pc.GraphNode[] = [];
+const samples: Sample[] = [];
+let sinceSample = 0;
+let gap = 0;
+
+let active = false;
+let time = 0;                       // seconds into the replay
+let paused = false;
+let slow = false;
+let mode: CameraMode = 'TV';
+let hidden = false;
+let live: Float32Array | null = null;   // the skier as it was, put back after
+const held = new Set<string>();
+
+// the TV camera standing beside the piste
+const tv = new pc.Vec3();
+let tvSet = false;
+let tvSide = 1;
+let tvAge = 0;                      // seconds on this camera
+const smooth = new pc.Vec3();
+let smoothSet = false;
+
+const panel = document.createElement('div');
+panel.className = 'replay-panel';
+panel.innerHTML = `
+    <div class="replay-top"><span class="replay-dot"></span>REPLAY<span class="replay-mode"></span><span class="replay-speed"></span></div>
+    <div class="replay-bar"><span></span></div>
+    <div class="replay-keys">C CAMERA · SPACE PAUSE · S SLOW MOTION · ← → BACK / FORWARD · H HIDE · L BACK TO THE GAME</div>`;
+document.body.appendChild(panel);
+const modeLabel = panel.querySelector<HTMLElement>('.replay-mode')!;
+const speedLabel = panel.querySelector<HTMLElement>('.replay-speed')!;
+const bar = panel.querySelector<HTMLElement>('.replay-bar span')!;
+
+export function isReplay(): boolean {
+    return active;
+}
+
+function collect(): pc.GraphNode[] {
+    const list: pc.GraphNode[] = [];
+    const walk = (n: pc.GraphNode) => { list.push(n); for (const c of n.children) walk(c); };
+    walk(skier);
+    return list;
+}
+
+function pose(): Float32Array {
+    const out = new Float32Array(nodes.length * 7);
+    for (let i = 0; i < nodes.length; i++) {
+        const p = nodes[i].getLocalPosition(), r = nodes[i].getLocalRotation();
+        out.set([p.x, p.y, p.z, r.x, r.y, r.z, r.w], i * 7);
+    }
+    return out;
+}
+
+const qa = new pc.Quat(), qb = new pc.Quat();
+function apply(a: Float32Array, b: Float32Array, t: number) {
+    for (let i = 0; i < nodes.length; i++) {
+        const o = i * 7;
+        nodes[i].setLocalPosition(a[o] + (b[o] - a[o]) * t, a[o + 1] + (b[o + 1] - a[o + 1]) * t, a[o + 2] + (b[o + 2] - a[o + 2]) * t);
+        qa.set(a[o + 3], a[o + 4], a[o + 5], a[o + 6]);
+        qb.set(b[o + 3], b[o + 4], b[o + 5], b[o + 6]);
+        nodes[i].setLocalRotation(qa.slerp(qa, qb, t));
+    }
+}
+
+function skiing(): boolean {
+    return skier.enabled && !player.riding && !player.onCarpet && player.towed < 0 && !player.inTaxi && !player.inHeli
+        && !player.indoors && !player.gliding && !player.wingsuit && !player.climbing;
+}
+
+// Every frame of the game (after the skier is drawn): written down
+export function recordReplay(dt: number) {
+    if (!skiing()) {
+        gap += dt;
+        if (gap > 1) samples.length = 0;
+        return;
+    }
+    gap = 0;
+    sinceSample += dt;
+    if (sinceSample < 1 / RATE && samples.length) return;
+    sinceSample = 0;
+    // (the skier rebuilt, e.g. a new outfit: start again)
+    if (!nodes.length || nodes[0] !== skier || countNodes() !== nodes.length) {
+        nodes = collect();
+        samples.length = 0;
+    }
+    const last = samples[samples.length - 1];
+    if (last && Math.hypot(player.x - last.x, player.z - last.z, player.y - last.y) > JUMP) samples.length = 0;
+    samples.push({ x: player.x, y: player.y, z: player.z, heading: player.heading, speed: player.speed, pose: pose() });
+    if (samples.length > KEEP * RATE) samples.shift();
+}
+
+function countNodes(): number {
+    let n = 0;
+    const walk = (g: pc.GraphNode) => { n++; for (const c of g.children) walk(c); };
+    walk(skier);
+    return n;
+}
+
+function length(): number {
+    return (samples.length - 1) / RATE;
+}
+
+function start(): boolean {
+    if (length() < LEAST) return false;
+    active = true;
+    live = pose();
+    time = 0;
+    paused = false;
+    slow = false;
+    tvSet = false;
+    smoothSet = false;
+    held.clear();
+    setHidden(false);
+    return true;
+}
+
+function stop() {
+    active = false;
+    held.clear();
+    if (live) {
+        // (the live skier back where it was)
+        apply(live, live, 0);
+        live = null;
+    }
+    panel.style.display = 'none';
+    const hud = document.querySelector<HTMLElement>('#hud');
+    if (hud) hud.style.opacity = '';
+    snapCamera();
+}
+
+function setHidden(hide: boolean) {
+    hidden = hide;
+    panel.style.display = active && !hide ? 'block' : 'none';
+    const hud = document.querySelector<HTMLElement>('#hud');
+    if (hud) hud.style.opacity = active ? '0' : '';
+}
+
+// (when L can't start one: why)
+let refuse: (text: string) => void = () => {};
+export function onReplayRefused(show: (text: string) => void) {
+    refuse = show;
+}
+
+// (caught before the game's own keys while it's on)
+window.addEventListener('keydown', event => {
+    const k = event.key.toLowerCase();
+    if (k === 'l' && !event.repeat && !isMenuOpen()) {
+        if (active) { stop(); event.stopImmediatePropagation(); return; }
+        if (!skiing()) return;
+        if (!start()) refuse('NOTHING TO REPLAY YET: SKI A LITTLE FIRST');
+        event.stopImmediatePropagation();
+        return;
+    }
+    // (P: photo mode works in a replay too)
+    if (!active || k === 'escape' || k === 'p') return;
+    event.stopImmediatePropagation();
+    if (k.startsWith('arrow') || k === ' ') event.preventDefault();
+    held.add(k);
+    if (event.repeat) return;
+    if (k === ' ') paused = !paused;
+    else if (k === 's') slow = !slow;
+    else if (k === 'c') { mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length]; tvSet = false; smoothSet = false; }
+    else if (k === 'h') setHidden(!hidden);
+}, true);
+window.addEventListener('keyup', event => held.delete(event.key.toLowerCase()));
+window.addEventListener('blur', () => held.clear());
+
+// Where the recording is at time t (between two samples)
+function at(t: number): { a: Sample; b: Sample; f: number } {
+    const s = Math.max(0, Math.min(samples.length - 1.0001, t * RATE));
+    const i = Math.floor(s);
+    return { a: samples[i], b: samples[i + 1], f: s - i };
+}
+
+function placeAt(t: number): pc.Vec3 {
+    const { a, b, f } = at(t);
+    return new pc.Vec3(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f);
+}
+
+// A TV camera a little way down the piste, to the side of where you'll go
+function placeTv(now: pc.Vec3) {
+    const ahead = Math.min(length(), time + 2.5);
+    const p = placeAt(ahead), q = placeAt(Math.min(length(), ahead + 0.3));
+    let dx = q.x - p.x, dz = q.z - p.z;
+    const l = Math.hypot(dx, dz);
+    if (l < 0.01) { dx = p.x - now.x; dz = p.z - now.z; }
+    const n = Math.hypot(dx, dz) || 1;
+    tvSide = -tvSide;
+    // (a spot that sees you now and as you go by: the other side, further
+    // off or higher up if a rise in the snow is in the way)
+    const seen = (c: pc.Vec3) => visible(c, now) && visible(c, p);
+    const c = new pc.Vec3();
+    for (const lift of [2, 5, 9, 15]) {
+        for (const side of [tvSide, -tvSide]) {
+            for (const off of [16, 24, 10]) {
+                const x = p.x + (-dz / n) * off * side, z = p.z + (dx / n) * off * side;
+                c.set(x, surfaceHeight(x, z) + lift + Math.random(), z);
+                if (seen(c)) { tv.copy(c); tvSet = true; return; }
+            }
+        }
+    }
+    tv.copy(c);
+    tvSet = true;
+}
+
+// Nothing (the snow) between the camera and the skier
+function visible(from: pc.Vec3, to: pc.Vec3): boolean {
+    for (let i = 1; i < 12; i++) {
+        const t = i / 12;
+        const x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t;
+        if (surfaceHeight(x, z) > from.y + (to.y + 0.6 - from.y) * t) return false;
+    }
+    return true;
+}
+
+const target = new pc.Vec3();
+const want = new pc.Vec3();
+function updateCamera(dt: number) {
+    const { a, b, f } = at(time);
+    const heading = (a.heading + ((((b.heading - a.heading) % 360) + 540) % 360 - 180) * f) * Math.PI / 180;
+    target.set(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f + 1, a.z + (b.z - a.z) * f);
+    let fov = 60;
+    if (mode === 'TV') {
+        const d = tvSet ? Math.hypot(tv.x - target.x, tv.z - target.z) : Infinity;
+        // (cut to the next camera once you're past this one)
+        const along = tvSet ? (target.x - tv.x) * Math.sin(heading) + (target.z - tv.z) * Math.cos(heading) : 0;
+        tvAge += dt;
+        // (hidden for a moment is fine: not cutting every frame)
+        if (!tvSet || d > 140 || along > 25 || (tvAge > 1 && !visible(tv, target))) { placeTv(target); tvAge = 0; }
+        const dist = Math.hypot(tv.x - target.x, tv.y - target.y, tv.z - target.z);
+        // (zoomed so you stay about the same size)
+        fov = Math.max(8, Math.min(55, 2 * Math.atan(4.5 / dist) * 180 / Math.PI));
+        cameraEntity.setPosition(tv);
+    } else {
+        const back = mode === 'CHASE' ? 6 : 18, up = mode === 'CHASE' ? 2.2 : 14, side = mode === 'CHASE' ? 0 : 16;
+        want.set(
+            target.x - Math.sin(heading) * back + Math.cos(heading) * side,
+            target.y + up,
+            target.z - Math.cos(heading) * back - Math.sin(heading) * side);
+        if (!smoothSet) { smooth.copy(want); smoothSet = true; }
+        const k = 1 - Math.exp(-dt * (mode === 'CHASE' ? 6 : 2.5));
+        smooth.lerp(smooth, want, k);
+        smooth.y = Math.max(smooth.y, surfaceHeight(smooth.x, smooth.z) + 1);
+        fov = mode === 'CHASE' ? 62 : 50;
+        cameraEntity.setPosition(smooth);
+    }
+    cameraEntity.lookAt(target);
+    cameraEntity.camera!.fov = fov;
+}
+
+// Every frame while it's on (the game itself is stopped)
+export function updateReplay(dt: number) {
+    const scrub = (held.has('arrowright') ? 1 : 0) - (held.has('arrowleft') ? 1 : 0);
+    if (scrub) time += scrub * SCRUB * dt;
+    else if (!paused) time += dt * (slow ? SLOW : 1);
+    // (round again from the start)
+    if (time > length()) { time = 0; tvSet = false; smoothSet = false; }
+    if (time < 0) time = 0;
+    const { a, b, f } = at(time);
+    skier.setPosition(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f);
+    apply(a.pose, b.pose, f);
+    updateCamera(dt);
+    modeLabel.textContent = ` · ${mode}`;
+    speedLabel.textContent = `${Math.round((a.speed + (b.speed - a.speed) * f) * 3.6)} KM/H${paused ? ' · PAUSED' : slow ? ' · SLOW MOTION' : ''}`;
+    bar.style.width = `${(time / length()) * 100}%`;
+}

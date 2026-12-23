@@ -2,7 +2,7 @@ import './style.css';
 import { app, sun } from './engine';
 import { createWeather } from './weather';
 import { createPostEffects, cameraFrame } from './postEffects';
-import { showSpeed, showPiste, showAltitude, showControls, showSnow } from './hud';
+import { showSpeed, showPiste, showAltitude, showControls, showSnow, showTrick } from './hud';
 import { updateGlider } from './glider';
 import { updateRocket } from './rocket';
 import { updateYardSale } from './yardSale';
@@ -24,6 +24,7 @@ import { initCamera, updateCamera, snapCamera } from './camera';
 import { initMenu, isMenuOpen, openHub } from './menu';
 import { updateAudio, audioLevels } from './audio';
 import { isPhotoMode, updatePhotoMode } from './photoMode';
+import { isReplay, onReplayRefused, recordReplay, updateReplay } from './replay';
 
 // --------------------------------------------------
 // ALPINE - main entry point
@@ -138,6 +139,14 @@ app.on('update', (dt: number) => {
         return;
     }
 
+    // Replay (L): the game stops, the last stretch of skiing plays again
+    if (isReplay()) {
+        safely('the replay', () => updateReplay(dt));
+        updateGlider(0);
+        updateAudio(dt, null);
+        return;
+    }
+
     const input = readInput();
 
     // The lifts run first: they move the player while they ride them
@@ -197,9 +206,12 @@ app.on('update', (dt: number) => {
         offPiste: piste ? 0 : offPisteAmount(player.x, player.z)
     });
     updateDaily(dt);
+    safely('the replay', () => recordReplay(dt));
     showAltitude(player.y + world.altitudeOffset, dt);
     updateAudio(dt, frame);
 });
+
+onReplayRefused(text => showTrick(text, 2));
 
 // Initial placement
 updateSkierPosition();

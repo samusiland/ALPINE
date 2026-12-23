@@ -2430,3 +2430,13 @@ body.hub-scenery #hud {
 .daily-row.done .daily-bar span { background: #4fcf7a; }
 .daily-row.done .daily-reward { color: #4fcf7a; }
 .daily-row.done .daily-text b { color: rgba(255, 255, 255, 0.7); }
+
+/* Replay (replay.ts) */
+.replay-panel { display: none; position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(640px, 90vw); padding: 12px 16px; background: rgba(16, 22, 32, 0.72); color: #fff; border-radius: 6px; z-index: 20; letter-spacing: 1.5px; font-size: 12px; font-weight: bold; }
+.replay-top { display: flex; align-items: center; gap: 6px; }
+.replay-dot { width: 9px; height: 9px; border-radius: 50%; background: #e23b3b; animation: replay-blink 1.2s infinite; margin-right: 4px; }
+.replay-speed { margin-left: auto; font-weight: normal; }
+.replay-bar { height: 4px; margin: 9px 0 8px; background: rgba(255, 255, 255, 0.15); border-radius: 2px; overflow: hidden; }
+.replay-bar span { display: block; height: 100%; background: #f5c542; }
+.replay-keys { font-size: 10px; font-weight: normal; color: rgba(255, 255, 255, 0.7); text-align: center; }
+@keyframes replay-blink { 50% { opacity: 0.25; } }
