@@ -8,6 +8,7 @@ import { career, earn, registerChallenges, saveCareer } from '../career';
 import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { chainSkill } from '../skillChain';
 import { earnSpin } from '../rewardSpins';
+import { dailyChallengeResult, dailySpotId, setDailySpots } from '../dailyChallenges';
 import type { ResortGround, PisteShape } from './resortGround.ts';
 import type { MapChallenge } from './resortMap.ts';
 
@@ -81,6 +82,7 @@ export class Challenges {
         const hud = document.querySelector('#hud') ?? document.body;
         hud.insertBefore(this.card, hud.firstChild);         // (under the piste map)
         registerChallenges(() => this.html());
+        setDailySpots(this.list.map(c => ({ id: c.id, kind: c.kind, name: c.name, target: c.stars[1] })));
         const traps = this.list.filter(c => c.kind === 'speed').length;
         console.log(`ALPINE: ${traps} speed traps, ${this.list.length - traps} jump zones (${kickers.length} on kickers) in ${Math.round(performance.now() - started)} ms`);
     }
@@ -321,6 +323,7 @@ export class Challenges {
         const best = Math.max(old, value);
         const next = stars < 3 ? `NEXT ★ ${c.stars[stars]} ${unit}` : 'ALL THREE STARS';
         this.show(c, `${Math.round(value)} ${unit}`, stars, `${value > old && old > 0 ? 'NEW BEST · ' : old > 0 ? `BEST ${Math.round(best)} ${unit} · ` : ''}${next}`);
+        dailyChallengeResult(c.id, value);
         chainSkill(c.kind === 'speed' ? 'SPEED TRAP' : 'JUMP ZONE', (c.kind === 'speed' ? value * 3 : value * 15) + stars * 100);
         if (stars > had) {
             let chf = 0, rep = 0;
@@ -345,10 +348,11 @@ export class Challenges {
 
     // For the piste map
     mapList(): MapChallenge[] {
+        const daily = dailySpotId();
         return this.list.map(c => {
             const best = saved(c.kind)[c.id] ?? 0;
             return { kind: c.kind, name: c.name, x: c.x, z: c.z, dx: c.dx, dz: c.dz, park: c.id.startsWith('kicker'),
-                stars: starsFor(c, best), need: c.stars, best };
+                stars: starsFor(c, best), need: c.stars, best, daily: c.id === daily };
         });
     }
 

@@ -4,6 +4,7 @@ import { playTrickChime } from './audio';
 import { worldId } from './world/ground';
 import { chainSkill } from './skillChain';
 import { landingTolerance } from './skierRating';
+import { dailyTrick } from './dailyChallenges';
 
 // --------------------------------------------------
 // TRICKS, LANDINGS AND SCORING
@@ -162,6 +163,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
         // Bonus for big air
         points += Math.round(Math.max(0, trick.airTime - 1) * 60);
         showTrick(award(parts.join(' '), points, quality === 'sketchy'));
+        dailyTrick();
         careerTrick(quality === 'sketchy' ? points / 2 : points);
     } else if (quality === 'sketchy') {
         showTrick(impact > SKETCHY_IMPACT * 1.5 ? 'HARD LANDING!' : 'SKETCHY LANDING');
@@ -174,6 +176,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
 export function scoreSlide(name: string, metres: number, clean: boolean) {
     const points = 100 + Math.round(metres * 25);
     showTrick(award(`${name} ${Math.round(metres)} M`, points, !clean));
+    dailyTrick();
     careerTrick(clean ? points : points / 2);
 }
 

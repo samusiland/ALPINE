@@ -3,6 +3,7 @@ import { career, earn, saveCareer } from './career';
 import { findTreeCollision, type TreeTrunk } from './world/obstacles';
 import { trainFromSkill } from './skierRating';
 import { BIG_CHAIN, earnSpin } from './rewardSpins';
+import { dailyChainBanked, dailySkill } from './dailyChallenges';
 
 // --------------------------------------------------
 // SKILL CHAINS
@@ -77,6 +78,7 @@ export function chainSkill(name: string, value: number) {
     endShownFor = 0;
     draw();
     trainFromSkill(name, value);
+    dailySkill(name);
 }
 
 // Every frame
@@ -160,6 +162,7 @@ function end(banked: boolean) {
             if (total > (career.stats.bestChain ?? 0)) { career.stats.bestChain = total; saveCareer(); }
             earn(Math.floor(total / 200), Math.floor(total / 100), `SKILL CHAIN ${total.toLocaleString('en-GB')}`);
             if (total >= BIG_CHAIN) earnSpin('HUGE SKILL CHAIN');
+            dailyChainBanked(total);
         }
     } else {
         el.innerHTML = `<div class="chain-end">CHAIN LOST</div><div class="chain-total">${total.toLocaleString('en-GB')}</div>`;

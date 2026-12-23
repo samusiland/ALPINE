@@ -2417,3 +2417,16 @@ body.hub-scenery #hud {
 .spin-won.legendary { color: #f5c542; }
 .spin-prize { font-size: 34px; font-weight: bold; margin: 6px 0 2px; }
 .spin-detail { font-size: 12px; letter-spacing: 2px; color: rgba(255, 255, 255, 0.65); margin-bottom: 16px; }
+
+/* Daily challenges (dailyChallenges.ts) */
+.daily-left { float: right; font-size: 10px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.55); font-weight: normal; }
+.daily-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 9px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.daily-text b { display: block; font-size: 12px; letter-spacing: 1.5px; }
+.daily-text span { font-size: 11px; color: rgba(255, 255, 255, 0.55); }
+.daily-reward { font-size: 11px; letter-spacing: 1px; color: #f5c542; font-weight: bold; align-self: center; }
+.daily-bar { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.1); overflow: hidden; align-self: center; }
+.daily-bar span { display: block; height: 100%; background: #f5c542; }
+.daily-progress { font-size: 11px; color: rgba(255, 255, 255, 0.75); text-align: right; }
+.daily-row.done .daily-bar span { background: #4fcf7a; }
+.daily-row.done .daily-reward { color: #4fcf7a; }
+.daily-row.done .daily-text b { color: rgba(255, 255, 255, 0.7); }

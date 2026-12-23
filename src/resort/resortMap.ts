@@ -66,6 +66,7 @@ export interface MapChallenge {
     stars: number;              // earned 0..3
     need: number[];             // km/h or metres for each star
     best: number;               // 0 if never done
+    daily?: boolean;            // today's daily challenge (dailyChallenges.ts)
 }
 
 // (the park's kickers get their own markers only zoomed in this far: pixels per metre)
@@ -276,7 +277,7 @@ export class ResortMap {
             if (Math.hypot(jx - sx, jy - sy) < 13) return { kind: 'jump', x: this.jump.point.x, z: this.jump.point.z };
         }
         for (const challenge of this.challenges()) {
-            if (challenge.park && this.scale < PARK_MARKERS) continue;
+            if (challenge.park && !challenge.daily && this.scale < PARK_MARKERS) continue;
             const [cx, cy] = this.toScreen(challenge.x, challenge.z);
             if (Math.hypot(cx - sx, cy - sy) < 10) return { kind: 'challenge', challenge, x: challenge.x, z: challenge.z };
         }
@@ -975,10 +976,24 @@ export class ResortMap {
         const ctx = this.ctx;
         const hovered = this.hover?.kind === 'challenge' ? this.hover.challenge : null;
         for (const c of this.challenges()) {
-            if (c.park && this.scale < PARK_MARKERS) continue;
+            if (c.park && !c.daily && this.scale < PARK_MARKERS) continue;
             const [sx, sy] = this.toScreen(c.x, c.z);
             if (sx < -20 || sy < -20 || sx > this.canvas.width + 20 || sy > this.canvas.height + 20) continue;
             const r = (c.park ? 5.5 : 7.5) * size * (c === hovered ? 1.25 : 1);
+            if (c.daily) {
+                // a pulsing gold ring: today's challenge
+                const pulse = (this.time * 0.8) % 1;
+                ctx.beginPath();
+                ctx.arc(sx, sy, r + 4 + pulse * 8 * size, 0, Math.PI * 2);
+                ctx.strokeStyle = `rgba(245, 197, 66, ${0.9 * (1 - pulse)})`;
+                ctx.lineWidth = 2.5;
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(sx, sy, r + 3, 0, Math.PI * 2);
+                ctx.strokeStyle = '#f5c542';
+                ctx.lineWidth = 2.5;
+                ctx.stroke();
+            }
             ctx.beginPath();
             ctx.arc(sx, sy, r, 0, Math.PI * 2);
             ctx.fillStyle = c.kind === 'speed' ? '#f06e14' : '#2d6fd6';
@@ -1185,7 +1200,7 @@ export class ResortMap {
             const c = hit.challenge;
             const unit = c.kind === 'speed' ? 'KM/H' : 'M';
             const stars = '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars);
-            text = `<b>${c.kind === 'speed' ? 'Speed trap' : 'Jump zone'}</b> <span>${c.name}</span><br>${stars} · ${c.best ? `BEST ${Math.round(c.best)} ${unit}` : 'NOT DONE YET'} · STARS AT ${c.need.join(' / ')} ${unit}<br>CLICK TO GO TO THE RUN-IN`;
+            text = `<b>${c.kind === 'speed' ? 'Speed trap' : 'Jump zone'}</b> <span>${c.name}${c.daily ? ' · TODAY\'S DAILY CHALLENGE' : ''}</span><br>${stars} · ${c.best ? `BEST ${Math.round(c.best)} ${unit}` : 'NOT DONE YET'} · STARS AT ${c.need.join(' / ')} ${unit}<br>CLICK TO GO TO THE RUN-IN`;
         } else if (hit.kind === 'jump') {
             text = `<b>Ski jump</b> <span>Event hill · Sunnegga</span><br>${this.jump?.label() ?? ''}<br>CLICK TO GO TO THE START`;
         } else if (hit.kind === 'race') {

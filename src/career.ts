@@ -82,7 +82,8 @@ export interface CareerSave {
     internationalPass?: string;
     challenges?: { speed: Record<string, number>; jump: Record<string, number> };
     rating?: Record<string, { value: number; xp: number }>;      // your attributes (see skierRating.ts)
-    spins?: number;                                            // reward spins waiting (see rewardSpins.ts)   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
+    spins?: number;                                            // reward spins waiting (see rewardSpins.ts)
+    daily?: { date: string; progress: Record<string, number>; done: string[]; metresAtStart: number; bonus: boolean };   // today's challenges (see dailyChallenges.ts)   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
 
 // Your skier: shown on the career card, the badge and race results

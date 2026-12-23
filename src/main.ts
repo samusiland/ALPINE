@@ -9,6 +9,7 @@ import { updateYardSale } from './yardSale';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { updateSkillChain } from './skillChain';
+import { updateDaily } from './dailyChallenges';
 import { offPisteAmount } from './world/heightfield';
 import { rideName } from './hud';
 import { pisteAt, noSnowAt } from './world/ground';
@@ -195,6 +196,7 @@ app.on('update', (dt: number) => {
         onPiste: !!piste,
         offPiste: piste ? 0 : offPisteAmount(player.x, player.z)
     });
+    updateDaily(dt);
     showAltitude(player.y + world.altitudeOffset, dt);
     updateAudio(dt, frame);
 });
