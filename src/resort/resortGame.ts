@@ -263,6 +263,7 @@ export function createResortWorld(slug: string): World {
             map.setRaces(races);
             map.setProperties(properties);
             map.setTaxis(() => taxis.mapTaxis());
+            map.setChallenges(() => challenges.mapList());
             miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
             // (the ski jump's rivals in a competition: one of the resort's skier figures)

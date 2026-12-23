@@ -1559,6 +1559,16 @@ body.piste-map-open .now-playing {
 
 /* ---------- PROPERTIES ---------- */
 
+.legend-trap, .legend-jumpzone {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1.5px solid #fff;
+    background: #f06e14;
+    margin-right: 12px;
+}
+.legend-jumpzone { background: #2d6fd6; }
+
 .legend-property {
     width: 12px;
     height: 12px;
@@ -2295,7 +2305,6 @@ body.hub-scenery #hud {
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.25s, transform 0.25s;
-    z-index: 5;
 }
 .challenge-card.jump { border-top-color: #3a78e0; }
 .challenge-card.shown { opacity: 1; transform: translate(-50%, 0); }
@@ -2305,3 +2314,33 @@ body.hub-scenery #hud {
 .challenge-stars { font-size: 26px; letter-spacing: 6px; color: rgba(255, 255, 255, 0.25); }
 .challenge-stars .on { color: #f5c542; text-shadow: 0 0 8px rgba(245, 197, 66, 0.6); }
 .challenge-detail { font-size: 12px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.8); margin-top: 4px; }
+
+/* Skill chains (skillChain.ts): top right, under the speed */
+.skill-chain {
+    position: absolute;
+    top: 150px;
+    right: 36px;
+    width: 230px;
+    padding: 10px 14px 10px;
+    background: rgba(12, 14, 18, 0.62);
+    border-left: 3px solid #f5c542;
+    color: #fff;
+    opacity: 0;
+    transform: translateX(14px);
+    transition: opacity 0.25s, transform 0.25s;
+    pointer-events: none;
+}
+.skill-chain.shown { opacity: 1; transform: translateX(0); }
+.skill-chain.banked { border-left-color: #4fcf7a; }
+.skill-chain.lost { border-left-color: #e0443a; }
+.chain-head { display: flex; justify-content: space-between; align-items: baseline; }
+.chain-mult { font-size: 30px; font-weight: bold; color: #f5c542; }
+.chain-points { font-size: 22px; font-weight: bold; }
+.chain-bar { height: 3px; margin: 6px 0 6px; background: rgba(255, 255, 255, 0.15); }
+.chain-bar span { display: block; height: 100%; width: 100%; background: #f5c542; }
+.chain-line { display: flex; justify-content: space-between; font-size: 12px; letter-spacing: 1px; color: rgba(255, 255, 255, 0.65); line-height: 1.6; }
+.chain-line.new { color: #fff; font-weight: bold; }
+.chain-end { font-size: 12px; letter-spacing: 2px; font-weight: bold; }
+.skill-chain.banked .chain-end { color: #4fcf7a; }
+.skill-chain.lost .chain-end { color: #e0443a; }
+.chain-total { font-size: 30px; font-weight: bold; }

@@ -8,6 +8,8 @@ import { updateRocket } from './rocket';
 import { updateYardSale } from './yardSale';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
+import { updateSkillChain } from './skillChain';
+import { offPisteAmount } from './world/heightfield';
 import { rideName } from './hud';
 import { pisteAt, noSnowAt } from './world/ground';
 import { snowHere } from './snowConditions';
@@ -186,6 +188,12 @@ app.on('update', (dt: number) => {
         speed: player.speed,
         piste: onSnow && piste ? piste.name : '',
         lift: onRide ? rideName() : ''
+    });
+    // Skill chains: speed, carves, air, near misses, powder (and tricks)
+    updateSkillChain(dt, {
+        skiing: !onRide && !player.onFoot && !player.indoors && !player.sledding,
+        onPiste: !!piste,
+        offPiste: piste ? 0 : offPisteAmount(player.x, player.z)
     });
     showAltitude(player.y + world.altitudeOffset, dt);
     updateAudio(dt, frame);

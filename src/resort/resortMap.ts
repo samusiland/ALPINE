@@ -52,7 +52,24 @@ type Hover =
     | { kind: 'lift'; lift: Lift; x: number; z: number }
     | { kind: 'race'; race: Race; x: number; z: number }
     | { kind: 'jump'; x: number; z: number }
-    | { kind: 'property'; property: Property; x: number; z: number };
+    | { kind: 'property'; property: Property; x: number; z: number }
+    | { kind: 'challenge'; challenge: MapChallenge; x: number; z: number };
+
+// A speed trap or jump zone (resort/challenges.ts): where, which way you
+// ski through it, your stars and what they need
+export interface MapChallenge {
+    kind: 'speed' | 'jump';
+    name: string;
+    x: number; z: number;
+    dx: number; dz: number;
+    park: boolean;              // a kicker in the snowpark (drawn smaller)
+    stars: number;              // earned 0..3
+    need: number[];             // km/h or metres for each star
+    best: number;               // 0 if never done
+}
+
+// (the park's kickers get their own markers only zoomed in this far: pixels per metre)
+const PARK_MARKERS = 0.35;
 
 export class ResortMap {
     private readonly ground: ResortGround;
@@ -99,13 +116,15 @@ export class ResortMap {
                     ${this.legendRows()}
                     <div><span class="legend-lift legend-lift-dark"></span>LIFT</div>
                     <div><span class="legend-race"></span>RACE START</div>
+                    <div><span class="legend-trap"></span>SPEED TRAP</div>
+                    <div><span class="legend-jumpzone"></span>JUMP ZONE</div>
                     <div><span class="legend-property"></span>PROPERTY</div>
                     <div><span class="legend-taxi"></span>TAXI</div>
                     <div><span class="legend-job"></span>YOUR JOB (J) · HELICOPTER (H)</div>
                     <div><span class="legend-guide"></span>MATTERHORN GUIDE</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
-                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
+                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A TRAP OR JUMP TO TRY IT<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
             </div>
             <div class="resort-map-tag"></div>
         `;
@@ -146,6 +165,12 @@ export class ResortMap {
     // The ski jump's event hill (resort/skiJump.ts)
     setJump(jump: { point: { x: number; z: number }; label: () => string; goToStart: () => void }) {
         this.jump = jump;
+    }
+
+    // The speed traps and jump zones
+    private challenges: () => MapChallenge[] = () => [];
+    setChallenges(list: () => MapChallenge[]) {
+        this.challenges = list;
     }
 
     // Where the Matterhorn guide waits (Schwarzsee)
@@ -250,6 +275,11 @@ export class ResortMap {
             const [jx, jy] = this.toScreen(this.jump.point.x, this.jump.point.z);
             if (Math.hypot(jx - sx, jy - sy) < 13) return { kind: 'jump', x: this.jump.point.x, z: this.jump.point.z };
         }
+        for (const challenge of this.challenges()) {
+            if (challenge.park && this.scale < PARK_MARKERS) continue;
+            const [cx, cy] = this.toScreen(challenge.x, challenge.z);
+            if (Math.hypot(cx - sx, cy - sy) < 10) return { kind: 'challenge', challenge, x: challenge.x, z: challenge.z };
+        }
         for (const race of this.races?.races ?? []) {
             const [sx0, sy0] = this.toScreen(race.start.x, race.start.z);
             if (Math.hypot(sx0 - sx, sy0 - sy) < 13) return { kind: 'race', race, x: race.start.x, z: race.start.z };
@@ -287,6 +317,18 @@ export class ResortMap {
         }
         if (hit.kind === 'jump') {
             this.jump?.goToStart();
+            this.setOpen(false);
+            return;
+        }
+        if (hit.kind === 'challenge') {
+            // up the slope from it, facing it: a run-in to get your speed up
+            const c = hit.challenge;
+            const back = c.kind === 'speed' ? 160 : c.park ? 30 : 70;
+            let spot = { x: c.x - c.dx * back, z: c.z - c.dz * back, heading: Math.atan2(c.dx, c.dz) * 180 / Math.PI };
+            if (!this.ground.hasRoom(spot.x, spot.z)) spot = this.ground.skiSpotNear(spot.x, spot.z);
+            placePlayer(spot.x, spot.z, spot.heading);
+            resetSkiTracks();
+            snapCamera();
             this.setOpen(false);
             return;
         }
@@ -452,6 +494,7 @@ export class ResortMap {
             this.drawPistes();
             this.drawLifts();
             this.drawTaxis(1.4);
+            this.drawChallenges(1.2);
             this.drawGuide(1.3);
             this.drawJob(1.3);
         });
@@ -501,6 +544,7 @@ export class ResortMap {
         this.drawPlaces();
         this.drawPeaks();
         this.drawPisteNumbers();
+        this.drawChallenges();
         this.drawRaces();
         this.drawProperties();
         this.drawTaxis();
@@ -925,6 +969,55 @@ export class ResortMap {
     }
 
     // The ski jump: a blue dot with SKI JUMP beside it
+    // Speed traps (orange, with a speed chevron) and jump zones (blue,
+    // with a ramp), three little dots for the stars you have
+    private drawChallenges(size = 1) {
+        const ctx = this.ctx;
+        const hovered = this.hover?.kind === 'challenge' ? this.hover.challenge : null;
+        for (const c of this.challenges()) {
+            if (c.park && this.scale < PARK_MARKERS) continue;
+            const [sx, sy] = this.toScreen(c.x, c.z);
+            if (sx < -20 || sy < -20 || sx > this.canvas.width + 20 || sy > this.canvas.height + 20) continue;
+            const r = (c.park ? 5.5 : 7.5) * size * (c === hovered ? 1.25 : 1);
+            ctx.beginPath();
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+            ctx.fillStyle = c.kind === 'speed' ? '#f06e14' : '#2d6fd6';
+            ctx.fill();
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#ffffff';
+            const k = r / 7.5;
+            if (c.kind === 'speed') {
+                // »
+                ctx.lineWidth = 1.6 * k;
+                ctx.beginPath();
+                for (const o of [-2.2, 1.8]) {
+                    ctx.moveTo(sx + (o - 1.5) * k, sy - 3 * k);
+                    ctx.lineTo(sx + (o + 1.5) * k, sy);
+                    ctx.lineTo(sx + (o - 1.5) * k, sy + 3 * k);
+                }
+                ctx.stroke();
+            } else {
+                // a kicker: a ramp rising to the right
+                ctx.beginPath();
+                ctx.moveTo(sx - 4 * k, sy + 3 * k);
+                ctx.lineTo(sx + 4 * k, sy + 3 * k);
+                ctx.lineTo(sx + 4 * k, sy - 2.5 * k);
+                ctx.closePath();
+                ctx.fill();
+            }
+            if (c.park && size > 1) continue;
+            for (let i = 0; i < 3; i++) {
+                ctx.beginPath();
+                ctx.arc(sx + (i - 1) * 4.2 * size, sy + r + 4 * size, 1.7 * size, 0, Math.PI * 2);
+                ctx.fillStyle = i < c.stars ? '#f5c542' : 'rgba(20, 20, 20, 0.55)';
+                ctx.fill();
+            }
+        }
+    }
+
     private drawJump() {
         if (!this.jump) return;
         const [sx, sy] = this.toScreen(this.jump.point.x, this.jump.point.z);
@@ -1088,6 +1181,11 @@ export class ResortMap {
             const p = hit.property;
             const mine = ownsProperty(p.id);
             text = `<b>${p.name}</b> <span>${p.kind}</span><br>${p.where} · ${mine ? `YOURS${career.home === p.id ? ' · HOME' : ''}` : formatChf(p.price)}<br>${mine ? 'CLICK TO GO THERE' : 'FOR SALE · CLICK TO GO AND SEE IT'}`;
+        } else if (hit.kind === 'challenge') {
+            const c = hit.challenge;
+            const unit = c.kind === 'speed' ? 'KM/H' : 'M';
+            const stars = '★'.repeat(c.stars) + '☆'.repeat(3 - c.stars);
+            text = `<b>${c.kind === 'speed' ? 'Speed trap' : 'Jump zone'}</b> <span>${c.name}</span><br>${stars} · ${c.best ? `BEST ${Math.round(c.best)} ${unit}` : 'NOT DONE YET'} · STARS AT ${c.need.join(' / ')} ${unit}<br>CLICK TO GO TO THE RUN-IN`;
         } else if (hit.kind === 'jump') {
             text = `<b>Ski jump</b> <span>Event hill · Sunnegga</span><br>${this.jump?.label() ?? ''}<br>CLICK TO GO TO THE START`;
         } else if (hit.kind === 'race') {

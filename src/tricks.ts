@@ -2,6 +2,7 @@ import { showTrick, showScore } from './hud';
 import { careerTrick } from './career';
 import { playTrickChime } from './audio';
 import { worldId } from './world/ground';
+import { chainSkill } from './skillChain';
 
 // --------------------------------------------------
 // TRICKS, LANDINGS AND SCORING
@@ -107,6 +108,7 @@ function award(name: string, points: number, sketchy: boolean): string {
 
     runScore += total;
     refreshScore();
+    chainSkill(name, total);
     playTrickChime(sketchy);
 
     const combo = multiplier > 1 ? `   COMBO x${multiplier}` : '';
