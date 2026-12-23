@@ -278,8 +278,13 @@ export class ResortHeli {
         return !player.riding && !player.onCarpet && player.towed < 0 && !player.airborne && !player.gliding && player.crashTimer <= 0;
     }
 
+    // Free to book: parked at the heliport, or done with you and going home
+    private callable(): boolean {
+        return this.phase === 'parked' || this.phase === 'returning' || this.phase === 'dropping';
+    }
+
     private rows(): { rows: HeliRow[]; problem: string } {
-        if (this.phase !== 'parked') return { rows: [], problem: 'The helicopter is already flying for you.' };
+        if (!this.callable()) return { rows: [], problem: 'The helicopter is already flying for you.' };
         if (!this.drops.length) return { rows: [], problem: 'There are no heli drops on this mountain.' };
         const rows = this.drops.map(d => {
             const flight = Math.hypot(this.pad.x - player.x, this.pad.z - player.z) + Math.hypot(d.x - player.x, d.z - player.z);
@@ -291,7 +296,7 @@ export class ResortHeli {
     private book(id: string): string {
         const rent = id === RENT_ID;
         const drop = rent ? null : this.drops.find(d => d.id === id);
-        if ((!drop && !rent) || this.phase !== 'parked') return 'That is not possible now.';
+        if ((!drop && !rent) || !this.callable()) return 'That is not possible now.';
         const price = rent ? RENT_PRICE : this.rows().rows.find(r => r.id === id)!.price;
         if (career.chf < price) return `${rent ? 'Renting it' : 'This drop'} costs ${formatChf(price)}: you have ${formatChf(career.chf)}.`;
         // where it lands for you: the heliport if you're there, else
@@ -303,8 +308,15 @@ export class ResortHeli {
         this.drop = drop ?? null;
         this.price = price;
         this.rental = rent;
-        this.phase = atPad ? 'waiting' : 'starting';
         this.waited = 0;
+        if (this.phase !== 'parked') {
+            // (still out, or on its way home: it turns round and comes for you)
+            this.flight = this.plan(this.position, pickup);
+            this.phase = 'toPickup';
+            showTrick('HELICOPTER ON ITS WAY', 2);
+            return '';
+        }
+        this.phase = atPad ? 'waiting' : 'starting';
         showTrick(atPad ? 'YOUR HELICOPTER IS READY' : 'HELICOPTER ON ITS WAY', 2);
         return '';
     }
@@ -429,6 +441,8 @@ export class ResortHeli {
             }
             case 'dropping':
                 // a moment on the snow, then it lifts off and flies home
+                // (H calls it back for you)
+                if (call && !racing && this.free()) { openHeli(); break; }
                 this.waited += dt;
                 if (this.waited > 5) {
                     // (already home: it just stops)
@@ -441,7 +455,8 @@ export class ResortHeli {
                 }
                 break;
             case 'returning':
-                if (this.fly(dt, 1)) {
+                if (call && !racing && this.free()) openHeli();
+                if (this.phase === 'returning' && this.flight && this.fly(dt, 1)) {
                     this.phase = 'parked';
                     this.heading = this.pad.heading;
                     this.place();
