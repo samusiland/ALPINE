@@ -394,6 +394,7 @@ function buildMenu(): HTMLDivElement {
             </div>
 
             <div class="menu-footer">ESC &nbsp; RESUME</div>
+            <div class="menu-credits">Map data © OpenStreetMap contributors · Heights: swissALTI3D © swisstopo, Copernicus DEM © ESA</div>
           </div>
 
           <div class="menu-page" data-page="hub">

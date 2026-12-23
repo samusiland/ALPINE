@@ -13,6 +13,9 @@ export interface World {
     beforePlayer(dt: number, input: PlayerInput): void;
     // Every frame, after the skier moved
     afterPlayer(dt: number): void;
+    // Every frame while the game is paused (the menu open): what the
+    // camera shows is kept detailed wherever it goes (optional)
+    whilePaused?(): void;
     // The name of the street at a spot ('' if none; optional)
     placeAt?(x: number, z: number): string;
     // The piste map (M): while open the game is paused

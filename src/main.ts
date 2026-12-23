@@ -120,6 +120,8 @@ app.on('update', (dt: number) => {
 
     if (isMenuOpen()) {
         updateCamera(dt, true);
+        // (the start screen's tour flies round the mountains: their detail follows it)
+        safely('the paused world', () => world.whilePaused?.());
         updateGlider(0);         // (the wing's lines are drawn every frame: keep them, frozen)
         updateAudio(dt, null);   // paused: sounds fade out
         return;

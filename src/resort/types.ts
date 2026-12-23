@@ -30,6 +30,7 @@ export interface HeightGrid {
     offset: number;
     scale: number;
     file: string;           // the .bin file with the Uint16 values
+    source?: string;        // 'swissalti3d': swisstopo's survey heights (tools/resort/survey.ts), not the satellites'
 }
 
 export type PisteDifficulty = 'novice' | 'easy' | 'intermediate' | 'advanced' | 'expert' | 'freeride' | 'park' | 'sled' | 'unknown';

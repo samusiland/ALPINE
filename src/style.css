@@ -2270,3 +2270,12 @@ body.piste-map-open .now-playing {
 body.hub-scenery #hud {
     opacity: 0;
 }
+
+/* the map data's credits, small under the main menu */
+.menu-credits {
+    margin-top: 6px;
+    font-size: 9px;
+    letter-spacing: 0.5px;
+    text-align: center;
+    opacity: 0.45;
+}

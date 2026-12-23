@@ -63,7 +63,7 @@ export class ResortTerrain {
         this.material = createTerrainMaterial(macro, rock);
         app.root.addChild(this.root);
         const peak = ground.resort.peaks?.find(p => p.name === 'Matterhorn');
-        this.focus = peak ? { x: peak.point[0], z: peak.point[1], radius: 1800 } : null;
+        this.focus = peak ? { x: peak.point[0], z: peak.point[1], radius: 2200 } : null;
         const g = ground.resort.terrain;
         const width = (g.columns - 1) * g.spacing, depth = (g.rows - 1) * g.spacing;
         for (let z = 0; z < depth; z += ROOT_SIZE) {
@@ -144,7 +144,9 @@ export class ResortTerrain {
         if (f) {
             const fx = Math.max(node.x0 - f.x, 0, f.x - (node.x0 + node.size));
             const fz = Math.max(node.z0 - f.z, 0, f.z - (node.z0 + node.size));
-            if (Math.hypot(fx, fz) < f.radius) return distance / 2;
+            // (as if 6x closer: its surveyed ridges and gullies, a point every
+            // 10 m from 5 km away, 20 m from Gornergrat)
+            if (Math.hypot(fx, fz) < f.radius) return distance / 6;
         }
         return distance;
     }

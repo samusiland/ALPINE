@@ -322,6 +322,13 @@ export function createResortWorld(slug: string): World {
             });
         },
 
+        whilePaused() {
+            terrain.update(cameraEntity.getPosition());
+            crevasses.update(0, cameraEntity.getPosition());     // (the terrain's shader needs their places)
+            forest.update(cameraEntity.getPosition());
+            markers.update(cameraEntity.getPosition());
+        },
+
         // (the lifts run first: they move you while you ride them)
         beforePlayer(dt, input) {
             // the time of day: the sun, the sky and the mountains' shadows

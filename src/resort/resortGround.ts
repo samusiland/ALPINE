@@ -130,8 +130,14 @@ export class ResortGround {
     constructor(resort: LoadedResort) {
         this.resort = resort;
         this.terrain = resort.terrain;
-        this.sharpenPeak('Matterhorn');
-        this.carvePeak('Matterhorn', 4478);
+        if (this.terrain.source === 'swissalti3d') {
+            // swisstopo's survey: the real mountain, ridges and gullies
+            // and all (nothing to sharpen or carve); only where snow lies
+            this.surveyFaceSnow('Matterhorn');
+        } else {
+            this.sharpenPeak('Matterhorn');
+            this.carvePeak('Matterhorn', 4478);
+        }
 
         const seen = new Set<string>();
         for (const piste of resort.pistes) {
@@ -384,6 +390,53 @@ export class ResortGround {
             }
             h[i] = here + add;
         }
+    }
+
+    // On the surveyed mountain: snow lies in its real gullies (where the
+    // ground is lower than round about), on the less steep ledges, and
+    // more on the shady north face; the steepest rock stays bare
+    private surveyFaceSnow(name: string) {
+        const peak = this.resort.peaks?.find(p => p.name === name);
+        if (!peak) return;
+        const g = this.terrain, W = g.columns, H = g.rows, h = g.heights;
+        const RADIUS = 1800, BLUR = 3;
+        const [px, pz] = peak.point;
+        const c0 = Math.round((px - g.minX) / g.spacing), r0 = Math.round((pz - g.minZ) / g.spacing);
+        const reach = Math.ceil(RADIUS / g.spacing);
+        const cA = Math.max(1, c0 - reach), cB = Math.min(W - 2, c0 + reach);
+        const rA = Math.max(1, r0 - reach), rB = Math.min(H - 2, r0 + reach);
+        const w = cB - cA + 1, rows = rB - rA + 1;
+        if (w < 3 || rows < 3) return;
+        const step01 = (a: number, b: number, v: number) => smoothStep((v - a) / (b - a));
+        // the average round about (a box blur, across then down)
+        const across = new Float32Array(w * rows), blur = new Float32Array(w * rows);
+        for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
+            let sum = 0, n = 0;
+            for (let k = -BLUR; k <= BLUR; k++) { const cc = c + k; if (cc >= 0 && cc < w) { sum += h[(r + rA) * W + cc + cA]; n++; } }
+            across[r * w + c] = sum / n;
+        }
+        for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
+            let sum = 0, n = 0;
+            for (let k = -BLUR; k <= BLUR; k++) { const rr = r + k; if (rr >= 0 && rr < rows) { sum += across[rr * w + c]; n++; } }
+            blur[r * w + c] = sum / n;
+        }
+        const snow = { c0: cA, r0: rA, w, rows, data: new Float32Array(w * rows) };
+        for (let r = 0; r < rows; r++) for (let c = 0; c < w; c++) {
+            const i = (r + rA) * W + c + cA;
+            const x = g.minX + (c + cA) * g.spacing, z = g.minZ + (r + rA) * g.spacing;
+            const d = Math.hypot(x - px, z - pz);
+            const gx = (h[i + 1] - h[i - 1]) / (2 * g.spacing), gz = (h[i + W] - h[i - W]) / (2 * g.spacing);
+            const slope = Math.hypot(gx, gz);
+            // only up on the rock faces
+            const k = step01(0.55, 0.9, slope) * step01(2900, 3300, h[i]) * (1 - step01(RADIUS * 0.75, RADIUS, d));
+            if (k <= 0) continue;
+            const hollow = step01(0.5, 6, blur[r * w + c] - h[i]);          // (metres below round about: a gully)
+            const ledge = 1 - step01(1.0, 1.9, slope);                       // (steeper than ~60°: bare)
+            const north = step01(-0.2, 0.6, gz / (slope || 1));              // (height rising to the south: facing north)
+            const mottled = 0.8 + 0.2 * this.noise.noise(x / 60, z / 60);
+            snow.data[r * w + c] = Math.min(1, (hollow * 0.85 + ledge * 0.35 + north * 0.25) * mottled) * k;
+        }
+        this.faceSnowGrid = snow;
     }
 
     // How much snow lies on a high rock face here, in its gullies (0..1)
