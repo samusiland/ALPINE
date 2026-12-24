@@ -285,7 +285,19 @@ function buildMenu(): HTMLDivElement {
                 <span class="outfit-edit">CAREER &rsaquo;</span>
             </button>
             <button class="menu-button hub-open" data-action="hub">CAREER HUB · NEXT RACE · STANDINGS</button>
+            <button class="outfit-button" data-action="colours">
+                <span class="outfit-preview"></span>
+                <span class="outfit-edit">OUTFIT COLOURS &rsaquo;</span>
+            </button>
 
+            <div class="menu-tabs" data-tabs="main">
+                <button data-action="tab" data-tab="world">WEATHER & TIME</button>
+                <button data-action="tab" data-tab="racing">RACING</button>
+                <button data-action="tab" data-tab="game">GAME</button>
+                <button data-action="tab" data-tab="sound">SOUND</button>
+            </div>
+
+            <div class="tab-panel" data-tab="racing">
             <div class="menu-section">
                 <div class="menu-heading">RACES</div>
                 <div class="menu-row">
@@ -306,7 +318,9 @@ function buildMenu(): HTMLDivElement {
                     </div>
                 </div>
             </div>
+            </div>
 
+            <div class="tab-panel" data-tab="world">
             <div class="menu-section">
                 <div class="menu-heading">WEATHER</div>
                 <div class="weather-report"></div>
@@ -329,17 +343,11 @@ function buildMenu(): HTMLDivElement {
                     <button class="menu-button" data-skip="1260">NIGHT 21:00</button>
                 </div>
             </div>
-
-            <div class="menu-section">
-                <div class="menu-heading">OUTFIT</div>
-                <button class="outfit-button" data-action="colours">
-                    <span class="outfit-preview"></span>
-                    <span class="outfit-edit">EDIT COLOURS &rsaquo;</span>
-                </button>
             </div>
 
+            <div class="tab-panel" data-tab="game">
             <div class="menu-section">
-                <div class="menu-heading">SETTINGS</div>
+                <div class="menu-heading">GAME</div>
 
                 <div class="menu-row">
                     <div class="menu-label">Top speed</div>
@@ -360,6 +368,28 @@ function buildMenu(): HTMLDivElement {
                 </div>
 
                 <div class="menu-row">
+                    <div class="menu-label">Shadow quality</div>
+                    <div class="segmented" data-choice="shadowQuality">
+                        <button data-option="low">LOW</button>
+                        <button data-option="medium">MEDIUM</button>
+                        <button data-option="high">HIGH</button>
+                    </div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Show controls</div>
+                    <div class="segmented" data-choice="showControls">
+                        <button data-option="true">ON</button>
+                        <button data-option="false">OFF</button>
+                    </div>
+                </div>
+            </div>
+            </div>
+
+            <div class="tab-panel" data-tab="sound">
+            <div class="menu-section">
+                <div class="menu-heading">SOUND & MUSIC</div>
+                <div class="menu-row">
                     <div class="menu-label">Sound volume</div>
                     <input type="range" min="0" max="1" step="0.1" data-setting="volume">
                     <div class="menu-value" data-value="volume"></div>
@@ -378,22 +408,7 @@ function buildMenu(): HTMLDivElement {
                     </div>
                 </div>
 
-                <div class="menu-row">
-                    <div class="menu-label">Shadow quality</div>
-                    <div class="segmented" data-choice="shadowQuality">
-                        <button data-option="low">LOW</button>
-                        <button data-option="medium">MEDIUM</button>
-                        <button data-option="high">HIGH</button>
-                    </div>
-                </div>
-
-                <div class="menu-row">
-                    <div class="menu-label">Show controls</div>
-                    <div class="segmented" data-choice="showControls">
-                        <button data-option="true">ON</button>
-                        <button data-option="false">OFF</button>
-                    </div>
-                </div>
+            </div>
             </div>
 
             <div class="menu-footer">ESC &nbsp; RESUME</div>
@@ -590,10 +605,27 @@ function showPage(menu: HTMLDivElement, page: Page, message = '') {
     if (page === 'taxi') menu.querySelector('.taxi-page')!.innerHTML = taxiPageHtml(message);
     if (page === 'heli') menu.querySelector('.heli-page')!.innerHTML = heliPageHtml(message);
     if (page === 'restaurant') menu.querySelector('.restaurant-page')!.innerHTML = restaurantPageHtml(message);
+    applyTabs(menu);
     menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
         element.classList.toggle('active', element.dataset.page === page);
     });
     menu.querySelector('.menu-panel')!.scrollTop = 0;
+}
+
+// Tabs (on the main page and the career page): the tab last open in
+// each group stays open, also when the page is drawn again
+const openTabs = new Map<string, string>();
+
+function applyTabs(menu: HTMLDivElement) {
+    menu.querySelectorAll<HTMLDivElement>('.menu-tabs').forEach(bar => {
+        const group = bar.dataset.tabs ?? '';
+        const buttons = [...bar.querySelectorAll<HTMLButtonElement>('[data-tab]')];
+        const want = openTabs.get(group);
+        const open = buttons.some(b => b.dataset.tab === want) ? want : buttons[0]?.dataset.tab;
+        buttons.forEach(b => b.classList.toggle('selected', b.dataset.tab === open));
+        const page = bar.closest('.menu-page');
+        page?.querySelectorAll<HTMLDivElement>('.tab-panel').forEach(panel => panel.classList.toggle('active', panel.dataset.tab === open));
+    });
 }
 
 function setMenuOpen(menu: HTMLDivElement, open: boolean) {
@@ -620,6 +652,15 @@ export function initMenu(onRestart: () => void) {
 
         const action = target.closest<HTMLElement>('[data-action]')?.dataset.action;
         if (action === 'resume') setMenuOpen(menu, false);
+        if (action === 'tab') {
+            const button = target.closest<HTMLElement>('[data-tab]')!;
+            const bar = button.closest<HTMLElement>('.menu-tabs')!;
+            openTabs.set(bar.dataset.tabs ?? '', button.dataset.tab ?? '');
+            applyTabs(menu);
+            // (back up to the tabs if scrolled down past them)
+            const panel = menu.querySelector<HTMLElement>('.menu-panel')!;
+            if (panel.scrollTop > bar.offsetTop) panel.scrollTop = bar.offsetTop - 8;
+        }
         if (action === 'colours') showPage(menu, 'colours');
         if (action === 'career') showPage(menu, 'career');
         if (action === 'profile') showPage(menu, 'profile');

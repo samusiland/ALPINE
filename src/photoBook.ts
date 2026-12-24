@@ -186,4 +186,4 @@ function photoHtml(): string {
     </div>`;
 }
 
-registerRating(photoHtml);
+registerRating(photoHtml, 'goals');

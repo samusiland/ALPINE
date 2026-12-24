@@ -300,7 +300,7 @@ function racesHtml(): string {
     const won = Object.values(career.races).filter(r => r.place === 1).length;
     if (!rows.length && !won) return '';
     const level = levelOf(career.reputation).level;
-    const items = rows.map(r => {
+    const row = (r: RaceRow) => {
         const record = career.races[r.id];
         const medal = record ? (record.place === 1 ? 'gold' : record.place === 2 ? 'silver' : record.place === 3 ? 'bronze' : '') : '';
         const locked = level < r.level;
@@ -309,7 +309,6 @@ function racesHtml(): string {
             <div class="race-row${locked ? ' locked' : ''}">
                 <div class="race-medal ${medal}"></div>
                 <div class="race-text">
-                    <div class="race-title">${r.title}</div>
                     <div class="race-name">${r.name}</div>
                     <div class="race-detail">${r.detail}</div>
                     ${locked ? '' : leaderboardHtml(r, record)}
@@ -317,12 +316,21 @@ function racesHtml(): string {
                 <div class="race-result">${result}</div>
                 ${locked ? '' : `<button class="race-go" data-action="race-go" data-race="${r.id}">GO</button>`}
             </div>`;
+    };
+    // each series (club races, regional cups, ...) folds away: open if
+    // you can enter any of it
+    const series = [...new Set(rows.map(r => r.title))];
+    const items = series.map(title => {
+        const list = rows.filter(r => r.title === title);
+        const open = list.some(r => r.level <= level);
+        const medals = list.filter(r => career.races[r.id]?.place === 1).length;
+        const status = open ? `${medals} OF ${list.length} WON` : `LEVEL ${Math.min(...list.map(r => r.level))}`;
+        return `<details class="race-group"${open ? ' open' : ''}><summary class="race-series">${title} <span>${status}</span></summary>${list.map(row).join('')}</details>`;
     }).join('');
     return `
         <div class="menu-section">
-            <div class="menu-heading">RACES</div>
-            <div class="career-help">Race against the clock like a real ski race, with your ghost (your best run) beside you, or press 2 at the start for a 1v1 duel against the racer just above you on the leaderboard. Pass between the poles of every gate: a missed gate costs 5 seconds, and a second missed gate disqualifies you. Win to earn prize money and reputation; higher levels unlock bigger races. Beat your rivals one by one to climb each leaderboard.</div>
-            ${won ? `<div class="career-help">Races won: ${won}</div>` : ''}
+            <div class="menu-heading">RACES${won ? ` <span class="daily-left">${won} WON</span>` : ''}</div>
+            <details class="career-more"><summary>HOW RACES WORK</summary><div class="career-help">Race against the clock like a real ski race, with your ghost (your best run) beside you, or press 2 at the start for a 1v1 duel against the racer just above you on the leaderboard. Pass between the poles of every gate: a missed gate costs 5 seconds, and a second missed gate disqualifies you. Win to earn prize money and reputation; higher levels unlock bigger races. Beat your rivals one by one to climb each leaderboard.</div></details>
             ${items}
         </div>
         ${rivalsHtml()}
@@ -360,9 +368,11 @@ export function notify(title: string, detail: string) {
 }
 
 // Your skier rating and reward spins (skierRating.ts, rewardSpins.ts)
-const ratingSections: (() => string)[] = [];
-export function registerRating(html: () => string) {
-    ratingSections.push(html);
+// (`tab`: the career page's tab it goes on)
+export type CareerTab = 'overview' | 'goals' | 'races' | 'sponsors' | 'life';
+const ratingSections: { html: () => string; tab: CareerTab }[] = [];
+export function registerRating(html: () => string, tab: CareerTab = 'overview') {
+    ratingSections.push({ html, tab });
 }
 
 // Speed traps and jump zones (resort/challenges.ts registers them)
@@ -560,46 +570,63 @@ export function setProfile(field: keyof Profile, value: string) {
     if (preview) preview.textContent = `${raceName()} · ${profile().nation}`;
 }
 
-// The career page in the pause menu
-// (`extra`: more sections after the stats, e.g. your gear)
-export function careerPageHtml(extra = ''): string {
+// The career page in the pause menu, in tabs (menu.ts switches them):
+// you and your stats, goals, races, sponsors, and your gear and homes
+// (`life`: the gear, lift pass, homes and restaurants sections)
+export function careerPageHtml(life = ''): string {
     const level = levelOf(career.reputation);
     const s = career.stats;
     const row = (label: string, value: string) => `<div class="menu-row"><div class="menu-label">${label}</div><div class="career-value">${value}</div></div>`;
     const toNext = level.level < LEVELS.length ? `${Math.max(0, level.next - career.reputation)} REP TO LEVEL ${level.level + 1}` : 'TOP LEVEL';
+    const sections = (tab: CareerTab) => ratingSections.filter(r => r.tab === tab).map(r => r.html()).join('');
+    const rows = allRaceRows();
+    const won = rows.filter(r => career.races[r.id]?.place === 1).length;
+    const tabs: [CareerTab, string, string][] = [
+        ['overview', 'OVERVIEW', ''],
+        ['goals', 'GOALS', ''],
+        ['races', 'RACES', rows.length ? `${won}/${rows.length}` : ''],
+        ['sponsors', 'SPONSORS', ''],
+        ['life', 'GEAR & HOMES', '']
+    ];
+    const panels: Record<CareerTab, string> = {
+        overview: `
+            ${sections('overview')}
+            <div class="menu-section">
+                <div class="menu-heading">STATS</div>
+                ${row('Distance skied', `${(s.metres / 1000).toFixed(1)} km`)}
+                ${row('Top speed', `${Math.round(s.topSpeed * 3.6)} km/h`)}
+                ${row('Pistes discovered', String(career.pistes.length))}
+                ${row('Lifts ridden', String(career.lifts.length))}
+                ${row('Tricks landed', String(s.tricks))}
+                ${row('Best trick', `${s.bestTrick} pts`)}
+                ${row('Best skill chain', (s.bestChain ?? 0).toLocaleString('en-GB'))}
+                ${row('Speed-flying flights', String(s.flights))}
+                ${row('Jobs done', String(s.jobs))}
+            </div>
+            <div class="menu-section">
+                <div class="menu-heading">HOW TO EARN</div>
+                <div class="career-help">Win races, land tricks, ski kilometres, discover every piste and lift, and fly the wing.
+                Each level brings a sponsor bonus and unlocks better gear in the shops.</div>
+                <button class="menu-button danger" data-action="new-career">START A NEW CAREER</button>
+            </div>`,
+        goals: sections('goals') + challengesHtml(),
+        races: seasonHtml() + racesHtml(),
+        sponsors: sponsors.html() || '<div class="menu-section"><div class="career-help">No sponsors yet: win races and climb the levels, and offers come in.</div></div>',
+        life: life + sections('life')
+    };
     return `
-        <div class="career-card">
-            ${whoHtml()}
-            <div class="career-card-level">LEVEL ${level.level}</div>
-            <div class="career-card-title">${level.title.toUpperCase()}</div>
+        <div class="career-card compact">
+            <div class="career-card-top">
+                <div>${whoHtml()}</div>
+                <div class="career-card-money">${formatChf(career.chf)}</div>
+            </div>
+            <div class="career-card-line"><span class="career-card-title">LEVEL ${level.level} · ${level.title.toUpperCase()}</span><span class="career-card-next">${career.reputation} REP · ${toNext}</span></div>
             <div class="career-bar large"><span style="width:${Math.round(level.progress * 100)}%"></span></div>
-            <div class="career-card-next">${career.reputation} REP · ${toNext}</div>
-            <div class="career-card-money">${formatChf(career.chf)}</div>
         </div>
-        ${ratingSections.map(html => html()).join('')}
-        <div class="menu-section">
-            <div class="menu-heading">STATS</div>
-            ${row('Distance skied', `${(s.metres / 1000).toFixed(1)} km`)}
-            ${row('Top speed', `${Math.round(s.topSpeed * 3.6)} km/h`)}
-            ${row('Pistes discovered', String(career.pistes.length))}
-            ${row('Lifts ridden', String(career.lifts.length))}
-            ${row('Tricks landed', String(s.tricks))}
-            ${row('Best trick', `${s.bestTrick} pts`)}
-            ${row('Best skill chain', (s.bestChain ?? 0).toLocaleString('en-GB'))}
-            ${row('Speed-flying flights', String(s.flights))}
-            ${row('Jobs done', String(s.jobs))}
+        <div class="menu-tabs" data-tabs="career">
+            ${tabs.map(([id, label, count]) => `<button data-action="tab" data-tab="${id}">${label}${count ? ` <span>${count}</span>` : ''}</button>`).join('')}
         </div>
-        ${seasonHtml()}
-        ${challengesHtml()}
-        ${sponsors.html()}
-        ${extra}
-        ${racesHtml()}
-        <div class="menu-section">
-            <div class="menu-heading">HOW TO EARN</div>
-            <div class="career-help">Win races, land tricks, ski kilometres, discover every piste and lift, and fly the wing.
-            Each level brings a sponsor bonus and unlocks better gear in the shops. Properties are coming next.</div>
-            <button class="menu-button danger" data-action="new-career">START A NEW CAREER</button>
-        </div>`;
+        ${tabs.map(([id]) => `<div class="tab-panel" data-tab="${id}">${panels[id] || '<div class="menu-section"><div class="career-help">Nothing here yet.</div></div>'}</div>`).join('')}`;
 }
 
 refreshBadge();

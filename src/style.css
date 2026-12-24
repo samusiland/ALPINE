@@ -2455,3 +2455,166 @@ body.hub-scenery #hud {
 .photo-card b { display: block; font-size: 11px; letter-spacing: 0.5px; margin-bottom: 2px; }
 .photo-card span { color: rgba(255, 255, 255, 0.5); line-height: 1.35; }
 .photo-card.got { border-color: rgba(111, 224, 143, 0.35); }
+
+/* ---------- TABS (the main page, the career page) ---------- */
+.menu-tabs {
+    position: sticky;
+    top: -36px;                 /* (the panel's padding: stuck at its very top) */
+    z-index: 2;
+    display: flex;
+    gap: 4px;
+    margin: 22px -40px 0;
+    padding: 12px 40px 0;
+    background: rgba(14, 24, 36, 0.97);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.menu-tabs button {
+    flex: 1;
+    padding: 10px 4px 11px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.55);
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.menu-tabs button:hover {
+    color: white;
+}
+
+.menu-tabs button.selected {
+    color: #f5bd35;
+    border-bottom-color: #f5bd35;
+}
+
+.menu-tabs button span {
+    margin-left: 3px;
+    padding: 1px 5px;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.75);
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+}
+
+.tab-panel {
+    display: none;
+}
+
+.tab-panel.active {
+    display: block;
+    animation: tab-in 0.18s ease;
+}
+
+.tab-panel > .menu-section:first-child {
+    margin-top: 20px;
+}
+
+@keyframes tab-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+}
+
+/* the races page: a heading over each series, the long help folded */
+.race-series {
+    display: flex;
+    justify-content: space-between;
+    margin: 10px 0 4px;
+    padding: 9px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2.5px;
+    color: rgba(255, 255, 255, 0.8);
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 4px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.race-series::-webkit-details-marker {
+    display: none;
+}
+
+.race-series::before {
+    content: '▸';
+    margin-right: 8px;
+    color: #f5bd35;
+}
+
+.race-group[open] > .race-series::before {
+    content: '▾';
+}
+
+.race-series span {
+    margin-left: auto;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.race-series:hover {
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.career-more summary {
+    margin-bottom: 6px;
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: rgba(255, 255, 255, 0.55);
+    cursor: pointer;
+}
+
+.career-more summary:hover {
+    color: white;
+}
+
+.menu-page[data-page="main"] > .outfit-button {
+    margin-top: 8px;
+}
+
+/* the career page's card: you, your money and your level in a few lines */
+.career-card.compact {
+    margin: 16px 0 0;
+    padding: 14px 18px;
+}
+
+.career-card.compact .career-card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.career-card.compact .career-card-money {
+    margin-top: 0;
+    font-size: 24px;
+    white-space: nowrap;
+}
+
+.career-card.compact .menu-button.small {
+    margin: 8px 0 10px;
+}
+
+.career-card.compact .career-card-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.career-card.compact .career-card-title {
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 2px;
+}
+
+.career-card.compact .career-card-next {
+    font-size: 11px;
+}

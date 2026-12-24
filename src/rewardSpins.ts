@@ -146,4 +146,4 @@ function spinsHtml(): string {
     </div>`;
 }
 
-registerRating(spinsHtml);
+registerRating(spinsHtml, 'goals');

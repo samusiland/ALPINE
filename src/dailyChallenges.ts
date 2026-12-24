@@ -185,4 +185,4 @@ function dailyHtml(): string {
     </div>`;
 }
 
-registerRating(dailyHtml);
+registerRating(dailyHtml, 'goals');
