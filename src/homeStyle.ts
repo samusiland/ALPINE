@@ -1,0 +1,163 @@
+import { career, formatChf, saveCareer, spend } from './career';
+import type { RGB } from './meshBuilder';
+
+// --------------------------------------------------
+// MAKING YOUR HOME YOURS
+// Every home you own can be done up the way you like: the wood on the
+// walls, the floor, the sofa's fabric, the duvet and the rug (free to
+// change, as often as you like), and things to buy for it: a Christmas
+// tree, plants, a trophy shelf that fills up with your race wins, a
+// wall of your best photos from the photo book, a brass telescope, your
+// skis on the wall and lanterns. Each home keeps its own look (in your
+// career save). It's done on the home's page (O inside, or from the
+// career page), and the room changes round you while you stand in it.
+// --------------------------------------------------
+
+export interface HomeLook {
+    walls: string;
+    floor: string;
+    fabric: string;
+    duvet: string;
+    rug: string;
+    bought: string[];               // decorations bought for this home
+    hidden: string[];               // bought, but put away
+}
+
+export type StylePart = 'walls' | 'floor' | 'fabric' | 'duvet' | 'rug';
+
+export interface StyleChoice { id: string; name: string; color: RGB; second?: RGB }
+
+export const STYLES: Record<StylePart, { label: string; choices: StyleChoice[] }> = {
+    walls: { label: 'Walls', choices: [
+        { id: 'pine', name: 'Arolla pine', color: [200, 150, 96] },
+        { id: 'larch', name: 'Old larch', color: [96, 62, 38] },
+        { id: 'white', name: 'Whitewashed', color: [226, 220, 208] },
+        { id: 'grey', name: 'Grey-washed', color: [168, 164, 158] }
+    ] },
+    floor: { label: 'Floor', choices: [
+        { id: 'oak', name: 'Oak', color: [150, 102, 62] },
+        { id: 'walnut', name: 'Walnut', color: [92, 62, 40] },
+        { id: 'ash', name: 'Pale ash', color: [204, 180, 142] },
+        { id: 'smoked', name: 'Smoked oak', color: [72, 60, 52] }
+    ] },
+    fabric: { label: 'Sofa', choices: [
+        { id: 'rust', name: 'Rust', color: [88, 46, 38] },
+        { id: 'loden', name: 'Loden green', color: [58, 76, 52] },
+        { id: 'navy', name: 'Navy', color: [36, 48, 80] },
+        { id: 'cream', name: 'Cream', color: [206, 196, 176] },
+        { id: 'charcoal', name: 'Charcoal', color: [52, 52, 56] }
+    ] },
+    duvet: { label: 'Duvet', choices: [
+        { id: 'red', name: 'Red check', color: [182, 30, 36], second: [236, 233, 226] },
+        { id: 'blue', name: 'Blue check', color: [36, 70, 140], second: [236, 233, 226] },
+        { id: 'green', name: 'Green check', color: [40, 100, 60], second: [236, 233, 226] },
+        { id: 'linen', name: 'White linen', color: [236, 233, 226], second: [236, 233, 226] },
+        { id: 'wool', name: 'Grey wool', color: [120, 120, 124], second: [120, 120, 124] }
+    ] },
+    rug: { label: 'Rug', choices: [
+        { id: 'red', name: 'Red wool', color: [150, 38, 34] },
+        { id: 'cream', name: 'Cream', color: [220, 210, 190] },
+        { id: 'navy', name: 'Navy', color: [40, 52, 90] },
+        { id: 'sheep', name: 'Sheepskin', color: [236, 230, 216] }
+    ] }
+};
+
+export interface Decoration { id: string; name: string; description: string; price: number }
+
+export const DECORATIONS: Decoration[] = [
+    { id: 'tree', name: 'Christmas tree', description: 'A real fir in the corner, with straw stars, red baubles and warm lights.', price: 350 },
+    { id: 'plants', name: 'House plants', description: 'Green plants in clay pots by the windows.', price: 150 },
+    { id: 'trophies', name: 'Trophy shelf', description: 'A shelf for your cups: one for every race you have won (gold), come second (silver) or third (bronze) in.', price: 600 },
+    { id: 'photos', name: 'Photo wall', description: 'Your best pictures from the photo book, framed on the wall.', price: 300 },
+    { id: 'telescope', name: 'Brass telescope', description: 'On a tripod by the window, for looking at the climbers on the Matterhorn.', price: 900 },
+    { id: 'skis', name: 'Ski wall', description: 'Two pairs of skis mounted on the wall, in your own colours.', price: 450 },
+    { id: 'lanterns', name: 'Lanterns', description: 'Candle lanterns glowing on the floor, for cosy evenings.', price: 120 }
+];
+
+let changed: (propertyId: string) => void = () => {};
+
+// The room, built again when its look changes (homeInterior.ts)
+export function onHomeChanged(handler: (propertyId: string) => void) {
+    changed = handler;
+}
+
+export function homeLook(propertyId: string): HomeLook {
+    const all = (career.homes ??= {});
+    const look = all[propertyId] ??= { walls: 'pine', floor: 'oak', fabric: 'rust', duvet: 'red', rug: 'red', bought: [], hidden: [] };
+    look.bought ??= [];
+    look.hidden ??= [];
+    return look;
+}
+
+export function styleChoice(look: HomeLook, part: StylePart): StyleChoice {
+    const list = STYLES[part].choices;
+    return list.find(c => c.id === look[part]) ?? list[0];
+}
+
+// Decorations bought and not put away
+export function shows(look: HomeLook, id: string): boolean {
+    return look.bought.includes(id) && !look.hidden.includes(id);
+}
+
+export function setHomeStyle(propertyId: string, part: StylePart, id: string): string {
+    if (!STYLES[part]?.choices.some(c => c.id === id)) return '';
+    homeLook(propertyId)[part] = id;
+    saveCareer();
+    changed(propertyId);
+    return '';
+}
+
+// Buy a decoration, or (once bought) put it away / bring it out again
+export function homeDecoration(propertyId: string, id: string): string {
+    const deco = DECORATIONS.find(d => d.id === id);
+    if (!deco) return '';
+    const look = homeLook(propertyId);
+    if (!look.bought.includes(id)) {
+        if (!spend(deco.price)) return `The ${deco.name.toLowerCase()} costs ${formatChf(deco.price)}: you have ${formatChf(career.chf)}.`;
+        look.bought.push(id);
+        saveCareer();
+        changed(propertyId);
+        return `${deco.name} bought.`;
+    }
+    look.hidden = look.hidden.includes(id) ? look.hidden.filter(h => h !== id) : [...look.hidden, id];
+    saveCareer();
+    changed(propertyId);
+    return '';
+}
+
+const hex = (c: RGB) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+
+// The section on an owned home's page
+export function homeStyleHtml(propertyId: string): string {
+    const look = homeLook(propertyId);
+    const rows = (Object.keys(STYLES) as StylePart[]).map(part => `
+        <div class="menu-row">
+            <div class="menu-label">${STYLES[part].label}</div>
+            <div class="swatches">
+                ${STYLES[part].choices.map(c => {
+                    const second = c.second && (c.second[0] !== c.color[0]) ? `background: repeating-conic-gradient(${hex(c.color)} 0 25%, ${hex(c.second)} 0 50%) 0 0 / 12px 12px` : `background: ${hex(c.color)}`;
+                    return `<button class="swatch${look[part] === c.id ? ' selected' : ''}" data-action="home-style" data-part="${part}" data-value="${c.id}" style="${second}" title="${c.name}" aria-label="${STYLES[part].label}: ${c.name}"></button>`;
+                }).join('')}
+            </div>
+        </div>`).join('');
+    const items = DECORATIONS.map(d => {
+        const owned = look.bought.includes(d.id), out = shows(look, d.id);
+        const button = owned
+            ? `<button class="shop-button" data-action="home-deco" data-deco="${d.id}">${out ? 'PUT AWAY' : 'PUT OUT'}</button>`
+            : `<button class="shop-button buy${career.chf < d.price ? ' poor' : ''}" data-action="home-deco" data-deco="${d.id}">${formatChf(d.price)}</button>`;
+        return `
+        <div class="shop-item">
+            <div class="shop-item-text">
+                <div class="shop-item-name">${d.name}${owned ? ' · YOURS' : ''}</div>
+                <div class="shop-item-description">${d.description}</div>
+            </div>
+            ${button}
+        </div>`;
+    }).join('');
+    return `
+        <div class="menu-section"><div class="menu-heading">MAKE IT YOURS</div>
+            <div class="career-help">Free to change as often as you like. Walk in (ENTER at the door) to see it.</div>
+            ${rows}
+        </div>
+        <div class="menu-section"><div class="menu-heading">DECORATIONS</div>${items}</div>`;
+}

@@ -1,4 +1,5 @@
 import { career, earn, formatChf, levelOf, saveCareer, spend } from './career';
+import { homeStyleHtml } from './homeStyle';
 
 // --------------------------------------------------
 // PROPERTIES
@@ -139,7 +140,8 @@ export function propertyPageHtml(id: string, message = ''): string {
             ${fact('Fast travel', 'Click it on the piste map (M)')}
             ${fact('Home', 'Start here; R brings you back')}
         </div>
-        <div class="menu-section">${action}</div>`;
+        <div class="menu-section">${action}</div>
+        ${mine ? homeStyleHtml(id) : ''}`;
 }
 
 // For the career page: every property, and the ones you own

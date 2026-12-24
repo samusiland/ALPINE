@@ -58,6 +58,14 @@ function thumbs(): Record<string, string> {
     try { return JSON.parse(localStorage.getItem(THUMB_KEY) ?? '{}'); } catch { return {}; }
 }
 
+// Your photos (the newest first), for the frames on your home's wall (homeInterior.ts)
+export function photoThumbs(): { name: string; picture: string }[] {
+    const have = taken(), pictures = thumbs();
+    return subjects.filter(s => have[s.id] && pictures[s.id])
+        .sort((a, b) => (have[b.id] ?? '').localeCompare(have[a.id] ?? ''))
+        .map(s => ({ name: s.name, picture: pictures[s.id] }));
+}
+
 const camPos = new pc.Vec3();
 const forward = new pc.Vec3(), right = new pc.Vec3(), up = new pc.Vec3();
 function shot(): Shot {

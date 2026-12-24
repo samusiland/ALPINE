@@ -8,6 +8,7 @@ import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { bookTaxi, taxiPageHtml } from './taxi';
 import { bookHeli, heliPageHtml, paintHeli } from './heli';
+import { homeDecoration, setHomeStyle, type StylePart } from './homeStyle';
 import { buyKit } from './avalanche';
 import { orderDish, restaurantPageHtml, restaurantsSummaryHtml } from './restaurants';
 import { jobsPageHtml, quitJob, takeJob } from './jobs';
@@ -631,6 +632,11 @@ export function initMenu(onRestart: () => void) {
         const property = target.closest<HTMLElement>('[data-property]')?.dataset.property ?? '';
         if (action === 'buy-property') showPage(menu, 'property', buyProperty(property));
         if (action === 'home-property') showPage(menu, 'property', makeHome(property));
+        if (action === 'home-style') {
+            const swatch = target.closest<HTMLElement>('[data-part]');
+            if (swatch) showPage(menu, 'property', setHomeStyle(propertyId, swatch.dataset.part as StylePart, swatch.dataset.value ?? ''));
+        }
+        if (action === 'home-deco') showPage(menu, 'property', homeDecoration(propertyId, target.closest<HTMLElement>('[data-deco]')?.dataset.deco ?? ''));
         if (action === 'go-property') {
             setMenuOpen(menu, false);
             goToProperty(property);

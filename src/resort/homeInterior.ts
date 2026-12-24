@@ -9,6 +9,10 @@ import { showTrick, setFade } from '../hud';
 import { setClock, clockMinutes } from '../dayClock';
 import { isMenuOpen, openProperty } from '../menu';
 import type { Property } from '../properties';
+import { career } from '../career';
+import { settings } from '../settings';
+import { photoThumbs } from '../photoBook';
+import { homeLook, onHomeChanged, shows, styleChoice } from '../homeStyle';
 import type { Point } from './types.ts';
 
 // --------------------------------------------------
@@ -81,6 +85,17 @@ const CHECK_RED: RGB = [182, 30, 36];
 const FABRIC: RGB = [88, 46, 38];
 const WOOL: RGB = [150, 38, 34];
 const COUNTER: RGB = [58, 58, 60];
+const GOLD: RGB = [212, 172, 58];
+const SILVER: RGB = [196, 198, 204];
+const BRONZE: RGB = [172, 108, 60];
+const BRASS: RGB = [176, 138, 62];
+const TERRACOTTA: RGB = [168, 86, 52];
+const LEAF: RGB = [52, 96, 44];
+const FIR: RGB = [30, 70, 40];
+
+// The look you chose for this home (homeStyle.ts), set before it's built
+let WALL: RGB = PINE, FLOOR: RGB = OAK, SOFA: RGB = FABRIC, RUG: RGB = WOOL;
+let DUVET_A: RGB = CHECK_RED, DUVET_B: RGB = LINEN;
 const STEEL: RGB = [175, 178, 182];
 
 // ---------- building blocks ----------
@@ -193,22 +208,22 @@ function woodStove() {
 
 function sofa(width: number) {
     const w = width / 2;
-    block(-w, 0.08, -0.45, w, 0.42, 0.45, FABRIC);
-    block(-w, 0.42, -0.45, w, 0.9, -0.22, shade(FABRIC, 0.95));
-    for (const side of [-1, 1]) block(side > 0 ? w - 0.2 : -w, 0.08, -0.45, side > 0 ? w : -w + 0.2, 0.66, 0.45, shade(FABRIC, 0.9));
+    block(-w, 0.08, -0.45, w, 0.42, 0.45, SOFA);
+    block(-w, 0.42, -0.45, w, 0.9, -0.22, shade(SOFA, 0.95));
+    for (const side of [-1, 1]) block(side > 0 ? w - 0.2 : -w, 0.08, -0.45, side > 0 ? w : -w + 0.2, 0.66, 0.45, shade(SOFA, 0.9));
     const n = Math.max(2, Math.round((width - 0.4) / 0.62));
     const cw = (width - 0.4) / n;
     for (let i = 0; i < n; i++) {
         const x = -w + 0.2 + cw * (i + 0.5);
-        b.addRoundedBox([x, 0.49, 0.03], [cw - 0.03, 0.14, 0.82], 0.35, vary(FABRIC, 0.05));
-        b.addRoundedBox([x, 0.66, -0.25], [cw - 0.05, 0.42, 0.16], 0.4, vary(FABRIC, 0.05));
+        b.addRoundedBox([x, 0.49, 0.03], [cw - 0.03, 0.14, 0.82], 0.35, vary(SOFA, 0.05));
+        b.addRoundedBox([x, 0.66, -0.25], [cw - 0.05, 0.42, 0.16], 0.4, vary(SOFA, 0.05));
     }
     b.addRoundedBox([w - 0.38, 0.62, -0.12], [0.36, 0.34, 0.12], 0.5, WOOL);   // a cushion
     for (const x of [-w + 0.05, w - 0.08]) for (const z of [-0.4, 0.37]) block(x, 0, z, x + 0.03, 0.08, z + 0.03, DARK_WOOD);
 }
 
 function rug(w: number, d: number) {
-    block(-w / 2, 0, -d / 2, w / 2, 0.012, d / 2, WOOL);
+    block(-w / 2, 0, -d / 2, w / 2, 0.012, d / 2, RUG);
     const inset = 0.12;
     for (const [x0, z0, x1, z1] of [[-w / 2 + inset, -d / 2 + inset, w / 2 - inset, -d / 2 + inset + 0.05], [-w / 2 + inset, d / 2 - inset - 0.05, w / 2 - inset, d / 2 - inset],
         [-w / 2 + inset, -d / 2 + inset, -w / 2 + inset + 0.05, d / 2 - inset], [w / 2 - inset - 0.05, -d / 2 + inset, w / 2 - inset, d / 2 - inset]]) {
@@ -229,7 +244,7 @@ function bed(width: number) {
     for (let x = -w + 0.1; x < w - 0.05; x += 0.22) block(x, 0.35, -1.04, x + 0.08, 0.95, -1.02, shade(OAK, 0.8));
     block(-w, 0.3, -1.02, w, 0.5, 1.0, LINEN);                                // mattress
     // the duvet: red-and-white check, hanging over the sides a little
-    const check = (r: number, c: number) => ((Math.floor(r / 2) + Math.floor(c / 2)) % 2 === 0 ? CHECK_RED : LINEN);
+    const check = (r: number, c: number) => ((Math.floor(r / 2) + Math.floor(c / 2)) % 2 === 0 ? DUVET_A : DUVET_B);
     rect(b, [-w - 0.03, 0.56, -0.4], [width + 0.06, 0, 0], [0, 0, 1.43], [0, 1, 0], check, 14, Math.round(width * 9));
     rect(b, [-w - 0.03, 0.3, 1.03], [width + 0.06, 0, 0], [0, 0.26, 0], [0, 0, 1], check, 2, Math.round(width * 9));
     for (const side of [-1, 1]) rect(b, [side * (w + 0.03), 0.3, -0.4], [0, 0, 1.43], [0, 0.26, 0], [side, 0, 0], check, 2, 14);
@@ -395,6 +410,109 @@ function barCounter(length: number) {
     for (const x of [-0.3, 0, 0.3]) block(x - 0.02, 1.1, -0.1, x + 0.02, 1.4, -0.06, STEEL);
 }
 
+// ---------- decorations (homeStyle.ts) ----------
+
+function christmasTree(height: number) {
+    const h = Math.min(2.1, height - 0.25);
+    block(-0.22, 0, -0.22, 0.22, 0.28, 0.22, [150, 30, 30]);                  // a red pot
+    block(-0.04, 0.28, -0.04, 0.04, 0.45, 0.04, DARK_WOOD);
+    // tiers of branches, narrower towards the top
+    const tiers = 5;
+    for (let i = 0; i < tiers; i++) {
+        const y0 = 0.4 + (h - 0.55) * i / tiers, y1 = y0 + (h - 0.4) / tiers * 1.5;
+        const r = 0.55 * (1 - i / (tiers + 0.6));
+        b.addLoft([{ y: y0, w: r, d: r }, { y: y0 + (y1 - y0) * 0.35, w: r * 0.8, d: r * 0.8 }, { y: y1, w: 0.02, d: 0.02 }],
+            { sides: 12, steps: 2, color: () => vary(FIR, 0.12) });
+    }
+    // baubles, straw stars and little lights round it
+    for (let k = 0; k < 26; k++) {
+        const t = random(), a = random() * Math.PI * 2;
+        const y = 0.5 + t * (h - 0.75), r = 0.5 * (1 - t * 0.85) + 0.02;
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        if (k % 3 === 2) glowB.addEllipsoid([x, y, z], [0.018, 0.018, 0.018], { sides: 6, stacks: 4, color: [255, 214, 150] });
+        else b.addEllipsoid([x, y, z], [0.035, 0.035, 0.035], { sides: 8, stacks: 6, color: k % 3 ? [176, 20, 24] : GOLD });
+    }
+    glowB.addEllipsoid([0, h + 0.02, 0], [0.06, 0.06, 0.02], { sides: 8, stacks: 4, color: [255, 220, 120] });   // the star
+}
+
+function plant(tall: boolean) {
+    b.addLoft([{ y: 0, w: 0.12, d: 0.12 }, { y: 0.3, w: 0.16, d: 0.16 }], { sides: 14, steps: 1, color: () => TERRACOTTA, open: 'end' });
+    block(-0.14, 0.27, -0.14, 0.14, 0.29, 0.14, [60, 44, 32]);                // soil
+    const leaves = tall ? 9 : 7;
+    for (let k = 0; k < leaves; k++) {
+        const a = k / leaves * Math.PI * 2 + random(), lean = 0.1 + random() * (tall ? 0.2 : 0.16);
+        const top = (tall ? 0.95 : 0.6) + random() * 0.25;
+        b.addTube([[0, 0.28, 0], [Math.cos(a) * lean * 0.5, top * 0.7, Math.sin(a) * lean * 0.5], [Math.cos(a) * lean, top, Math.sin(a) * lean]], 0.035, 5, vary(LEAF, 0.15));
+    }
+}
+
+// A wall shelf of cups (gold, silver, bronze): built against the wall, facing +z
+function trophyShelf(cups: RGB[]) {
+    for (const y of [1.2, 1.62]) {
+        block(-0.6, y - 0.03, 0, 0.6, y, 0.24, DARK_WOOD);
+        for (const x of [-0.5, 0.5]) block(x - 0.015, y - 0.12, 0, x + 0.015, y - 0.03, 0.2, IRON);   // brackets
+    }
+    cups.slice(0, 12).forEach((c, i) => {
+        const x = -0.47 + (i % 6) * 0.188, y = i < 6 ? 1.2 : 1.62, big = c === GOLD ? 1.15 : 1;
+        block(x - 0.04, y, 0.08, x + 0.04, y + 0.035, 0.16, [40, 32, 26]);    // the plinth
+        b.addLoft([
+            { x, z: 0.12, y: y + 0.035, w: 0.028 * big, d: 0.028 * big }, { x, z: 0.12, y: y + 0.09 * big, w: 0.008, d: 0.008 },
+            { x, z: 0.12, y: y + 0.12 * big, w: 0.03 * big, d: 0.03 * big }, { x, z: 0.12, y: y + 0.2 * big, w: 0.048 * big, d: 0.048 * big }
+        ], { sides: 12, steps: 2, color: () => c, open: 'end' });
+    });
+}
+
+function photoFrames(count: number): { x: number; y: number; w: number; h: number }[] {
+    const spots: { x: number; y: number; w: number; h: number }[] = [];
+    const across = Math.min(3, count), rows = count > 3 ? 2 : 1;
+    for (let i = 0; i < Math.min(6, count); i++) {
+        const col = i % across, row = Math.floor(i / across);
+        const w = 0.42, h = 0.24;
+        const x = (col - (across - 1) / 2) * 0.54, y = 1.55 - (rows - 1) * 0.18 + row * 0.36;
+        block(x - w / 2 - 0.03, y - h / 2 - 0.03, 0, x + w / 2 + 0.03, y + h / 2 + 0.03, 0.025, DARK_WOOD);
+        block(x - w / 2 - 0.012, y - h / 2 - 0.012, 0.025, x + w / 2 + 0.012, y + h / 2 + 0.012, 0.027, [236, 232, 224]);   // the mount
+        spots.push({ x, y, w, h });
+    }
+    return spots;
+}
+
+function telescope() {
+    const top: Vec3Tuple = [0, 1.15, 0];
+    for (let k = 0; k < 3; k++) {
+        const a = k / 3 * Math.PI * 2;
+        b.addTube([[Math.cos(a) * 0.32, 0, Math.sin(a) * 0.32], top], 0.014, 5, DARK_WOOD);
+    }
+    // the brass tube, pointing up and out of the window (+z)
+    b.addLoft([
+        { y: 1.12, z: -0.35, w: 0.035, d: 0.035 }, { y: 1.2, z: 0, w: 0.042, d: 0.042 }, { y: 1.3, z: 0.4, w: 0.055, d: 0.055 }
+    ], { sides: 14, steps: 2, color: () => BRASS });
+    block(-0.025, 1.12, -0.03, 0.025, 1.18, 0.03, IRON);
+}
+
+// Skis on the wall, standing on their tails in a bracket: built facing +z
+function skiWall(color: RGB) {
+    const pairs: [number, RGB][] = [[-0.2, color], [0.2, [150, 100, 60]]];    // yours, and an old wooden pair
+    for (const [x, c] of pairs) {
+        for (const dx of [-0.05, 0.05]) {
+            block(x + dx - 0.04, 0.35, 0.02, x + dx + 0.04, 2.0, 0.035, c);
+            block(x + dx - 0.04, 1.95, 0.035, x + dx + 0.04, 2.08, 0.06, c);    // the tips, turned up
+        }
+    }
+    block(-0.45, 0.85, 0, 0.45, 0.9, 0.07, DARK_WOOD);                        // brackets
+    block(-0.45, 1.6, 0, 0.45, 1.65, 0.07, DARK_WOOD);
+}
+
+function lantern() {
+    const h = 0.42;
+    block(-0.1, 0, -0.1, 0.1, 0.03, 0.1, IRON);
+    block(-0.1, h - 0.03, -0.1, 0.1, h, 0.1, IRON);
+    for (const x of [-0.1, 0.085]) for (const z of [-0.1, 0.085]) block(x, 0.03, z, x + 0.015, h - 0.03, z + 0.015, IRON);
+    b.addLoft([{ y: h, w: 0.1, d: 0.1 }, { y: h + 0.08, w: 0.01, d: 0.01 }], { sides: 4, steps: 1, color: () => IRON });
+    block(-0.09, 0.03, -0.09, 0.09, h - 0.03, 0.09, [255, 255, 255], glassB);
+    block(-0.03, 0.03, -0.03, 0.03, 0.16, 0.03, [240, 232, 210]);             // the candle
+    glowB.addEllipsoid([0, 0.2, 0], [0.018, 0.035, 0.018], { sides: 6, stacks: 4, color: [255, 190, 90] });
+}
+
 // ---------- the room ----------
 
 interface Room {
@@ -411,6 +529,12 @@ interface Room {
     solids: Footprint[];
     bed: { x: number; z: number } | null;
     wasOnFoot: boolean;
+    photos: { material: pc.StandardMaterial; texture: pc.Texture; gone: boolean }[];
+}
+
+function hexToRgb(hex: string): RGB {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
 function inside(outline: Point[], x: number, z: number): boolean {
@@ -473,6 +597,7 @@ export class HomeInterior {
         fire.update();
         this.fireMaterial = fire;
 
+        onHomeChanged(id => this.refresh(id));
         this.hint = document.createElement('div');
         this.hint.className = 'race-hint property-hint';
         document.querySelector('#hud')!.appendChild(this.hint);
@@ -500,7 +625,7 @@ export class HomeInterior {
     }
 
     // ---------- building the room inside the real walls ----------
-    private build(site: HomeSite) {
+    private build(site: HomeSite, keep: { x: number; z: number; heading: number; wasOnFoot: boolean } | null = null) {
         const fx = -site.nx, fz = -site.nz;           // in from the door
         const rx = fz, rz = -fx;                       // across (to the right, facing in)
         const ox = site.wallX + fx * 0.7, oz = site.wallZ + fz * 0.7;
@@ -545,6 +670,14 @@ export class HomeInterior {
         const height = kind === 'PENTHOUSE' || kind === 'MOUNTAIN RESTAURANT' ? 3.0 : kind === 'CHALET WITH MATTERHORN VIEW' ? 2.8 : 2.5;
 
         seed = Math.abs(Math.round(site.wallX * 13 + site.wallZ * 7)) % 100000 + 7;
+        // the look you chose (homeStyle.ts)
+        const look = homeLook(site.property.id);
+        WALL = styleChoice(look, 'walls').color;
+        FLOOR = styleChoice(look, 'floor').color;
+        SOFA = styleChoice(look, 'fabric').color;
+        RUG = styleChoice(look, 'rug').color;
+        const duvet = styleChoice(look, 'duvet');
+        DUVET_A = duvet.color; DUVET_B = duvet.second ?? duvet.color;
         b = new MeshBuilder(); glassB = new MeshBuilder(); glowB = new MeshBuilder();
         turn = new pc.Mat4();
         solids = [];
@@ -630,6 +763,79 @@ export class HomeInterior {
             place(right - 0.02, depth * 0.55 + (kitchenLength >= 1.6 ? 0.8 : 0), -90, 0.1, 0.1, () => { b.transform!.mul(new pc.Mat4().setTranslate(0, 1.35, 0)); painting(0.7, 0.5); }, false);
             if (left > 1.2) place(-left + 0.02, depth - 2.6, 90, 0.1, 0.1, () => { b.transform!.mul(new pc.Mat4().setTranslate(0, 1.45, 0)); cowbell(); }, false);
         }
+        // ---- your decorations (homeStyle.ts) ----
+        // On the floor: the first free spot along the walls (corners first),
+        // clear of the furniture and the way in
+        const clear = (x0: number, z0: number, x1: number, z1: number) =>
+            x0 > -left + 0.04 && x1 < right - 0.04 && z0 > 0.04 && z1 < depth - 0.04 &&
+            !(x1 > -1.0 && x0 < 1.0 && z0 < 1.5) &&
+            !solids.some(f => x1 > f.x0 - 0.12 && x0 < f.x1 + 0.12 && z1 > f.z0 - 0.12 && z0 < f.z1 + 0.12);
+        const onFloor = (w: number, d: number, build: () => void) => {
+            const spots: { x: number; z: number; deg: number; corner: number }[] = [];
+            const corner = (x: number, z: number) => Math.min(Math.hypot(x + left, z), Math.hypot(x - right, z), Math.hypot(x + left, z - depth), Math.hypot(x - right, z - depth));
+            for (let t = 0; t <= 1.001; t += 0.05) {
+                const x = -left + w / 2 + 0.08 + (W - w - 0.16) * t, z = d / 2 + 0.08 + (depth - d - 0.16) * t;
+                spots.push({ x, z: depth - d / 2 - 0.08, deg: 180, corner: corner(x, depth) });
+                spots.push({ x, z: d / 2 + 0.08, deg: 0, corner: corner(x, 0) });
+                spots.push({ x: -left + d / 2 + 0.08, z, deg: 90, corner: corner(-left, z) });
+                spots.push({ x: right - d / 2 - 0.08, z, deg: -90, corner: corner(right, z) });
+            }
+            spots.sort((p, q) => p.corner - q.corner);
+            for (const sp of spots) {
+                const across = Math.abs(sp.deg) === 90;
+                const hw = (across ? d : w) / 2, hd = (across ? w : d) / 2;
+                if (!clear(sp.x - hw, sp.z - hd, sp.x + hw, sp.z + hd)) continue;
+                place(sp.x, sp.z, sp.deg, w, d, build);
+                return true;
+            }
+            return false;
+        };
+        // On a wall: a stretch of the left, right or back wall that nothing
+        // else uses (the windows then keep out of its way)
+        const onWall = (w: number, build: () => void): boolean => {
+            const sides: { name: 'left' | 'right' | 'back'; length: number }[] = [{ name: 'back', length: W }, { name: 'left', length: depth }, { name: 'right', length: depth }];
+            for (const side of sides) {
+                for (let t = 0.5, k = 0; k < 12; k++, t += (k % 2 ? 1 : -1) * k * 0.04) {
+                    // (from the middle outwards)
+                    const c = side.name === 'back' ? -left + W * t : depth * t;
+                    const a0 = c - w / 2 - 0.15, a1 = c + w / 2 + 0.15;
+                    const low = side.name === 'back' ? -left : 1.2, high = side.name === 'back' ? right : depth;
+                    if (a0 < low + 0.1 || a1 > high - 0.1) continue;
+                    if (reserved[side.name].some(([r0, r1]) => a1 > r0 && a0 < r1)) continue;
+                    reserved[side.name].push([a0, a1]);
+                    if (side.name === 'back') place(c, depth - 0.02, 180, w, 0.1, build, false);
+                    else if (side.name === 'left') place(-left + 0.02, c, 90, w, 0.1, build, false);
+                    else place(right - 0.02, c, -90, w, 0.1, build, false);
+                    return true;
+                }
+            }
+            return false;
+        };
+        const framed: { x: number; y: number; z: number; deg: number; w: number; h: number; picture: string }[] = [];
+        if (shows(look, 'trophies')) {
+            const cups: RGB[] = [];
+            for (const want of [1, 2, 3]) for (const r of Object.values(career.races)) if (r.place === want) cups.push(want === 1 ? GOLD : want === 2 ? SILVER : BRONZE);
+            onWall(1.3, () => trophyShelf(cups));
+        }
+        if (shows(look, 'photos')) {
+            const pictures = photoThumbs().slice(0, 6);
+            const width = pictures.length >= 3 ? 1.7 : pictures.length * 0.54 + 0.2;
+            if (pictures.length) onWall(width, () => {
+                // (where the frames are, in the room: for the pictures, added after)
+                const m = b.transform!;
+                for (const [i, f] of photoFrames(pictures.length).entries()) {
+                    const at = m.transformPoint(new pc.Vec3(f.x, f.y, 0.028));
+                    const ahead = m.transformVector(new pc.Vec3(0, 0, 1));
+                    framed.push({ x: at.x, y: at.y, z: at.z, deg: Math.atan2(ahead.x, ahead.z) * 180 / Math.PI, w: f.w, h: f.h, picture: pictures[i].picture });
+                }
+            });
+        }
+        if (shows(look, 'skis')) onWall(0.95, () => skiWall(hexToRgb(settings.outfit.skis)));
+        if (shows(look, 'tree')) onFloor(1.1, 1.1, () => christmasTree(height));
+        if (shows(look, 'telescope')) onFloor(0.7, 0.8, () => telescope());
+        if (shows(look, 'plants')) { onFloor(0.4, 0.4, () => plant(true)); onFloor(0.35, 0.35, () => plant(false)); }
+        if (shows(look, 'lanterns')) { onFloor(0.25, 0.25, () => lantern()); onFloor(0.25, 0.25, () => lantern()); }
+
         if (lightsAt.length === 0) lightsAt.push({ x: (right - left) / 2, z: depth / 2, y: height - 0.7 });
         for (const l of lightsAt.slice(0, restaurant ? 8 : 4)) place(l.x, l.z, 0, 0.1, 0.1, () => pendant(l.y), false);
 
@@ -641,12 +847,12 @@ export class HomeInterior {
                 const z0 = Math.max(0, z), z1 = Math.min(depth, z + length);
                 z += length;
                 if (z1 - z0 < 0.05) continue;
-                rect(b, [x, 0, z0], [x1 - x - 0.004, 0, 0], [0, 0, z1 - z0 - 0.004], [0, 1, 0], vary(OAK, 0.06));
+                rect(b, [x, 0, z0], [x1 - x - 0.004, 0, 0], [0, 0, z1 - z0 - 0.004], [0, 1, 0], vary(FLOOR, 0.06));
             }
         }
-        rect(b, [-left, -0.002, 0], [W, 0, 0], [0, 0, depth], [0, 1, 0], shade(OAK, 0.55));   // (the gaps between boards)
+        rect(b, [-left, -0.002, 0], [W, 0, 0], [0, 0, depth], [0, 1, 0], shade(FLOOR, 0.55));   // (the gaps between boards)
         for (let z = 0, i = 0; z < depth - 0.01; z += 0.16, i++) {
-            rect(b, [-left, height, z], [W, 0, 0], [0, 0, Math.min(0.155, depth - z)], [0, -1, 0], vary(PINE, 0.07));
+            rect(b, [-left, height, z], [W, 0, 0], [0, 0, Math.min(0.155, depth - z)], [0, -1, 0], vary(WALL, 0.07));
         }
         for (let z = 1.2; z < depth - 0.4; z += 1.7) block(-left, height - 0.2, z - 0.08, right, height, z + 0.08, BEAM);
 
@@ -695,7 +901,7 @@ export class HomeInterior {
                 gaps = gaps.sort((p, q) => p[0] - q[0]);
                 for (const [g0, g1] of gaps) { if (g0 > y) spans.push([y, g0]); y = Math.max(y, g1); }
                 if (y < height) spans.push([y, height]);
-                const tone = vary(PINE, 0.07);
+                const tone = vary(WALL, 0.07);
                 for (const [y0, y1] of spans) {
                     rect(b, at(s0, y0), [wall.tx * (s1 - s0), 0, wall.tz * (s1 - s0)], [0, y1 - y0, 0], [nx, 0, nz],
                         (_r, c) => (c === 0 ? shade(tone, 0.8) : tone));
@@ -757,6 +963,31 @@ export class HomeInterior {
         entity.setEulerAngles(0, Math.atan2(fx, fz) * 180 / Math.PI, 0);
         app.root.addChild(entity);
 
+        // your photos in their frames (each its own picture, loaded from the photo book)
+        const photos: { material: pc.StandardMaterial; texture: pc.Texture; gone: boolean }[] = [];
+        for (const f of framed) {
+            // (pictures are stored top row first: flipped the way the plane expects)
+            const texture = new pc.Texture(app.graphicsDevice, { width: 4, height: 4, format: pc.PIXELFORMAT_RGBA8, mipmaps: true, name: 'Home photo', flipY: true });
+            const material = new pc.StandardMaterial();
+            material.diffuseMap = texture;
+            material.gloss = 0.5;
+            material.update();
+            const image = new Image();
+            const entry = { material, texture, gone: false };
+            image.onload = () => { if (!entry.gone) texture.setSource(image); };
+            image.src = f.picture;
+            const pivot = new pc.Entity('Home photo');
+            pivot.setLocalPosition(f.x, f.y, f.z);
+            pivot.setLocalEulerAngles(0, f.deg, 0);
+            const plane = new pc.Entity();
+            plane.addComponent('render', { type: 'plane', material, castShadows: false });
+            plane.setLocalEulerAngles(90, 0, 0);
+            plane.setLocalScale(f.w, 1, f.h);
+            pivot.addChild(plane);
+            entity.addChild(pivot);
+            photos.push(entry);
+        }
+
         // warm lamps (and the fire)
         const lights: pc.Entity[] = [];
         const toWorld = (x: number, z: number) => ({ x: ox + rx * x + fx * z, z: oz + rz * x + fz * z });
@@ -794,7 +1025,7 @@ export class HomeInterior {
         this.room = {
             site, entity, lights, fire: fireEntity, fireLight,
             ox, oz, floor, rx, rz, fx, fz, left, right, depth, height,
-            solids: solidsHere, bed: bedSpot, wasOnFoot: player.onFoot
+            solids: solidsHere, bed: bedSpot, wasOnFoot: keep ? keep.wasOnFoot : player.onFoot, photos
         };
 
         // your building's own walls out of the way (see HOME_CUT_CHUNK):
@@ -811,6 +1042,11 @@ export class HomeInterior {
             setHomeCut([c.x, c.z, rx, rz], [(x1 - x0) / 2 + 0.4, (z1 - z0) / 2 + 0.4, floor - 0.15, floor + height + 0.35]);
         }
 
+        if (keep) {
+            // (built again round you: you stay where you were)
+            Object.assign(player, { x: keep.x, z: keep.z, y: floor, heading: keep.heading, speed: 0, walkSpeed: 0 });
+            return;
+        }
         // you: just inside the door, facing in, on foot, skis put away
         const start = toWorld(0, 0.9);
         Object.assign(player, {
@@ -936,15 +1172,29 @@ export class HomeInterior {
         this.hint.style.display = text ? 'block' : 'none';
     }
 
-    // Out of the door (or just tidying up after being taken elsewhere)
-    private close(outside: boolean) {
-        const r = this.room;
-        if (!r) return;
+    private teardown(r: Room) {
         r.entity.destroy();
         for (const l of r.lights) l.destroy();
         r.fire?.destroy();
         r.fireLight?.destroy();
+        for (const p of r.photos) { p.gone = true; p.material.destroy(); p.texture.destroy(); }
         this.room = null;
+    }
+
+    // Its look changed (homeStyle.ts): built again round you
+    private refresh(propertyId: string) {
+        const r = this.room;
+        if (!r || r.site.property.id !== propertyId) return;
+        const keep = { x: player.x, z: player.z, heading: player.heading, wasOnFoot: r.wasOnFoot };
+        this.teardown(r);
+        this.build(r.site, keep);
+    }
+
+    // Out of the door (or just tidying up after being taken elsewhere)
+    private close(outside: boolean) {
+        const r = this.room;
+        if (!r) return;
+        this.teardown(r);
         setHomeCut([0, 0, 1, 0], [0, 0, 0, 0]);
         setIndoorWalk(null);
         setIndoorView(null);

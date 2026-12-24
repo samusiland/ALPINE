@@ -83,6 +83,7 @@ export interface CareerSave {
     challenges?: { speed: Record<string, number>; jump: Record<string, number> };
     rating?: Record<string, { value: number; xp: number }>;      // your attributes (see skierRating.ts)
     photos?: Record<string, string>;                           // the photo book: subject → date taken (photoBook.ts)
+    homes?: Record<string, import('./homeStyle').HomeLook>;     // how each home is done up (see homeStyle.ts)
     spins?: number;                                            // reward spins waiting (see rewardSpins.ts)
     daily?: { date: string; progress: Record<string, number>; done: string[]; metresAtStart: number; bonus: boolean };   // today's challenges (see dailyChallenges.ts)   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
