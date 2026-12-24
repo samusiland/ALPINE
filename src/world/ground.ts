@@ -44,6 +44,8 @@ export interface Ground {
     slopeAlong(x: number, z: number, dirX: number, dirZ: number): number;
     // 0 = groomed piste, 1 = deep untouched snow
     offPisteAmount(x: number, z: number): number;
+    // Optional: how much of a mogul field it is here, 0..1 (resort/moguls.ts)
+    mogulAt?(x: number, z: number): number;
     // The piste at a point (null = off piste)
     pisteAt(x: number, z: number): PisteInfo | null;
     // Where a run (and a restart, R) begins (onFoot: skis off, e.g. at
@@ -73,6 +75,7 @@ export let slopeAlong: Ground['slopeAlong'] = notLoaded;
 export let drawnLift: (x: number, z: number) => number = () => 0;
 export let rockAt: (x: number, z: number) => number = () => 0;
 export let offPisteAmount: Ground['offPisteAmount'] = notLoaded;
+export let mogulAt: (x: number, z: number) => number = () => 0;
 export let pisteAt: Ground['pisteAt'] = notLoaded;
 export let groundStart: Ground['start'] = notLoaded;
 export let clampPosition: Ground['clampPosition'] = notLoaded;
@@ -102,6 +105,7 @@ export function setGround(ground: Ground) {
     drawnLift = ground.drawnLift ?? (() => 0);
     rockAt = ground.rockAt ?? (() => 0);
     offPisteAmount = ground.offPisteAmount;
+    mogulAt = ground.mogulAt ?? (() => 0);
     pisteAt = ground.pisteAt;
     groundStart = ground.start;
     clampPosition = ground.clampPosition;

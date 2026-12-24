@@ -44,6 +44,7 @@ uniform vec4 groomArea;
 uniform float pisteWear;        // how skied-off the pistes are today, 0..1 (snowConditions.ts)
 float tWear;            // how skied-off the piste is here, 0..1
 float tScrape;          // ...scraped hard and shiny where everyone turns
+float tMogul;           // on a mogul run, 0..1 (vertex red, less = more; resort terrain only)
 vec2 tWearSlope;        // the ski tracks' bumps: the height's slope along world x and z
 
 // The ski tracks cut into a skied-off piste, as a height (0 untouched,
@@ -154,7 +155,8 @@ void getAlbedo() {
     // on the steeper parts. Behind tonight's snowcats it's fresh again
     vec2 gUv = (vPositionW.xz - groomArea.xy) * groomArea.zw;
     float freshLane = (gUv.x > 0.0 && gUv.y > 0.0 && gUv.x < 1.0 && gUv.y < 1.0) ? texture2D(groomMap, gUv).r : 0.0;
-    tWear = pisteWear * (1.0 - freshLane) * vVertexColor.a;
+    tMogul = macroStrength > 0.5 ? 1.0 - vVertexColor.r : 0.0;
+    tWear = max(pisteWear * (1.0 - freshLane), tMogul) * vVertexColor.a;
     tWearSlope = vec2(0.0);
     tScrape = 0.0;
     if (tWear > 0.002) {
@@ -181,7 +183,7 @@ void getAlbedo() {
         groomed *= 1.0 - 0.025 * min(groove, 1.0);
         groomed = mix(groomed, vec3(0.78, 0.83, 0.9), tScrape * 0.55);
     }
-    tCorduroy *= 1.0 - 0.9 * tWear;
+    tCorduroy *= (1.0 - 0.9 * tWear) * (1.0 - tMogul);
     vec3 snow = mix(powder, groomed, vVertexColor.a);
     // Close up, the snow's grain: the same pattern, small (the main one
     // repeats every 8 m, far too big to show anything at your feet)
@@ -415,6 +417,17 @@ void getAO() {
 }
 `;
 
+// The ambient occlusion: the mountain's own (getAO above) times the
+// screen-space one (postEffects.ts). On a mogul run the screen-space one
+// reads every trough as a sharp crease and draws jagged dark streaks in
+// them, so there mostly only the mountain's own counts
+const AO_DIFFUSE = `
+void occludeDiffuse(float ao) {
+    float screen = clamp(ao / max(dAo, 0.001), 0.0, 1.0);
+    dDiffuseLight *= dAo * mix(screen, 1.0, tMogul * 0.85);
+}
+`;
+
 // The sun is blocked by the mountains (terrainLight.ts, kept in the macro
 // rock map's alpha). This
 // replaces the sun's brightness on a surface ("Lambert": brighter the
@@ -475,6 +488,7 @@ export function createTerrainMaterial(macro: MacroMaps, rock: RockTextures, macr
     chunks.set('diffusePS', ALBEDO);
     chunks.set('normalMapPS', NORMAL);
     chunks.set('aoPS', AO);
+    chunks.set('aoDiffuseOccPS', AO_DIFFUSE);
     chunks.set('glossPS', GLOSS);
     chunks.set('ambientPS', SKY_LIGHT);
     chunks.set('lightDiffuseLambertPS', macro.sun ? MOVING_SUN : SUN);

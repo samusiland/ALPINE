@@ -1,6 +1,6 @@
 import { clockMinutes, clockTotal, sunDirection } from './dayClock';
 import { weatherAt, freshSnow, snowSinceGrooming } from './weatherCycle';
-import { surfaceHeight, offPisteAmount, pisteAt } from './world/ground';
+import { surfaceHeight, offPisteAmount, pisteAt, mogulAt } from './world/ground';
 import { SimplexNoise } from './world/noise';
 import type { Weather } from './settings';
 
@@ -167,7 +167,9 @@ function work(x: number, z: number, now: number): SnowHere {
     // how skied-off it is: the lifts have been running for a while
     // (behind a snowcat this evening: fresh again)
     const groomed = groomedHere(x, z);
-    const skiing = pisteWear(minuteOfDay) * (1 - groomed);
+    // (moguls are never fresh: skied all day, never groomed)
+    const moguls = mogulAt(x, z);
+    const skiing = Math.max(pisteWear(minuteOfDay) * (1 - groomed), moguls);
     const corduroy = 1 - skiing;
     // scraped to ice where everyone turns: steep, cold, here and there
     const scraped = skiing * smooth(16, 30, steep) * smooth(0.45, 0.75, patch) * smooth(0.35, 0, soft);
@@ -181,6 +183,7 @@ function work(x: number, z: number, now: number): SnowHere {
 
     let kind: SnowKind, label: string;
     if (layer > 0.3) { kind = 'newSnow'; label = 'NEW SNOW ON THE PISTE'; }
+    else if (moguls > 0.4) { kind = 'hardpack'; label = 'MOGULS'; }
     else if (ice > 0.45) { kind = 'ice'; label = frozen > scraped ? 'ICY · FROZEN OVERNIGHT' : 'ICY PATCHES'; }
     else if (wet > 0.35) { kind = 'slush'; label = 'SLUSH'; }
     else if (spring > 0.4) { kind = 'spring'; label = 'SPRING SNOW'; }

@@ -6,6 +6,7 @@ import { SimplexNoise } from '../world/noise';
 import { setGround } from '../world/ground';
 import type { PisteInfo } from '../world/ground';
 import type { Difficulty } from '../world/maps';
+import { MogulField, MOGUL_RUNS } from './moguls.ts';
 
 // --------------------------------------------------
 // THE GROUND OF A REAL RESORT
@@ -15,6 +16,7 @@ import type { Difficulty } from '../world/maps';
 //   - pistes are groomed: their snow is smoothed out, like the piste
 //     machines do every night
 //   - off the pistes the snow has small natural bumps and drifts
+//   - the real mogul runs have moguls (moguls.ts)
 // Pistes are OpenStreetMap lines (with a typical width) or outlines.
 // --------------------------------------------------
 
@@ -126,6 +128,8 @@ export class ResortGround {
     private readonly noise = new SimplexNoise(2026);
     // where snow lies in the Matterhorn's gullies (grid points, 0..1)
     private faceSnowGrid: { c0: number; r0: number; w: number; rows: number; data: Float32Array } | null = null;
+    // the mogul runs (moguls.ts)
+    readonly moguls: MogulField[] = [];
 
     constructor(resort: LoadedResort) {
         this.resort = resort;
@@ -166,6 +170,30 @@ export class ResortGround {
         this.groom();
         this.measureCentres();
         this.prepareLakes();
+        for (const shape of this.shapes) {
+            if (!shape.piste.area && MOGUL_RUNS.includes(shape.piste.name)) {
+                this.moguls.push(new MogulField(shape.points, shape.half, (x, z) => this.landHeight(x, z)));
+            }
+        }
+    }
+
+    // The moguls' height here (and in lastMogulAmount how much of a
+    // mogul field it is, 0..1)
+    private lastMogulAmount = 0;
+    private mogulHeight(x: number, z: number): number {
+        this.lastMogulAmount = 0;
+        for (const field of this.moguls) {
+            const h = field.height(x, z);
+            if (field.lastAmount > 0) { this.lastMogulAmount = field.lastAmount; return h; }
+        }
+        return 0;
+    }
+
+    // How much of a mogul field it is here, 0..1
+    mogulAmount(x: number, z: number): number {
+        if (!this.moguls.length) return 0;
+        this.mogulHeight(x, z);
+        return this.lastMogulAmount;
     }
 
     // ---------- FROZEN LAKES ----------
@@ -1046,7 +1074,8 @@ export class ResortGround {
     // How groomed or packed the snow is (the groomers' map, and the sled runs)
     private packed(x: number, z: number): number {
         const groomed = this.groomedAmount(x, z);
-        return groomed >= 1 ? 1 : Math.max(groomed, this.sledPacked(x, z));
+        // (moguls: skied hard, packed)
+        return groomed >= 1 ? 1 : Math.max(groomed, this.sledPacked(x, z), this.mogulAmount(x, z));
     }
 
     // The sled run's surface here, from the nearest piece of its line
@@ -1151,6 +1180,8 @@ export class ResortGround {
     // smooth surfaceHeight(): skiing over flat facets would feel like
     // tiny steps. This is only for drawing people on top of the snow.)
     drawnHeight(x: number, z: number): number {
+        // (on the moguls the squares nearby are fine enough to show them)
+        if (this.moguls.length && this.mogulAmount(x, z) > 0) return this.snowHeight(x, z);
         const g = this.terrain;
         const fx = (x - g.minX) / DRAWN_SPACING, fz = (z - g.minZ) / DRAWN_SPACING;
         const i = Math.floor(fx), j = Math.floor(fz);
@@ -1225,9 +1256,12 @@ export class ResortGround {
         return this.decks.length ? Math.max(snow, this.deckTop(x, z)) : snow;
     }
 
-    // The snow alone (the drawn terrain)
-    snowHeight(x: number, z: number): number {
-        const base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0) + (this.extraHeight ? this.extraHeight(x, z) : 0);
+    // The snow alone (the drawn terrain). (`moguls`: how much of the
+    // moguls to include: the far terrain squares, too coarse to show them,
+    // leave them out)
+    snowHeight(x: number, z: number, moguls = 1): number {
+        let base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0) + (this.extraHeight ? this.extraHeight(x, z) : 0);
+        if (this.moguls.length && moguls > 0) base += this.mogulHeight(x, z) * moguls;
         // (no drifts on a frozen lake: the wind sweeps it flat)
         const powder = (1 - this.packed(x, z)) * (1 - this.lakeAmount(x, z));
         if (powder <= 0) return base;
@@ -1344,6 +1378,7 @@ export class ResortGround {
                 this.surfaceHeight(x + dirX * 0.5, z + dirZ * 0.5) - this.surfaceHeight(x - dirX * 0.5, z - dirZ * 0.5),
             // (a frozen lake's snow is wind-packed hard: it skis like a piste)
             offPisteAmount: (x, z) => (1 - this.packed(x, z)) * (1 - this.lakeAmount(x, z)),
+            mogulAt: (x, z) => this.mogulAmount(x, z),
             pisteAt: (x, z) => {
                 const hit = this.pisteHit(x, z);
                 return hit && hit.coverage > 0.5 ? hit.shape.info : null;

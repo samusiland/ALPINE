@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
 import { player, CRASH_DURATION, SKIS_OFF_SWAP, SKIS_ON_SWAP } from './player';
-import { slopeAlong, headingFromFallLine, drawnLift, offPisteAmount } from './world/ground';
+import { slopeAlong, headingFromFallLine, drawnLift, offPisteAmount, mogulAt } from './world/ground';
 import { MeshBuilder } from './meshBuilder';
 import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
 import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
@@ -768,6 +768,7 @@ let grabAmount = 0;
 let upperTwist = 0;          // shoulders turned to face down the hill
 let headTurn = 0;            // head looks into the turn
 let bodyDrop = 0;            // legs absorbing bumps (metres)
+let hipLine = NaN;           // (on moguls: the smoothed height the hips follow)
 let lastGroundSpeed = 0;
 let idleTime = 0;
 let flyRoll = 0;             // swinging out under a banked wing
@@ -1015,8 +1016,14 @@ export function updateSkierModel(
     const groundSpeed = Number.isFinite(player.groundVerticalSpeed) ? player.groundVerticalSpeed : 0;
     const groundAcceleration = dt > 0 ? (groundSpeed - lastGroundSpeed) / dt : 0;
     lastGroundSpeed = groundSpeed;
-    const dropTarget = onSnow ? Math.max(-0.03, Math.min(0.07, groundAcceleration * 0.006)) : 0;
-    bodyDrop = approach(bodyDrop, dropTarget, 8, dt);
+    let dropTarget = onSnow ? Math.max(-0.03, Math.min(0.07, groundAcceleration * 0.006)) : 0;
+    // On moguls the legs do the work: the hips glide along a smoother
+    // line than the snow, so the knees bend over each crest and stretch
+    // into each trough
+    const moguls = onSnow ? mogulAt(player.x, player.z) : 0;
+    hipLine = Number.isFinite(hipLine) && Math.abs(player.y - hipLine) < 2 ? approach(hipLine, player.y, 5, dt) : player.y;
+    if (moguls > 0) dropTarget += (Math.max(-0.14, Math.min(0.34, player.y - hipLine)) - dropTarget) * Math.min(1, moguls * 1.5);
+    bodyDrop = approach(bodyDrop, dropTarget, moguls > 0 ? 18 : 8, dt);
     if (!Number.isFinite(bodyDrop)) bodyDrop = 0;
 
     // ---------- LEGS ----------

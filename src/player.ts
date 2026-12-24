@@ -11,7 +11,8 @@ import {
     headingFromFallLine,
     fallLineHeading,
     rockAt,
-    noSnowAt
+    noSnowAt,
+    mogulAt
 } from './world/ground';
 import type { GroundFeature } from './world/ground';
 import { findTreeCollision, pushOut, type TreeTrunk } from './world/obstacles';
@@ -85,6 +86,12 @@ const LATE_POP = 0.15;            // releasing this soon after leaving a kicker 
 const MAX_CLIMB = 1.2;           // steepest the snow can rise under the skis (rise per metre, ~50°)
 const TAKEOFF_THRESHOLD = 0.002;  // metres the ground must fall away (per step) to leave it
 const POWDER_ABSORB = 0.02;       // ...deep soft snow swallows small rolls: you stay in it
+// Moguls (resort/moguls.ts): every bump that pushes you up costs speed
+// (your legs soak it up), and too hard a push at once throws you off
+const MOGUL_DRAG = 0.12;          // m/s of speed lost per m/s the snow pushes you up
+const MOGUL_REACH = 0.03;         // metres a step the legs reach down into a trough before you fly
+const MOGUL_BUCK = 16;            // m/s of push within about 0.15 s that throws you off
+let mogulPush = 0;
 const MAX_HEADING = 90;           // degrees left/right of straight downhill
 const SPIN_RATE = 360;            // degrees per second while spinning in the air
 const SPIN_WINDUP = 0.3;          // seconds in the air before reaching full spin speed
@@ -1124,7 +1131,9 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // Where would we be if we just kept going in a straight line?
         const predictedY = player.y + player.groundVerticalSpeed * dt - 0.5 * GRAVITY * dt * dt;
 
-        const takeoff = TAKEOFF_THRESHOLD + POWDER_ABSORB * offPisteAmount(player.x, player.z);
+        // (deep snow swallows small rolls; on moguls the legs stretch
+        // down into each trough, keeping the skis on the snow)
+        const takeoff = TAKEOFF_THRESHOLD + POWDER_ABSORB * offPisteAmount(player.x, player.z) + MOGUL_REACH * mogulAt(player.x, player.z);
         if (predictedY > groundY + takeoff && player.speed > 3) {
             // The snow dropped away faster than gravity can pull us down:
             // we are flying! (This is what happens at the lip of a jump.)
@@ -1140,7 +1149,27 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             // must not count as the ground rising at 50 m/s (it would
             // throw you into the air at that speed)
             const limit = player.speed * MAX_CLIMB + 2;
-            player.groundVerticalSpeed = clamp((groundY - player.y) / dt, -limit, limit);
+            const rising = clamp((groundY - player.y) / dt, -limit, limit);
+            // (on moguls: each bump's face pushes you up and slows you;
+            // hit them too fast and one throws you off)
+            const moguls = player.onFoot ? 0 : mogulAt(player.x, player.z);
+            if (moguls > 0.05 && dt > 0) {
+                const push = Math.max(0, rising - player.groundVerticalSpeed) * moguls;
+                player.speed = Math.max(0, player.speed - push * MOGUL_DRAG);
+                mogulPush = mogulPush * Math.exp(-dt / 0.15) + push;
+                if (mogulPush > MOGUL_BUCK && player.crashTimer <= 0) {
+                    showTrick('BUCKED OFF BY A MOGUL!');
+                    player.crashTimer = CRASH_DURATION;
+                    player.speed *= 0.35;
+                    player.airRotation = 0;
+                    player.flipRotation = 0;
+                    player.landedRotation = 0;
+                    mogulPush = 0;
+                }
+            } else {
+                mogulPush = 0;
+            }
+            player.groundVerticalSpeed = rising;
             player.y = groundY;
         }
     } else {

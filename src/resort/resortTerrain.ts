@@ -18,6 +18,8 @@ import type { RockTextures } from './rockTexture.ts';
 //     (half the size, twice the detail), and so on...
 //   - ...down to 80 m squares with a point every 2.5 m right
 //     around the skier
+//   - (on a mogul run two steps further, to 20 m squares with a point
+//     every 62 cm: moguls are only ~5 m apart, see moguls.ts)
 //
 // Every square has 33 x 33 points, so near or far each costs the same.
 // Squares are (re)built as the camera moves, a few per frame. Where a
@@ -153,7 +155,7 @@ export class ResortTerrain {
 
     private visit(node: TerrainNode, camera: pc.Vec3) {
         node.lastUsed = this.frame;
-        const wantsDetail = node.size > LEAF_SIZE && this.distance(node, camera) < node.size * SPLIT_DISTANCE;
+        const wantsDetail = node.size > this.leafSize(node) && this.distance(node, camera) < node.size * SPLIT_DISTANCE;
         if (wantsDetail) {
             if (!node.children) {
                 const half = node.size / 2;
@@ -176,6 +178,14 @@ export class ResortTerrain {
         else if (!node.queued) { node.queued = true; this.queue.push(node); }
     }
 
+    // The smallest a square gets here (smaller on the moguls)
+    private leafSize(node: TerrainNode): number {
+        for (const f of this.ground.moguls) {
+            if (node.x0 < f.maxX && node.x0 + node.size > f.minX && node.z0 < f.maxZ && node.z0 + node.size > f.minZ) return LEAF_SIZE / 4;
+        }
+        return LEAF_SIZE;
+    }
+
     private unbuild(node: TerrainNode) {
         if (node.children) for (const child of node.children) this.unbuild(child);
         node.children = null;
@@ -195,8 +205,11 @@ export class ResortTerrain {
         const spacing = node.size / (n - 1);
         // Small bumps only where points are close enough to show them
         const detailed = spacing <= 5;
+        // (moguls only where the points are close enough to draw them
+        // round; a little of them on the 2.5 m squares, none further out)
+        const moguls = spacing <= 0.7 ? 1 : spacing <= 1.3 ? 0.8 : spacing <= 2.6 ? 0.4 : 0;
         const heightAt = detailed
-            ? (x: number, z: number) => ground.snowHeight(x, z)
+            ? (x: number, z: number) => ground.snowHeight(x, z, moguls)
             : (x: number, z: number) => ground.landHeight(x, z) + ground.builtAt(x, z);
 
         // Heights with a ring of extra points around (for the lighting)
@@ -249,6 +262,9 @@ export class ResortTerrain {
                 } else {
                     groomed = ground.groomedAmount(x, z);
                 }
+                // (a mogul field: skied-off packed snow, marked in red: see terrainMaterial.ts)
+                const mogul = spacing <= 10 ? ground.mogulAmount(x, z) : 0;
+                groomed = Math.max(groomed, mogul);
                 uv0[v * 2] = x / 8; uv0[v * 2 + 1] = z / 8;
                 uv1[v * 2] = u1; uv1[v * 2 + 1] = w1;
 
@@ -263,10 +279,10 @@ export class ResortTerrain {
                 const vx = tx === 1 ? 0 : -tz, vz = tx === 1 ? 1 : tx;
                 tangents[v * 4 + 3] = bx * vx + bz * vz >= 0 ? 1 : -1;
 
-                // (rock comes from the macro rock map; green: less = snow
+                // (rock comes from the macro rock map; red: less = moguls; green: less = snow
                 // streaks in the gullies of a high rock face)
                 // (blue: less = a frozen lake's ice, see terrainMaterial.ts)
-                colors[v * 4] = 255;
+                colors[v * 4] = Math.round(255 * (1 - mogul));
                 colors[v * 4 + 2] = Math.round(255 * (1 - ground.lakeIce(x, z)));
                 colors[v * 4 + 1] = Math.round(255 * (1 - ground.faceSnow(x, z)));
                 colors[v * 4 + 3] = Math.round(groomed * 255);
@@ -328,7 +344,10 @@ export class ResortTerrain {
             // reach (~400 m). (Bigger squares casting too cost hundreds
             // of draws a frame for nothing; the mountains' own big
             // shadows are drawn separately, see sunShadows.ts)
-            castShadows: spacing <= DRAWN_SPACING,
+            // (but not the mogul runs: the sun's shadow map is far too
+            // coarse for metre-high bumps, they'd shade themselves in
+            // jagged streaks; their shape still shades them)
+            castShadows: spacing <= DRAWN_SPACING && this.leafSize(node) === LEAF_SIZE,
             receiveShadows: true
         });
         entity.enabled = false;
