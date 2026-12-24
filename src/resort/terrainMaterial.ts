@@ -48,6 +48,43 @@ float lakeNoise(vec2 p) {
     return mix(mix(lakeHash(i), lakeHash(i + vec2(1.0, 0.0)), u.x), mix(lakeHash(i + vec2(0.0, 1.0)), lakeHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 vec3 tBlend;            // how much each of the three rock projections counts
+float tGlint;           // an ice crystal here, turned just right to flash in the sun (0..1)
+vec2 tGlintTilt;        // ...which way it's turned
+
+// The sparkle: snow is a heap of tiny ice crystals, and a few of them
+// always face just the right way to mirror the sun. Crystals a few
+// centimetres apart close by, bigger cells further off (each a pixel or
+// so), fading out where even those would be too small to see
+// (no sin() of a big number: GPUs lose all its precision, and the cells
+// here are numbered in the hundred thousands)
+float glintHash(vec2 p) {
+    vec3 p3 = fract(vec3(mod(p, 4096.0).xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+void snowGlints() {
+    tGlint = 0.0;
+    tGlintTilt = vec2(0.0);
+    vec2 p = vPositionW.xz;
+    float nearFade = 1.0 - smoothstep(30.0, 45.0, tDistance);
+    float farFade = smoothstep(30.0, 45.0, tDistance) * (1.0 - smoothstep(80.0, 120.0, tDistance));
+    if (nearFade > 0.0) {
+        vec2 cell = floor(p / 0.03);
+        float h = glintHash(cell);
+        if (h > 0.97) {
+            tGlint = nearFade;
+            tGlintTilt = vec2(glintHash(cell + 7.1), glintHash(cell + 3.3)) - 0.5;
+        }
+    }
+    if (farFade > 0.0) {
+        vec2 cell = floor(p / 0.07 + 0.5);
+        float h = glintHash(cell + 19.7);
+        if (h > 0.98) {
+            tGlint = max(tGlint, farFade);
+            tGlintTilt = vec2(glintHash(cell + 1.9), glintHash(cell + 5.3)) - 0.5;
+        }
+    }
+}
 
 // Rock is laid on from three sides ("triplanar"), so cliffs don't
 // show a texture stretched down them
@@ -65,6 +102,7 @@ void getAlbedo() {
     vec3 n = normalize(vNormalW);
     tBlend = pow(abs(n), vec3(4.0));
     tBlend /= dot(tBlend, vec3(1.0));
+    snowGlints();
 
     vec3 groomed = {STD_DIFFUSE_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, {STD_TEXTURE_BIAS})).{STD_DIFFUSE_TEXTURE_CHANNEL};
     vec3 powder = {STD_DIFFUSEDETAIL_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSEDETAIL_TEXTURE_NAME}, {STD_DIFFUSEDETAIL_TEXTURE_UV}, {STD_TEXTURE_BIAS})).{STD_DIFFUSEDETAIL_TEXTURE_CHANNEL};
@@ -172,6 +210,7 @@ void getAlbedo() {
     rockColor = mix(rockColor, snow * 0.88, clamp(band + gully * (1.0 - band), 0.0, 1.0) * steepRock * 0.85);
 
     dAlbedo = material_diffuse.rgb * mix(snow, rockColor, tRock);
+    tGlint *= (1.0 - tRock) * (1.0 - tIce);
 
     // Snow on a forest floor lies in the trees' shade (close by, the
     // trees cast real shadows; further than those reach, it's darkened)
@@ -241,6 +280,9 @@ void getNormal() {
     rockN = normalize(mix(rockN, base, smoothstep(250.0, 1400.0, tDistance)));
 
     dNormalW = normalize(mix(snowN, rockN, tRock));
+    // (a crystal: turned a little its own way, so the sparkles spread
+    // round the sun's reflection instead of all flashing at once)
+    if (tGlint > 0.0) dNormalW = normalize(dNormalW + dTBN * vec3(tGlintTilt * 0.7, 0.0));
 }
 `;
 
@@ -253,7 +295,38 @@ void getGlossiness() {
     dGlossiness = max(dGlossiness, glint * (1.0 - smoothstep(5.0, 30.0, tDistance)));
     // (bare ice: glossy, it reflects the sky)
     dGlossiness = mix(dGlossiness, 0.9, tIce);
-    dGlossiness = mix(dGlossiness, 0.12, tRock) + 0.0000001;
+    dGlossiness = mix(dGlossiness, 0.12, tRock);
+    // (a crystal: a tiny mirror)
+    dGlossiness = mix(dGlossiness, 0.95, tGlint) + 0.0000001;
+}
+
+`;
+
+// The light from the sky, on snow: in the shade, snow isn't lit by the
+// deep blue sky alone but also by all the bright snow round it, so its
+// shade is a soft blue-grey, not a saturated blue (and in the sun the
+// sky light doesn't tint it blue either)
+const SKY_LIGHT = `
+#if LIT_AMBIENT_SOURCE == ENVALATLAS
+    #include "envAtlasPS"
+    #ifndef ENV_ATLAS
+    #define ENV_ATLAS
+        uniform sampler2D {LIT_ENV_ATLAS};
+    #endif
+#endif
+void addAmbient(vec3 worldNormal) {
+    #if LIT_AMBIENT_SOURCE == ENVALATLAS
+        vec3 dir = normalize(cubeMapRotate(worldNormal) * vec3(-1.0, 1.0, 1.0));
+        vec2 uv = mapUv(toSphericalUv(dir), vec4(128.0, 256.0 + 128.0, 64.0, 32.0) / atlasSize);
+        vec3 sky = {ambientDecode}(texture2D({LIT_ENV_ATLAS}, uv));
+        // (the light bounced off the snow round about: as bright, but white)
+        float level = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+        vec3 bounced = mix(vec3(level), sky, 0.55) * 1.08;
+        dDiffuseLight += processEnvironment(mix(sky, bounced, 1.0 - tRock * 0.6));
+    #endif
+    #if LIT_AMBIENT_SOURCE == CONSTANT
+        dDiffuseLight += light_globalAmbient;
+    #endif
 }
 `;
 
@@ -326,6 +399,7 @@ export function createTerrainMaterial(macro: MacroMaps, rock: RockTextures, macr
     chunks.set('normalMapPS', NORMAL);
     chunks.set('aoPS', AO);
     chunks.set('glossPS', GLOSS);
+    chunks.set('ambientPS', SKY_LIGHT);
     chunks.set('lightDiffuseLambertPS', macro.sun ? MOVING_SUN : SUN);
     if (macro.sun) {
         material.setParameter('sunShadowMap', macro.sun.texture);

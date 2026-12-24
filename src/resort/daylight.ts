@@ -137,7 +137,10 @@ export class Daylight {
         // how much of the day is left in the light (the last of it, below
         // the horizon, only on the summits: the mountains' shadows decide)
         const sunUp = smoothstep(-2.2, 8, e) * (0.7 + 0.3 * smoothstep(5, 30, e));
-        const warm = 1 - smoothstep(3, 22, e);              // low sun: golden
+        // low sun: golden. (Only really low: in December the sun over
+        // Zermatt is never more than about 20° up, and in the clean air
+        // up here it's nearly white by 16°)
+        const warm = 1 - smoothstep(1.5, 16, e);
         const day = smoothstep(-11, 5, e);                   // the sky's brightness (a long twilight)
         this.night = 1 - smoothstep(-12, -1, e);
         lighting.night = this.night;
