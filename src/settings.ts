@@ -15,6 +15,12 @@ export interface Outfit {
     poles: string;
 }
 
+// Your helicopter's paint (see resort/helicopter.ts)
+export interface HeliPaint {
+    body: string;       // colours as '#rrggbb'
+    stripe: string;
+}
+
 export type ShadowQuality = 'low' | 'medium' | 'high';
 
 export type Weather = 'clear' | 'cloudy' | 'snowing' | 'blizzard';
@@ -25,6 +31,7 @@ export type RaceDifficulty = 'easy' | 'normal' | 'hard' | 'pro' | 'legend';
 export interface Settings {
     map: string;              // which map to play (see world/maps.ts)
     outfit: Outfit;
+    heli: HeliPaint;
     weather: Weather;
     maxSpeedKmh: number;
     cameraDistance: number;   // 1 = normal, 0.7 = close, 1.5 = far
@@ -51,6 +58,7 @@ const DEFAULT_SETTINGS: Settings = {
         gloves: '#141414',
         poles: '#8a8f96'
     },
+    heli: { body: '#eceef0', stripe: '#162a5c' },
     weather: 'clear',
     maxSpeedKmh: 140,
     cameraDistance: 1,
@@ -72,6 +80,7 @@ function loadSettings(): Settings {
 
         if (saved) {
             Object.assign(settings.outfit, saved.outfit);
+            Object.assign(settings.heli, saved.heli);
             settings.map = saved.map ?? settings.map;
             settings.weather = saved.weather ?? settings.weather;
             settings.maxSpeedKmh = saved.maxSpeedKmh ?? settings.maxSpeedKmh;

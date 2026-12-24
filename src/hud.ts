@@ -188,7 +188,7 @@ const CLIMB_CONTROLS: Control[] = [
 const ALWAYS: Control[] = [
     ['M', 'PISTE MAP'],
     ['J', 'JOBS'],
-    ['H', 'HELI-SKIING'],
+    ['H', 'YOUR HELICOPTER'],
     ['P', 'PHOTO MODE'],
     ['L', 'REPLAY (THE LAST 40 SECONDS)'],
     ['R', 'RESTART RUN'],
@@ -269,7 +269,7 @@ const RIDE_NAMES: Record<RideKind, string> = {
     taxi: 'IN A TAXI',
     heli: 'IN THE HELICOPTER',
     pilot: 'FLYING THE HELICOPTER',
-    rental: 'YOUR RENTED HELICOPTER'
+    rental: 'YOUR HELICOPTER'
 };
 
 const controlsDisplay = document.querySelector<HTMLDivElement>('#controls')!;

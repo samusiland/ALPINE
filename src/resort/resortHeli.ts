@@ -6,8 +6,8 @@ import { showHint, showTrick, setRideControls } from '../hud';
 import { skier, stowSkis } from '../skier';
 import { snapCamera } from '../camera';
 import { spreadWingsuit } from '../wingsuitFlight';
-import { career, earn, formatChf, spend } from '../career';
-import { registerHeli, heliPrice, RENT_ID, RENT_PER_MINUTE, RENT_PRICE, type HeliRow } from '../heli';
+import { career, earn } from '../career';
+import { registerHeli, RENT_ID, type HeliRow } from '../heli';
 import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
 import { setHeliSound } from '../audio';
 import { cameraEntity } from '../engine';
@@ -16,7 +16,7 @@ import { noSnowAt } from '../world/ground';
 import { app } from '../engine';
 import { MeshBuilder } from '../meshBuilder';
 import { toLocal } from './geo.ts';
-import { createHelicopter, createHelipad, spinRotors, ROTOR_RADIUS, type Helicopter } from './helicopter.ts';
+import { createHelicopter, createHelipad, repaintHelicopter, spinRotors, ROTOR_RADIUS, type Helicopter } from './helicopter.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 
@@ -44,14 +44,6 @@ const GIVE_UP = 180;                // seconds it waits for you
 const WALKED_OFF = 300;             // metres from the pickup: cancelled
 const HURRY = 3;
 const SPIN_UP = 0.5;                // share of full rotor speed per second (2 s: the engine is kept warm)
-
-// Drops: where they may be
-const DROP_LOWEST = 2900, DROP_HIGHEST = 3950;
-const DROP_STEP = 150;              // metres between the spots tried
-const DROP_APART = 1800;            // metres between two drops
-const DROPS = 6;
-const AWAY_FROM_PISTES = 400;       // metres from any piste
-const LEAST_VERTICAL = 650;
 
 // You at the controls (see pilot())
 const PILOT_FORWARD = 15;           // m/s² with W
@@ -97,7 +89,6 @@ export class ResortHeli {
     private lastSpeed = 0;
     private pickup: { x: number; z: number; y: number } | null = null;
     private drop: Drop | null = null;
-    private price = 0;
     private waited = 0;
     private run: { name: string; top: number; vertical: number } | null = null;
     private hint = '';
@@ -116,7 +107,6 @@ export class ResortHeli {
     // renting it: flying wherever you like, paying by the minute
     private rental = false;
     private rentTime = 0;           // seconds in the air
-    private rentPaid = 0;           // CHF paid so far
     private broke = false;          // out of money: flying back
 
     constructor(ground: ResortGround, macro: MacroMaps, keepsClear: (x: number, z: number) => boolean) {
@@ -127,24 +117,11 @@ export class ResortHeli {
         this.position.set(this.pad.x, this.pad.y, this.pad.z);
         createHelipad(macro, this.pad.x, this.pad.z, this.pad.heading, (x, z) => ground.drawnHeight(x, z));
         this.heading = this.pad.heading;
-        this.findDrops();
+        // (it's your own helicopter: no ready-made drops, you fly it
+        // wherever you like)
         this.place();
         this.pin = createPin();
-        // a ring on the snow at each drop, to land in
-        for (const d of this.drops) {
-            const b = new MeshBuilder();
-            const ring: [number, number, number][] = [];
-            for (let k = 0; k <= 48; k++) {
-                const a = k / 48 * Math.PI * 2;
-                const x = d.x + Math.cos(a) * 14, z = d.z + Math.sin(a) * 14;
-                ring.push([x, ground.drawnHeight(x, z) + 0.15, z]);
-            }
-            b.addTube(ring, 0.35, 6, [255, 120, 20]);
-            const entity = new pc.Entity(`ring ${d.id}`);
-            entity.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), (this.pin.findByName('Pin head') as pc.Entity).render!.meshInstances[0].material!)], castShadows: false });
-            this.pin.addChild(entity);
-        }
-        registerHeli({ rows: () => this.rows(), book: id => this.book(id) });
+        registerHeli({ rows: () => this.rows(), book: id => this.book(id), repaint: () => repaintHelicopter(this.heli) });
         window.addEventListener('keydown', event => {
             if (event.key.toLowerCase() === 'h' && !event.repeat && !isMenuOpen()) this.call = true;
         });
@@ -192,86 +169,6 @@ export class ResortHeli {
         return { x, z, y: this.ground.surfaceHeight(x, z), heading: 200 };
     }
 
-    // ---------- THE DROPS ----------
-    // High spots, level enough to land on, far from the pistes, with a
-    // long run below them: followed straight down the fall line, it
-    // mustn't go over cliffs, and must end in a valley or on a piste.
-    private findDrops() {
-        const g = this.ground, resort = g.resort;
-        const t = resort.terrain;
-        // squares of 200 m near a piste
-        const near = new Set<number>();
-        const key = (x: number, z: number) => Math.floor(x / 200) * 100000 + Math.floor(z / 200);
-        const reach = Math.ceil(AWAY_FROM_PISTES / 200);
-        for (const piste of resort.pistes) {
-            for (let i = 0; i < piste.points.length; i++) {
-                const [ax, az] = piste.points[i], [bx, bz] = piste.points[Math.min(piste.points.length - 1, i + 1)];
-                const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 100));
-                for (let s = 0; s <= steps; s++) {
-                    const px = ax + (bx - ax) * s / steps, pz = az + (bz - az) * s / steps;
-                    for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) near.add(key(px + dx * 200, pz + dz * 200));
-                }
-            }
-        }
-        const onPiste = (x: number, z: number) => near.has(key(x, z));
-        const height = (x: number, z: number) => g.baseHeight(x, z);
-
-        const found: Drop[] = [];
-        const margin = 800;
-        const maxX = t.minX + (t.columns - 1) * t.spacing - margin, maxZ = t.minZ + (t.rows - 1) * t.spacing - margin;
-        for (let z = t.minZ + margin; z < maxZ; z += DROP_STEP) {
-            for (let x = t.minX + margin; x < maxX; x += DROP_STEP) {
-                const y = height(x, z);
-                if (y < DROP_LOWEST || y > DROP_HIGHEST || onPiste(x, z)) continue;
-                // level enough to land on
-                const tilt = Math.hypot(height(x + 12, z) - height(x - 12, z), height(x, z + 12) - height(x, z - 12)) / 24;
-                if (tilt > 0.3) continue;
-                const run = this.followDown(x, z, height, (px, pz) => near.has(key(px, pz)));
-                if (!run || run.vertical < LEAST_VERTICAL) continue;
-                found.push({ id: '', name: '', x, z, y, heading: run.heading, vertical: Math.round(run.vertical / 10) * 10 });
-            }
-        }
-        // the longest runs first, well apart
-        found.sort((a, b) => b.vertical - a.vertical);
-        const peaks = resort.peaks ?? [];
-        for (const drop of found) {
-            if (this.drops.length >= DROPS) break;
-            if (this.drops.some(d => Math.hypot(d.x - drop.x, d.z - drop.z) < DROP_APART)) continue;
-            // named after the nearest peak
-            let name = '', best = 3000;
-            for (const peak of peaks) {
-                const d = Math.hypot(peak.point[0] - drop.x, peak.point[1] - drop.z);
-                if (d < best && !this.drops.some(o => o.name.endsWith(peak.name.split(/\s+[-\/]\s+/)[0]))) { best = d; name = peak.name; }
-            }
-            // (map names can be long: "Breithorn Occidentale / Westgipfel")
-            name = name.split(/\s+[-\/]\s+/)[0];
-            drop.name = name ? `Below the ${name}` : `Remote col at ${Math.round(drop.y / 10) * 10} m`;
-            drop.id = `drop ${this.drops.length}`;
-            this.drops.push(drop);
-        }
-    }
-
-    // Straight down the fall line from a spot: how far it drops before
-    // the slope flattens out (or reaches a piste), or null if it goes
-    // over a cliff on the way
-    private followDown(x: number, z: number, height: (x: number, z: number) => number, piste: (x: number, z: number) => boolean) {
-        const top = height(x, z);
-        let heading = 0, steep = 0, flat = 0, rocky = 0;
-        for (let step = 0; step < 220; step++) {
-            const gx = height(x + 10, z) - height(x - 10, z), gz = height(x, z + 10) - height(x, z - 10);
-            const g = Math.hypot(gx, gz) / 20;
-            if (step === 0) heading = Math.atan2(-gx, -gz) * 180 / Math.PI;
-            if (g > 0.95) { if (++steep > 1) return null; } else steep = 0;       // a cliff
-            if (this.ground.rockAt(x, z) > 0.75) { if (++rocky > 3) return null; } else rocky = 0;
-            if (g < 0.1) { if (++flat > 3) break; } else flat = 0;
-            if (step > 8 && piste(x, z)) break;                                   // down to a piste
-            const l = Math.hypot(gx, gz) || 1;
-            x -= gx / l * 25;
-            z -= gz / l * 25;
-        }
-        return { vertical: top - height(x, z), heading };
-    }
-
     // ---------- THE PAGE ----------
 
     private free(): boolean {
@@ -285,10 +182,9 @@ export class ResortHeli {
 
     private rows(): { rows: HeliRow[]; problem: string } {
         if (!this.callable()) return { rows: [], problem: 'The helicopter is already flying for you.' };
-        if (!this.drops.length) return { rows: [], problem: 'There are no heli drops on this mountain.' };
         const rows = this.drops.map(d => {
             const flight = Math.hypot(this.pad.x - player.x, this.pad.z - player.z) + Math.hypot(d.x - player.x, d.z - player.z);
-            return { id: d.id, name: d.name, height: Math.round(d.y), vertical: d.vertical, flight, price: heliPrice(d.vertical, flight) };
+            return { id: d.id, name: d.name, height: Math.round(d.y), vertical: d.vertical, flight, price: 0 };
         });
         return { rows, problem: '' };
     }
@@ -297,8 +193,6 @@ export class ResortHeli {
         const rent = id === RENT_ID;
         const drop = rent ? null : this.drops.find(d => d.id === id);
         if ((!drop && !rent) || !this.callable()) return 'That is not possible now.';
-        const price = rent ? RENT_PRICE : this.rows().rows.find(r => r.id === id)!.price;
-        if (career.chf < price) return `${rent ? 'Renting it' : 'This drop'} costs ${formatChf(price)}: you have ${formatChf(career.chf)}.`;
         // where it lands for you: the heliport if you're there, else
         // the nearest open, level spot
         const atPad = Math.hypot(player.x - this.pad.x, player.z - this.pad.z) < 120;
@@ -306,7 +200,6 @@ export class ResortHeli {
         if (!pickup) return 'There is nowhere open and level enough to land near you. Go to open ground, or take a taxi to the heliport.';
         this.pickup = pickup;
         this.drop = drop ?? null;
-        this.price = price;
         this.rental = rent;
         this.waited = 0;
         if (this.phase !== 'parked') {
@@ -385,8 +278,8 @@ export class ResortHeli {
                 if (this.waited > GIVE_UP) { this.cancel('YOUR HELICOPTER COULD NOT WAIT ANY LONGER'); break; }
                 const d = Math.hypot(player.x - this.position.x, player.z - this.position.z);
                 if (d < DOOR && this.free()) {
-                    if (this.rental) this.setHint(`YOUR RENTED HELICOPTER · ${formatChf(this.price)} + ${formatChf(RENT_PER_MINUTE)} A MINUTE · PRESS E TO GET IN · H TO CANCEL`);
-                    else this.setHint(`HELICOPTER TO ${this.drop!.name.toUpperCase()} · ${formatChf(this.price)} · PRESS E TO GET IN · H TO CANCEL`);
+                    if (this.rental) this.setHint(`YOUR HELICOPTER · PRESS E TO GET IN · H TO SEND IT HOME`);
+                    else this.setHint(`HELICOPTER TO ${this.drop!.name.toUpperCase()} · PRESS E TO GET IN · H TO CANCEL`);
                     if (board) this.getIn();
                 } else if (this.free()) {
                     // (no need to walk over: E gets you in from here)
@@ -434,7 +327,7 @@ export class ResortHeli {
                 this.sit();
                 const left = f.along[f.along.length - 1] - f.distance;
                 if (this.spin < 0.98) this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
-                else if (this.rental) this.setHint(`${this.broke ? 'OUT OF MONEY: ' : ''}AUTOPILOT BACK TO THE HELIPORT · ${(left / 1000).toFixed(1)} KM · ${this.meter()}${this.broke ? '' : ' · G TO FLY IT YOURSELF'}`);
+                else if (this.rental) this.setHint(`AUTOPILOT BACK TO THE HELIPORT · ${(left / 1000).toFixed(1)} KM · ${this.meter()}${this.broke ? '' : ' · G TO FLY IT YOURSELF'}`);
                 else this.setHint(`AUTOPILOT TO ${this.drop!.name.toUpperCase()} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP · G TO FLY IT YOURSELF`);
                 if (landed) this.getOut(!this.rental);
                 break;
@@ -633,23 +526,13 @@ export class ResortHeli {
     // The meter: time in the air and what it has cost so far
     private meter(): string {
         const t = Math.floor(this.rentTime);
-        return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} · ${formatChf(this.price + this.rentPaid)}`;
+        return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} IN THE AIR`;
     }
 
-    // Every minute in the air is paid as it starts (after the first,
-    // which the rental price covers). Out of money: the pilot flies it home.
+    // Time in the air (your own helicopter: nothing to pay)
     private payRent(dt: number) {
-        if (this.spin < 0.98 || this.broke) return;
-        const before = Math.floor(this.rentTime / 60);
+        if (this.spin < 0.98) return;
         this.rentTime += dt;
-        if (Math.floor(this.rentTime / 60) === before) return;
-        if (spend(RENT_PER_MINUTE)) {
-            this.rentPaid += RENT_PER_MINUTE;
-            showTrick(`ANOTHER MINUTE · ${formatChf(RENT_PER_MINUTE)}`, 1.5);
-        } else {
-            this.broke = true;
-            showTrick('OUT OF MONEY · THE PILOT IS TAKING YOU BACK', 3);
-        }
     }
 
     // The autopilot back to the heliport, landing it there
@@ -809,10 +692,6 @@ export class ResortHeli {
     // ---------- YOU ----------
 
     private getIn() {
-        if (!spend(this.price)) {
-            this.cancel(`YOU CAN'T PAY THE ${formatChf(this.price)}`);
-            return;
-        }
         const drop = this.drop;
         this.flight = null;
         this.phase = 'piloting';
@@ -829,13 +708,11 @@ export class ResortHeli {
         stowSkis(true);
         if (this.rental) {
             this.rentTime = 0;
-            this.rentPaid = 0;
             this.broke = false;
             setRideControls('rental');
         } else {
             setRideControls('pilot', `FLYING TO ${drop!.name}`);
         }
-        showTrick(`PAID ${formatChf(this.price)}`, 2);
         this.sit();
     }
 

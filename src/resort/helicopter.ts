@@ -1,6 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
+import { settings } from '../settings';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import { rotorWash } from '../effects/snowSpray';
@@ -31,9 +32,23 @@ import { rotorWash } from '../effects/snowSpray';
 // ground between the skids. Its left is +x.
 // --------------------------------------------------
 
-const WHITE: RGB = [236, 238, 240];
-const BELLY: RGB = [204, 208, 212];
-const STRIPE: RGB = [22, 42, 92];
+// The paint: yours to choose (settings.heli, the H page), set before
+// the cabin is built (see paintFromSettings)
+let WHITE: RGB = [236, 238, 240];
+let BELLY: RGB = [204, 208, 212];
+let STRIPE: RGB = [22, 42, 92];
+
+function hexRgb(hex: string): RGB {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function paintFromSettings() {
+    WHITE = hexRgb(settings.heli.body);
+    // (the belly a shade darker than the body)
+    BELLY = WHITE.map(c => Math.round(c * 0.86)) as RGB;
+    STRIPE = hexRgb(settings.heli.stripe);
+}
 const INSIDE: RGB = [26, 28, 32];       // (seen through the glass)
 const FRAME: RGB = [38, 40, 44];
 const DARK: RGB = [44, 46, 50];
@@ -49,6 +64,7 @@ const MAST_Z = -0.25;
 export interface Helicopter {
     root: pc.Entity;
     body: pc.Entity;            // (tilted when it speeds up and slows down)
+    shell: pc.Entity;           // the painted cabin, tail and skids (repaintHelicopter)
     rotor: pc.Entity;
     tailRotor: pc.Entity;
     disc: pc.Entity;            // the blur of the blades at full speed
@@ -339,11 +355,12 @@ export function createHelicopter(macro: MacroMaps): Helicopter {
     const root = new pc.Entity('Helicopter');
     const body = new pc.Entity('Helicopter body');
     root.addChild(body);
-    const shell = new MeshBuilder(), glassShape = new MeshBuilder();
-    cabin(shell, glassShape);
-    tail(shell);
-    skids(shell);
-    make('Helicopter cabin', shell, paint, body);
+    paintFromSettings();
+    const shellShape = new MeshBuilder(), glassShape = new MeshBuilder();
+    cabin(shellShape, glassShape);
+    tail(shellShape);
+    skids(shellShape);
+    const shell = make('Helicopter cabin', shellShape, paint, body);
     make('Helicopter glass', glassShape, glassMaterial, body, false);
 
     const rotorShape = new MeshBuilder();
@@ -394,13 +411,26 @@ export function createHelicopter(macro: MacroMaps): Helicopter {
 
 
     app.root.addChild(root);
-    return { root, body, rotor, tailRotor, disc, discMaterial, beacon };
+    return { root, body, shell, rotor, tailRotor, disc, discMaterial, beacon };
 }
 
 // Turns the blades: `spin` 0 = stopped .. 1 = full speed (at full speed
 // the blades turn faster than the screen can show, so they are drawn
 // turning slower, with the blur disc over them). The beacons flash while
 // it runs; near the ground (`groundBelow` metres) the rotor blows up snow.
+// New paint (settings.heli changed): the cabin built again in its colours
+export function repaintHelicopter(heli: Helicopter) {
+    paintFromSettings();
+    const shellShape = new MeshBuilder();
+    cabin(shellShape, new MeshBuilder());
+    tail(shellShape);
+    skids(shellShape);
+    const instance = heli.shell.render!.meshInstances[0];
+    const old = instance.mesh;
+    instance.mesh = shellShape.toMesh(app.graphicsDevice);
+    old?.destroy();
+}
+
 export function spinRotors(heli: Helicopter, spin: number, dt: number, state: { angle: number; tail: number; time?: number }, groundBelow = Infinity) {
     state.angle = (state.angle + spin * 1300 * dt) % 360;
     state.tail = (state.tail + spin * 2900 * dt) % 360;

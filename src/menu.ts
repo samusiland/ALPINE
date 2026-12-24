@@ -7,7 +7,7 @@ import { flag } from './nations';
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { bookTaxi, taxiPageHtml } from './taxi';
-import { bookHeli, heliPageHtml } from './heli';
+import { bookHeli, heliPageHtml, paintHeli } from './heli';
 import { buyKit } from './avalanche';
 import { orderDish, restaurantPageHtml, restaurantsSummaryHtml } from './restaurants';
 import { jobsPageHtml, quitJob, takeJob } from './jobs';
@@ -666,6 +666,12 @@ export function initMenu(onRestart: () => void) {
         if (action === 'order') showPage(menu, 'restaurant', orderDish(target.closest<HTMLElement>('[data-dish]')?.dataset.dish ?? ''));
         if (action === 'kit-shop') showPage(menu, 'shop', buyKit());
         if (action === 'kit-heli') showPage(menu, 'heli', buyKit());
+        if (action === 'heli-paint') {
+            const swatch = target.closest<HTMLElement>('[data-part]');
+            if (swatch) paintHeli(swatch.dataset.part as 'body' | 'stripe', swatch.dataset.color ?? '');
+            saveSettings();
+            showPage(menu, 'heli');
+        }
         if (action === 'heli-go') {
             const message = bookHeli(target.closest<HTMLElement>('[data-heli]')?.dataset.heli ?? '');
             if (message) showPage(menu, 'heli', message);
