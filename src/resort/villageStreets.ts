@@ -5,7 +5,7 @@ import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { findTreeCollision } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
-import { createPavingTexture, createRoadTexture, createStreetTexture } from './villageTextures.ts';
+import { createBankNormalMap, createPavingTexture, createRoadTextures, createStreetTexture, ROAD_REPEAT } from './villageTextures.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -136,7 +136,8 @@ function glowMaterial(color: pc.Color, strength: number): pc.StandardMaterial {
 
 const LAMP_METAL: RGB = [28, 30, 30];
 const BANK_SNOW: RGB = [250, 252, 255];
-const TRODDEN: RGB = [176, 170, 164];
+const BANK_FOOT: RGB = [214, 212, 210];     // (the foot of a bank by the road: splashed grey)
+const TRODDEN: RGB = [212, 208, 204];
 
 export class VillageStreets {
     readonly index: StreetIndex;
@@ -151,9 +152,12 @@ export class VillageStreets {
         if (!streets.length) return;
 
         // footpaths: trodden snow
+        const streetTextures = createStreetTexture();
         const street = new pc.StandardMaterial();
-        street.diffuseMap = createStreetTexture();
+        street.diffuseMap = streetTextures.color;
         street.diffuseVertexColor = true;
+        street.normalMap = streetTextures.normal;
+        street.bumpiness = 1;
         street.useMetalness = true;
         street.metalness = 0;
         street.gloss = 0.35;
@@ -163,7 +167,6 @@ export class VillageStreets {
         applyMountainLight(street, macro);
         street.update();
 
-        // the streets: damp asphalt (a little shiny)
         // the squares: granite setts
         const paving = new pc.StandardMaterial();
         paving.diffuseMap = createPavingTexture();
@@ -175,12 +178,18 @@ export class VillageStreets {
         paving.slopeDepthBias = -2;
         applyMountainLight(paving, macro);
         paving.update();
+        // the streets: packed snow, worn through to wet asphalt in the ruts
+        const roadTextures = createRoadTextures();
         const asphalt = new pc.StandardMaterial();
-        asphalt.diffuseMap = createRoadTexture();
+        asphalt.diffuseMap = roadTextures.color;
         asphalt.diffuseVertexColor = true;
+        asphalt.normalMap = roadTextures.normal;
+        asphalt.bumpiness = 1;
         asphalt.useMetalness = true;
         asphalt.metalness = 0;
-        asphalt.gloss = 0.55;
+        asphalt.glossMap = roadTextures.gloss;
+        asphalt.glossMapChannel = 'r';
+        asphalt.gloss = 0.75;
         asphalt.depthBias = -2;
         asphalt.slopeDepthBias = -2;
         applyMountainLight(asphalt, macro);
@@ -188,6 +197,8 @@ export class VillageStreets {
         // kerbs and snow banks: just colours
         const banks = new pc.StandardMaterial();
         banks.diffuseVertexColor = true;
+        banks.normalMap = createBankNormalMap();
+        banks.bumpiness = 1.7;
         banks.useMetalness = true;
         banks.metalness = 0;
         banks.gloss = 0.25;
@@ -229,12 +240,12 @@ export class VillageStreets {
         // street's road (no snow wall across a junction). A street that
         // just carries on (the map splits streets into pieces) doesn't count.
         const isMain = (st: Street) => MAIN_KINDS.has(st.kind) && st.width >= 3.5;
-        const mainIndex = new StreetIndex(streets.filter(isMain));
         // (0 = inside another road: buried, 1 = clear of any)
         const openness = (x: number, z: number, self: Street, dx: number, dz: number) => {
             // (on a square: no snow bank across it)
             if (this.squareAt(x, z, 1.5)) return 0;
-            const hit = mainIndex.nearest(x, z, 12, (st, ox, oz) => st !== self && Math.abs(ox * dx + oz * dz) < 0.9);
+            // (a footpath joining leaves a gap in the bank too)
+            const hit = this.index.nearest(x, z, 12, (st, ox, oz) => st !== self && st.width >= 1.5 && Math.abs(ox * dx + oz * dz) < 0.9);
             if (!hit) return 1;
             const t = Math.max(0, Math.min(1, (hit.distance - hit.street.width / 2 - 0.1) / 1.4));
             return t * t * (3 - 2 * t);
@@ -303,15 +314,21 @@ export class VillageStreets {
                     return [x, height(x, z) + 0.09 + rank, z];
                 }, {
                     color: () => [255, 255, 255],
-                    uv: (r, c) => [c / across, paved[r].d / 8],
+                    uv: (r, c) => [c / across, paved[r].d / ROAD_REPEAT],
                     facing: [0, 1, 0]
                 });
                 // granite kerbs, then the ploughed snow piled behind them
                 const KERB: RGB = [150, 150, 146];
                 const edge: [number, number, RGB][] = [
                     [road, 0.06, KERB], [road + 0.02, 0.18, KERB], [hw + 0.08, 0.18, KERB],
-                    [hw + 0.12, 0.22, BANK_SNOW], [hw + 0.45, 0.38, BANK_SNOW], [hw + 0.85, 0.3, BANK_SNOW], [hw + 1.3, 0, BANK_SNOW]
+                    [hw + 0.12, 0.22, BANK_FOOT], [hw + 0.45, 0.38, BANK_SNOW], [hw + 0.85, 0.3, BANK_SNOW], [hw + 1.3, 0, BANK_SNOW]
                 ];
+                // (heaped unevenly along the street: higher and wider here, lower there)
+                const seed = (streets.indexOf(s) * 7.31) % 6.28;
+                const heap = (d: number, sideSign: number) => {
+                    const t = d + sideSign * 37 + seed * 11;
+                    return 0.72 + 0.28 * Math.sin(t * 0.43 + seed) + 0.18 * Math.sin(t * 1.13 + seed * 2) + 0.1 * Math.sin(t * 2.7);
+                };
                 // (the banks fade out at a street's dead end)
                 const total = samples[samples.length - 1].d;
                 // (only at an end where no other street carries on: where
@@ -329,12 +346,20 @@ export class VillageStreets {
                         openness(p.x + p.rx * (hw + 0.6) * sideSign, p.z + p.rz * (hw + 0.6) * sideSign, s, p.rz, -p.rx)));
                     g.banks.addSurface(samples.length - 1, edge.length - 1, (r, c) => {
                         const p = samples[r];
-                        const [off, rawUp] = edge[c];
-                        const up = (c >= 3 ? rawUp * fade(p.d) : rawUp * (0.3 + 0.7 * fade(p.d))) * open[r];
+                        const [rawOff, rawUp] = edge[c];
+                        // (the snow, not the kerb, heaps up and spreads out unevenly)
+                        const k = c >= 4 ? heap(p.d, sideSign) : 1;
+                        const off = c >= 4 ? hw + 0.12 + (rawOff - hw - 0.12) * (0.75 + 0.35 * k) : rawOff;
+                        const up = (c >= 3 ? rawUp * k * fade(p.d) : rawUp * (0.3 + 0.7 * fade(p.d))) * open[r];
                         const x = p.x + p.rx * off * sideSign, z = p.z + p.rz * off * sideSign;
                         // (at a junction: sunk out of sight under the other road)
                         return [x, height(x, z) + up + 0.02 + rank - (1 - open[r]) * 0.12, z];
-                    }, { color: (_r, c) => edge[c][2], facing: [0, 1, 0] });
+                    }, {
+                        color: (_r, c) => edge[c][2],
+                        // (the bump picture: along the street, and up and over the bank)
+                        uv: (r, c) => [samples[r].d / 2, (edge[c][0] - hw + edge[c][1]) / 2 * sideSign],
+                        facing: [0, 1, 0]
+                    });
                 }
             }
             // footpaths: a trodden path through the snow, darker in the middle

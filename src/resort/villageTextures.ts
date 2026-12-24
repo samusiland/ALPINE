@@ -866,27 +866,102 @@ export function createSignAtlas(signs: { text: string; look: SignLook }[]): Sign
 
 // Packed snow on the streets: trodden, a little grey, with ruts, grit
 // and footprints (world-aligned, so where streets overlap they match)
-export function createStreetTexture(): pc.Texture {
+export function createStreetTexture(): StreetTextures {
+    const S = 512;                               // (3 m: about 6 mm per pixel)
     const random = seeded(5);
-    const size = 512;
-    const { c, ctx } = canvas(size, size);
-    ctx.fillStyle = rgb(206, 210, 216);
-    ctx.fillRect(0, 0, size, size);
-    for (let k = 0; k < 9000; k++) {
-        const v = random();
-        ctx.fillStyle = v < 0.45 ? `rgba(110, 105, 100, ${0.05 + random() * 0.08})` : v < 0.9 ? `rgba(255, 255, 255, ${0.15 + random() * 0.2})` : `rgba(70, 60, 50, ${0.2 + random() * 0.2})`;
-        const s = v < 0.9 ? 2 + random() * 6 : 1 + random() * 1.5;
-        ctx.fillRect(random() * size, random() * size, s, s);
+    const big = wrapNoise(S, S, 3, 3, 201), mid = wrapNoise(S, S, 10, 10, 202);
+    const fine = wrapNoise(S, S, 40, 40, 203), grain = wrapNoise(S, S, 160, 160, 204);
+    const height = new Float32Array(S * S);
+    for (let i = 0; i < height.length; i++) height[i] = mid[i] * 0.2 + fine[i] * 0.35 + grain[i] * 0.45;
+    // footprints, every way (paths run every way over the picture): a
+    // boot sole's dent with its heel, the tread lines in it, overlapping
+    const press = new Float32Array(S * S);
+    for (let k = 0; k < 140; k++) {
+        const cx = random() * S, cy = random() * S, a = random() * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a), depth = 0.5 + random() * 0.5;
+        for (let dy = -26; dy <= 26; dy++) for (let dx = -26; dx <= 26; dx++) {
+            // (along the foot: 30 cm = 50 px; across: 11 cm = 18 px)
+            const along = (dx * ca + dy * sa) / 25, across = (-dx * sa + dy * ca) / 9;
+            // (wider at the ball of the foot, a waist before the heel)
+            const width = along > 0 ? 1 : along < -0.55 ? 0.85 : 0.7;
+            const d = along * along + (across / width) ** 2;
+            if (d >= 1) continue;
+            const x = ((Math.round(cx + dx) % S) + S) % S, y = ((Math.round(cy + dy) % S) + S) % S;
+            const tread = 0.85 + 0.15 * Math.sign(Math.sin(along * 22));
+            const dent = Math.min(1, (1 - d) * 4) * depth * tread;
+            press[y * S + x] = Math.max(press[y * S + x], dent);
+        }
     }
-    // footprints: little dark ovals in every direction
-    for (let k = 0; k < 260; k++) {
-        const x = random() * size, y = random() * size, a = random() * Math.PI;
-        ctx.fillStyle = `rgba(120, 125, 135, ${0.12 + random() * 0.12})`;
-        ctx.beginPath();
-        ctx.ellipse(x, y, 6, 3, a, 0, Math.PI * 2);
-        ctx.fill();
+    const color = new Uint8ClampedArray(S * S * 4);
+    for (let i = 0; i < S * S; i++) {
+        height[i] -= press[i] * 0.5;
+        // packed snow: bright, a little grey where trodden most (big
+        // patches), a faint warm dirt, the dents a touch darker and icier
+        const trodden = big[i] * 0.6 + mid[i] * 0.4;
+        let v = 228 - trodden * 26 - press[i] * 14 + (grain[i] - 0.5) * 16;
+        let r = v, g = v + 1, b = v + 4;
+        const dirt = Math.max(0, trodden - 0.55) * 1.6;
+        r -= dirt * 18; g -= dirt * 24; b -= dirt * 34;
+        if (random() < 0.002) { r -= 60; g -= 75; b -= 90; }       // (grit)
+        color[i * 4] = r; color[i * 4 + 1] = g; color[i * 4 + 2] = b; color[i * 4 + 3] = 255;
     }
-    return toTexture(c, 'Street snow');
+    const normal = new Uint8ClampedArray(S * S * 4);
+    const STRENGTH = 2.5;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const l = height[y * S + (x - 1 + S) % S], r = height[y * S + (x + 1) % S];
+        const up = height[((y - 1 + S) % S) * S + x], dn = height[((y + 1) % S) * S + x];
+        let nx = (l - r) * STRENGTH, ny = (up - dn) * STRENGTH, nz = 1;
+        const len = Math.hypot(nx, ny, nz);
+        nx /= len; ny /= len; nz /= len;
+        const i = (y * S + x) * 4;
+        normal[i] = (nx * 0.5 + 0.5) * 255; normal[i + 1] = (ny * 0.5 + 0.5) * 255; normal[i + 2] = (nz * 0.5 + 0.5) * 255; normal[i + 3] = 255;
+    }
+    const picture = (pixels: Uint8ClampedArray, name: string) => {
+        const { c, ctx } = canvas(S, S);
+        ctx.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
+        return toTexture(c, name);
+    };
+    return { color: picture(color, 'Street snow'), normal: picture(normal, 'Street snow bumps') };
+}
+
+export interface StreetTextures { color: pc.Texture; normal: pc.Texture }
+
+// Ploughed snow piled along the streets: clumpy (lumps the plough broke
+// off and threw up), grainy between them. 2 m across, wrapping; a bump
+// map only (the colour comes from the street: whiter on top, greyer at
+// the foot by the road).
+export function createBankNormalMap(): pc.Texture {
+    const S = 256;
+    const random = seeded(77);
+    const mid = wrapNoise(S, S, 8, 8, 301), fine = wrapNoise(S, S, 32, 32, 302), grain = wrapNoise(S, S, 128, 128, 303);
+    const height = new Float32Array(S * S);
+    for (let i = 0; i < height.length; i++) height[i] = mid[i] * 0.35 + fine[i] * 0.3 + grain[i] * 0.35;
+    // clumps: rounded lumps of all sizes, the big ones fewer
+    for (let k = 0; k < 160; k++) {
+        const cx = random() * S, cy = random() * S, r = 4 + Math.pow(random(), 2.2) * 22, h = 0.25 + random() * 0.35;
+        const R = Math.ceil(r);
+        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+            const d = (dx * dx + dy * dy) / (r * r);
+            if (d >= 1) continue;
+            const x = ((Math.round(cx + dx) % S) + S) % S, y = ((Math.round(cy + dy) % S) + S) % S;
+            const bump = h * Math.sqrt(1 - d);
+            height[y * S + x] = Math.max(height[y * S + x], mid[y * S + x] * 0.35 + bump);
+        }
+    }
+    const normal = new Uint8ClampedArray(S * S * 4);
+    const STRENGTH = 3;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+        const l = height[y * S + (x - 1 + S) % S], r = height[y * S + (x + 1) % S];
+        const up = height[((y - 1 + S) % S) * S + x], dn = height[((y + 1) % S) * S + x];
+        let nx = (l - r) * STRENGTH, ny = (up - dn) * STRENGTH, nz = 1;
+        const len = Math.hypot(nx, ny, nz);
+        nx /= len; ny /= len; nz /= len;
+        const i = (y * S + x) * 4;
+        normal[i] = (nx * 0.5 + 0.5) * 255; normal[i + 1] = (ny * 0.5 + 0.5) * 255; normal[i + 2] = (nz * 0.5 + 0.5) * 255; normal[i + 3] = 255;
+    }
+    const { c, ctx } = canvas(S, S);
+    ctx.putImageData(new ImageData(normal as Uint8ClampedArray<ArrayBuffer>, S, S), 0, 0);
+    return toTexture(c, 'Snow bank bumps');
 }
 
 // Balcony railings: vertical larch boards with gaps between them and the
@@ -927,79 +1002,112 @@ export function createRailingTexture(): pc.Texture {
     return toTexture(c, 'Balcony railing');
 }
 
-// A road: across the picture = across the road (kerb to kerb), down it
-// = 8 m along the road. Dark damp asphalt, the tyre tracks of the
-// electric taxis worn darker, a crust of dirty snow along both edges and
-// a patchy strip of packed snow down the middle, grit, and now and then
-// a drain cover.
-export function createRoadTexture(): pc.Texture {
-    const random = seeded(12);
-    const w = 512, h = 1024;
-    const { c, ctx } = canvas(w, h);
-    // asphalt
-    ctx.fillStyle = rgb(112, 113, 116);
-    ctx.fillRect(0, 0, w, h);
-    for (let k = 0; k < 26000; k++) {
-        const v = random();
-        ctx.fillStyle = v < 0.5 ? `rgba(40, 40, 44, ${0.25 + random() * 0.3})` : `rgba(170, 170, 170, ${0.12 + random() * 0.2})`;
-        ctx.fillRect(random() * w, random() * h, 1 + random() * 2, 1 + random() * 2);
-    }
-    // damp patches (darker, shinier-looking)
-    for (let k = 0; k < 14; k++) {
-        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-        g.addColorStop(0, 'rgba(30, 32, 36, 0.35)');
-        g.addColorStop(1, 'rgba(30, 32, 36, 0)');
-        ctx.save();
-        ctx.translate(random() * w, random() * h);
-        ctx.scale(40 + random() * 90, 60 + random() * 160);
-        ctx.fillStyle = g;
-        ctx.fillRect(-1, -1, 2, 2);
-        ctx.restore();
-    }
-    // tyre tracks: two worn darker lanes each way
-    for (const x of [0.22, 0.38, 0.62, 0.78]) {
-        const grad = ctx.createLinearGradient(w * (x - 0.06), 0, w * (x + 0.06), 0);
-        grad.addColorStop(0, 'rgba(25, 26, 30, 0)');
-        grad.addColorStop(0.5, 'rgba(25, 26, 30, 0.3)');
-        grad.addColorStop(1, 'rgba(25, 26, 30, 0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(w * (x - 0.06), 0, w * 0.12, h);
-    }
-    // packed snow: a ragged crust along both edges, a broken strip in the middle
-    const crust = (x0: number, x1: number, density: number) => {
-        for (let k = 0; k < 900 * density; k++) {
-            const x = x0 + (x1 - x0) * Math.pow(random(), 1.6);
-            const y = random() * h;
-            const tone = 205 + random() * 40;
-            ctx.fillStyle = `rgba(${tone}, ${tone + 2}, ${tone + 6}, ${0.55 + random() * 0.4})`;
-            ctx.beginPath();
-            ctx.ellipse(x, y, 3 + random() * 9, 4 + random() * 16, 0, 0, Math.PI * 2);
-            ctx.fill();
+// A road in a car-free village in winter: across the picture = across
+// the road (kerb to kerb), down it = ROAD_REPEAT metres along it. Packed,
+// slightly dirty snow, worn into two ruts by the electric taxis, the wet
+// dark asphalt showing through the ruts here and there with brown slush
+// round it, looser whiter snow along the kerbs and grit scattered over it.
+// Painted pixel by pixel from smooth noise (no shapes stamped on), with
+// its own bumps (normal map) and shine (wet patches shine, snow doesn't).
+export const ROAD_REPEAT = 32;
+
+export interface RoadTextures { color: pc.Texture; normal: pc.Texture; gloss: pc.Texture }
+
+// Smooth noise that wraps on both edges: `cx` x `cy` blobs over w x h
+function wrapNoise(w: number, h: number, cx: number, cy: number, seed: number): Float32Array {
+    const random = seeded(seed);
+    const grid = new Float32Array(cx * cy).map(() => random());
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+        const gy = (y / h) * cy, y0 = Math.floor(gy), fy = gy - y0, sy = fy * fy * (3 - 2 * fy), y1 = (y0 + 1) % cy;
+        for (let x = 0; x < w; x++) {
+            const gx = (x / w) * cx, x0 = Math.floor(gx), fx = gx - x0, sx = fx * fx * (3 - 2 * fx), x1 = (x0 + 1) % cx;
+            const a = grid[y0 * cx + x0], b = grid[y0 * cx + x1], c = grid[y1 * cx + x0], d = grid[y1 * cx + x1];
+            out[y * w + x] = (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
         }
+    }
+    return out;
+}
+
+export function createRoadTextures(): RoadTextures {
+    const W = 256, H = 2048;                     // (about 2 cm per pixel across a 5 m road, 1.6 cm along)
+    const random = seeded(12);
+    // (fractal noise: big patches, medium blotches, fine grain)
+    const big = wrapNoise(W, H, 3, 12, 101), mid = wrapNoise(W, H, 12, 96, 102);
+    const fine = wrapNoise(W, H, 48, 384, 103), grain = wrapNoise(W, H, 128, 1024, 104);
+    const wander = wrapNoise(W, H, 1, 8, 105);   // (how the ruts weave a little)
+    const height = new Float32Array(W * H);
+    const color = new Uint8ClampedArray(W * H * 4), gloss = new Uint8ClampedArray(W * H * 4);
+    const smooth = (a: number, b: number, t: number) => { const x = Math.max(0, Math.min(1, (t - a) / (b - a))); return x * x * (3 - 2 * x); };
+    const mixc = (p: number[], q: number[], t: number) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+
+    const PACKED = [198, 197, 194], DIRTY = [168, 160, 150], CLEAN = [232, 235, 240];
+    const ASPHALT = [84, 84, 86], SLUSH = [128, 117, 104], RUT = [176, 174, 171];
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const i = y * W + x, u = x / W;
+            const n = big[i] * 0.5 + mid[i] * 0.3 + fine[i] * 0.2;
+            // the two ruts (where the wheels run), weaving a little
+            const shift = (wander[i] - 0.5) * 0.06;
+            const rut = Math.max(...[0.3, 0.7].map(c => 1 - smooth(0.035, 0.1, Math.abs(u - c - shift))));
+            // along the kerbs: loose, cleaner snow pushed aside
+            const edge = 1 - smooth(0.04, 0.16, Math.min(u, 1 - u));
+            // packed snow, dirtier where it's trodden (blotchy)
+            let c = mixc(PACKED, DIRTY, smooth(0.45, 0.8, mid[i] * 0.6 + big[i] * 0.4) * 0.7);
+            c = mixc(c, RUT, rut * 0.8);
+            // the asphalt showing through in the ruts (and a little elsewhere), slush round it
+            const bare = 0.85 * smooth(0.5, 0.64, n * (0.55 + rut * 0.6) + fine[i] * 0.08 - edge * 0.4);
+            const slush = smooth(0.44, 0.54, n * (0.55 + rut * 0.6) + fine[i] * 0.08 - edge * 0.4) - bare;
+            c = mixc(c, SLUSH, slush * 0.6);
+            c = mixc(c, ASPHALT, bare);
+            c = mixc(c, CLEAN, edge * (0.6 + 0.4 * fine[i]));
+            // fine grain everywhere, grit specks (brown) on the snow
+            const g = (grain[i] - 0.5) * 22;
+            let r = c[0] + g, gg = c[1] + g, b = c[2] + g;
+            if (random() < 0.005 * (1 - bare) * (1 - edge * 0.8)) {
+                const t = 0.2 + random() * 0.3;
+                r = r * (1 - t) + 105 * t; gg = gg * (1 - t) + 78 * t; b = b * (1 - t) + 55 * t;
+            }
+            color[i * 4] = r; color[i * 4 + 1] = gg; color[i * 4 + 2] = b; color[i * 4 + 3] = 255;
+            // bumps: lumpy snow, ruts pressed down, the asphalt flat and lowest, the kerb snow heaped
+            height[i] = (mid[i] * 0.15 + fine[i] * 0.4 + grain[i] * 0.45) * (1 - bare * 0.85) - rut * 0.2 - bare * 0.15 + edge * (0.15 + fine[i] * 0.3);
+            // shine: wet asphalt glossy, slush a bit, snow matte (compacted ruts a touch shinier)
+            const sh = 255 * Math.min(1, 0.22 + rut * 0.12 + slush * 0.25 + bare * 0.4 - edge * 0.1);
+            gloss[i * 4] = gloss[i * 4 + 1] = gloss[i * 4 + 2] = sh; gloss[i * 4 + 3] = 255;
+        }
+    }
+    // a few footprints across it (soft dents, mostly away from the ruts)
+    for (let k = 0; k < 90; k++) {
+        const cx = random() * W, cy = random() * H, a = random() * Math.PI;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        for (let dy = -10; dy <= 10; dy++) for (let dx = -10; dx <= 10; dx++) {
+            const px = Math.round(cx + dx), py = ((Math.round(cy + dy) % H) + H) % H;
+            if (px < 0 || px >= W) continue;
+            // (the picture is stretched: a pixel is ~2 cm across, ~1.6 cm along)
+            const lx = (dx * ca + dy * 0.8 * sa) / 6, ly = (-dx * sa + dy * 0.8 * ca) / 3;
+            const d = lx * lx + ly * ly;
+            if (d < 1) height[py * W + px] -= 0.12 * (1 - d);
+        }
+    }
+
+    // the normal map (wrapping round both edges)
+    const normal = new Uint8ClampedArray(W * H * 4);
+    const STRENGTH = 3.5;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const l = height[y * W + (x - 1 + W) % W], r = height[y * W + (x + 1) % W];
+        const up = height[((y - 1 + H) % H) * W + x], dn = height[((y + 1) % H) * W + x];
+        let nx = (l - r) * STRENGTH, ny = (up - dn) * STRENGTH * 0.8, nz = 1;
+        const len = Math.hypot(nx, ny, nz);
+        nx /= len; ny /= len; nz /= len;
+        const i = (y * W + x) * 4;
+        normal[i] = (nx * 0.5 + 0.5) * 255; normal[i + 1] = (ny * 0.5 + 0.5) * 255; normal[i + 2] = (nz * 0.5 + 0.5) * 255; normal[i + 3] = 255;
+    }
+    const picture = (pixels: Uint8ClampedArray, name: string) => {
+        const { c, ctx } = canvas(W, H);
+        ctx.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, W, H), 0, 0);
+        return toTexture(c, name);
     };
-    crust(0, w * 0.16, 1.4);
-    crust(w, w * 0.84, 1.4);
-    for (let k = 0; k < 500; k++) {
-        const y = random() * h;
-        if (Math.sin(y / h * Math.PI * 6) < -0.2) continue;       // (broken up along its length)
-        const tone = 190 + random() * 45;
-        ctx.fillStyle = `rgba(${tone}, ${tone}, ${tone + 5}, ${0.35 + random() * 0.4})`;
-        ctx.beginPath();
-        ctx.ellipse(w / 2 + (random() - 0.5) * w * 0.12, y, 3 + random() * 7, 4 + random() * 12, 0, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    // grit thrown on the ice (brown specks)
-    for (let k = 0; k < 2500; k++) {
-        ctx.fillStyle = `rgba(${110 + random() * 40}, ${80 + random() * 30}, ${55 + random() * 20}, 0.6)`;
-        ctx.fillRect(random() * w, random() * h, 1.5, 1.5);
-    }
-    // a drain cover near one edge
-    const dy = h * 0.4;
-    ctx.fillStyle = rgb(48, 48, 50);
-    ctx.fillRect(w * 0.08, dy, w * 0.09, h * 0.035);
-    ctx.fillStyle = rgb(28, 28, 30);
-    for (let k = 0; k < 6; k++) ctx.fillRect(w * 0.085, dy + 4 + k * 5.5, w * 0.08, 2);
-    return toTexture(c, 'Road');
+    return { color: picture(color, 'Road'), normal: picture(normal, 'Road bumps'), gloss: picture(gloss, 'Road shine') };
 }
 
 // The village squares: granite setts (about 10 x 10 cm cobbles) laid in
