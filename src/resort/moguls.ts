@@ -38,8 +38,11 @@ export class MogulField {
     private readonly half: number;
     private readonly downhill: boolean;     // true: the line is drawn top to bottom
     private readonly cells = new Map<number, number[]>();
-    // (what the last height() found: the 0..1 amount of moguls there)
+    // (what the last height() found: the 0..1 amount of moguls there, and
+    // how much it's part of the run at all: packed, skied snow, even
+    // where it's smoothed out for a jump)
     lastAmount = 0;
+    lastRun = 0;
 
     constructor(points: Point[], half: number, heightAt: (x: number, z: number) => number) {
         this.half = half;
@@ -87,13 +90,12 @@ export class MogulField {
         this.minX = minX; this.maxX = maxX; this.minZ = minZ; this.maxZ = maxZ;
     }
 
-    // The bumps' height here (metres, about 0 on average) and, in
-    // lastAmount, how much of a mogul field it is (0 outside)
-    height(x: number, z: number): number {
-        this.lastAmount = 0;
-        if (x < this.minX || x > this.maxX || z < this.minZ || z > this.maxZ) return 0;
+    // Where a point is on the run: metres down it from the top, and
+    // metres across (+ to your right looking down); null off the run
+    locate(x: number, z: number): { down: number; across: number } | null {
+        if (x < this.minX || x > this.maxX || z < this.minZ || z > this.maxZ) return null;
         const list = this.cells.get(Math.floor(x / CELL) * 100003 + Math.floor(z / CELL));
-        if (!list) return 0;
+        if (!list) return null;
         // the nearest piece of the centre line: how far along, how far across
         let best = Infinity, along = 0, across = 0;
         for (const i of list) {
@@ -110,12 +112,61 @@ export class MogulField {
                 across = ((x - ax) * -dz + (z - az) * dx) / l;
             }
         }
-        const amount = (1 - smooth(this.half - EDGE, this.half + 1, Math.abs(across))) * smooth(0, ENDS, along) * smooth(0, ENDS, this.length - along);
+        return this.downhill ? { down: along, across } : { down: this.length - along, across: -across };
+    }
+
+    // The centre line `down` metres down the run, and the way down there
+    pointDown(down: number): { x: number; z: number; dirX: number; dirZ: number } {
+        const along = Math.max(0, Math.min(this.length, this.downhill ? down : this.length - down));
+        const n = this.xs.length;
+        const i = Math.min(n - 2, Math.floor(along / STEP));
+        const t = Math.min(1, (along - this.along[i]) / STEP);
+        const dx = this.xs[i + 1] - this.xs[i], dz = this.zs[i + 1] - this.zs[i], l = Math.hypot(dx, dz) || 1;
+        const sign = this.downhill ? 1 : -1;
+        return { x: this.xs[i] + dx * t, z: this.zs[i] + dz * t, dirX: dx / l * sign, dirZ: dz / l * sign };
+    }
+
+    get runLength(): number { return this.length; }
+    get halfWidth(): number { return this.half; }
+
+    // The steepest `length` metres of the run (where it starts, metres
+    // down), keeping clear of the ends where the moguls build up
+    steepest(length: number, heightAt: (x: number, z: number) => number): number {
+        let best = ENDS, bestDrop = -Infinity;
+        for (let start = ENDS; start + length <= this.length - ENDS; start += 10) {
+            const a = this.pointDown(start), b = this.pointDown(start + length);
+            const drop = heightAt(a.x, a.z) - heightAt(b.x, b.z);
+            if (drop > bestDrop) { bestDrop = drop; best = start; }
+        }
+        return best;
+    }
+
+    // Smooth snow (no moguls) between `from` and `to` metres down the run,
+    // blending back in over `blend` metres: a jump and its landing.
+    // (Before the terrain is built.)
+    private readonly smoothed: { from: number; to: number; blend: number }[] = [];
+    smoothOut(from: number, to: number, blend: number) {
+        this.smoothed.push({ from, to, blend });
+    }
+    private smoothness(down: number): number {
+        let k = 0;
+        for (const s of this.smoothed) k = Math.max(k, smooth(s.from - s.blend, s.from, down) * (1 - smooth(s.to, s.to + s.blend, down)));
+        return k;
+    }
+
+    // The bumps' height here (metres, about 0 on average) and, in
+    // lastAmount, how much of a mogul field it is (0 outside)
+    height(x: number, z: number): number {
+        this.lastAmount = 0;
+        this.lastRun = 0;
+        const where = this.locate(x, z);
+        if (!where) return 0;
+        const a = where.down, c = where.across;
+        const run = (1 - smooth(this.half - EDGE, this.half + 1, Math.abs(c))) * smooth(0, ENDS, a) * smooth(0, ENDS, this.length - a);
+        this.lastRun = run;
+        const amount = run * (1 - this.smoothness(a));
         if (amount <= 0) return 0;
         this.lastAmount = amount;
-        // (measured down the hill)
-        const a = this.downhill ? along : this.length - along;
-        const c = this.downhill ? across : -across;
         // not a perfect grid: the rows wander a little
         const u = (a + noise.noise(a / 11, c / 11) * 1.3) / ROW;
         const v = (c + noise.noise(a / 11 + 31, c / 11) * 1.3) / SPACING - 0.5 * u;

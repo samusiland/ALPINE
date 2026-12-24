@@ -263,7 +263,7 @@ export class ResortTerrain {
                     groomed = ground.groomedAmount(x, z);
                 }
                 // (a mogul field: skied-off packed snow, marked in red: see terrainMaterial.ts)
-                const mogul = spacing <= 10 ? ground.mogulAmount(x, z) : 0;
+                const mogul = spacing <= 10 ? ground.mogulRun(x, z) : 0;
                 groomed = Math.max(groomed, mogul);
                 uv0[v * 2] = x / 8; uv0[v * 2 + 1] = z / 8;
                 uv1[v * 2] = u1; uv1[v * 2 + 1] = w1;

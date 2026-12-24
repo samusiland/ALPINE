@@ -256,15 +256,31 @@ export interface RaceRow {
     detail: string;                 // length, drop, gates
     level: number;                  // career level needed to enter
     board: { name: string; nation: string; time: number }[];     // the other racers' times, fastest first
+    // a judged event (the mogul contest): `time` is minus the score
+    // (so lower is still better) and it's shown as points
+    scored?: boolean;
 }
-let raceList: { rows: () => RaceRow[]; go: (id: string) => void } | null = null;
+type RaceList = { rows: () => RaceRow[]; go: (id: string) => void };
+const raceLists = new Map<string, RaceList>();
 
-export function registerRaces(list: { rows: () => RaceRow[]; go: (id: string) => void }) {
-    raceList = list;
+// (each kind of event registers its own list: the races, the mogul contest)
+export function registerRaces(list: RaceList, kind = 'races') {
+    raceLists.set(kind, list);
+}
+
+function allRaceRows(): RaceRow[] {
+    return [...raceLists.values()].flatMap(l => l.rows());
 }
 
 export function goToRace(id: string) {
-    raceList?.go(id);
+    for (const list of raceLists.values()) {
+        if (list.rows().some(r => r.id === id)) { list.go(id); return; }
+    }
+}
+
+// A result as the board shows it: a time, or a judged score
+export function formatResult(time: number, scored?: boolean): string {
+    return scored ? `${(-time).toFixed(1)} PTS` : formatTime(time);
 }
 
 // m:ss.hh (a race time)
@@ -280,7 +296,7 @@ export function placeName(place: number): string {
 }
 
 function racesHtml(): string {
-    const rows = raceList?.rows() ?? [];
+    const rows = allRaceRows();
     const won = Object.values(career.races).filter(r => r.place === 1).length;
     if (!rows.length && !won) return '';
     const level = levelOf(career.reputation).level;
@@ -288,7 +304,7 @@ function racesHtml(): string {
         const record = career.races[r.id];
         const medal = record ? (record.place === 1 ? 'gold' : record.place === 2 ? 'silver' : record.place === 3 ? 'bronze' : '') : '';
         const locked = level < r.level;
-        const result = record ? `${placeName(record.place)} · ${formatTime(record.best)}` : locked ? `LEVEL ${r.level}` : 'NOT RACED';
+        const result = record ? `${placeName(record.place)} · ${formatResult(record.best, r.scored)}` : locked ? `LEVEL ${r.level}` : 'NOT RACED';
         return `
             <div class="race-row${locked ? ' locked' : ''}">
                 <div class="race-medal ${medal}"></div>
@@ -371,7 +387,7 @@ function leaderboardHtml(r: RaceRow, record: RaceRecord | undefined): string {
     const lines = board.map((b, k) => {
         const duel = career.duels?.[b.name];
         const h2h = duel ? `${duel.won}–${duel.lost}` : '';
-        return `<div class="board-line${b.you ? ' you' : ''}"><span>${k + 1}</span><span>${escapeHtml(b.name)}</span><span>${b.nation}</span><span>${formatTime(b.time)}</span><span>${h2h}</span></div>`;
+        return `<div class="board-line${b.you ? ' you' : ''}"><span>${k + 1}</span><span>${escapeHtml(b.name)}</span><span>${b.nation}</span><span>${formatResult(b.time, r.scored)}</span><span>${h2h}</span></div>`;
     }).join('');
     return `<details class="race-leaderboard"><summary>${head}</summary>${lines}</details>`;
 }

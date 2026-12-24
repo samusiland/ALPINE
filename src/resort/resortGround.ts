@@ -180,13 +180,23 @@ export class ResortGround {
     // The moguls' height here (and in lastMogulAmount how much of a
     // mogul field it is, 0..1)
     private lastMogulAmount = 0;
+    private lastMogulRun = 0;
     private mogulHeight(x: number, z: number): number {
         this.lastMogulAmount = 0;
+        this.lastMogulRun = 0;
         for (const field of this.moguls) {
             const h = field.height(x, z);
-            if (field.lastAmount > 0) { this.lastMogulAmount = field.lastAmount; return h; }
+            if (field.lastRun > 0) { this.lastMogulAmount = field.lastAmount; this.lastMogulRun = field.lastRun; return h; }
         }
         return 0;
+    }
+
+    // How much it's part of a mogul run here, 0..1 (packed, skied snow,
+    // even where it's smoothed out for a jump)
+    mogulRun(x: number, z: number): number {
+        if (!this.moguls.length) return 0;
+        this.mogulHeight(x, z);
+        return this.lastMogulRun;
     }
 
     // How much of a mogul field it is here, 0..1
@@ -1075,7 +1085,7 @@ export class ResortGround {
     private packed(x: number, z: number): number {
         const groomed = this.groomedAmount(x, z);
         // (moguls: skied hard, packed)
-        return groomed >= 1 ? 1 : Math.max(groomed, this.sledPacked(x, z), this.mogulAmount(x, z));
+        return groomed >= 1 ? 1 : Math.max(groomed, this.sledPacked(x, z), this.mogulRun(x, z));
     }
 
     // The sled run's surface here, from the nearest piece of its line
@@ -1181,7 +1191,7 @@ export class ResortGround {
     // tiny steps. This is only for drawing people on top of the snow.)
     drawnHeight(x: number, z: number): number {
         // (on the moguls the squares nearby are fine enough to show them)
-        if (this.moguls.length && this.mogulAmount(x, z) > 0) return this.snowHeight(x, z);
+        if (this.moguls.length && this.mogulRun(x, z) > 0) return this.snowHeight(x, z);
         const g = this.terrain;
         const fx = (x - g.minX) / DRAWN_SPACING, fz = (z - g.minZ) / DRAWN_SPACING;
         const i = Math.floor(fx), j = Math.floor(fz);
