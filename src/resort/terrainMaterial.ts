@@ -39,6 +39,40 @@ float tRock;            // how much bare rock shows here, 0..1
 float tDistance;        // metres from the camera
 float tCorduroy;        // how visible the corduroy ridges can be (0 where they'd flicker)
 float tLake;            // on a frozen lake, 0..1 (vertex blue)
+uniform sampler2D groomMap;     // where tonight's snowcats have been, round the camera (groomMap.ts)
+uniform vec4 groomArea;
+uniform float pisteWear;        // how skied-off the pistes are today, 0..1 (snowConditions.ts)
+float tWear;            // how skied-off the piste is here, 0..1
+float tScrape;          // ...scraped hard and shiny where everyone turns
+vec2 tWearSlope;        // the ski tracks' bumps: the height's slope along world x and z
+
+// The ski tracks cut into a skied-off piste, as a height (0 untouched,
+// -1 the bottom of a groove): a few layers of skiers' S-turns down the
+// fall line, each skier two grooves (a pair of skis), going on for a
+// while and stopping
+float trackHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+float skiTracks(vec2 p, vec2 fall) {
+    float along = dot(p, fall), across = dot(p, vec2(-fall.y, fall.x));
+    float h = 0.0;
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float spacing = 1.7 + fi * 0.85;
+        float cell = floor(across / spacing);
+        float r = trackHash(vec2(cell, fi * 13.0 + 1.0));
+        float wave = 7.0 + r * 9.0 + fi * 2.0;
+        float centre = (cell + 0.5) * spacing + (0.12 + 0.2 * r) * spacing * sin(along * 6.2832 / wave + r * 40.0);
+        float on = trackHash(vec2(cell, floor(along / 31.0 + r * 7.0) + fi * 5.0));
+        if (on < 0.42) continue;
+        float d = across - centre;
+        float g = max(exp(-pow((d - 0.1) / 0.05, 2.0)), exp(-pow((d + 0.1) / 0.05, 2.0)));
+        h -= g * (0.55 + 0.45 * on);
+    }
+    return h;
+}
 float tIce;             // ...and how much bare ice shows (the rest: snow on it)
 
 // Smooth random numbers (for the lakes' swept patches and their cracks)
@@ -115,6 +149,39 @@ void getAlbedo() {
     float laneShade = fract(sin(floor(laneUv.x) * 12.9898) * 43758.5453) - 0.5;
     float laneSize = fwidth(laneUv.x);
     groomed *= 1.0 + laneShade * 0.055 * (1.0 - smoothstep(0.08, 0.35, laneSize));
+    // Skied off as the day goes on: the corduroy worn away, ski tracks
+    // cut in, scraped hard and grey-blue in patches where everyone turns
+    // on the steeper parts. Behind tonight's snowcats it's fresh again
+    vec2 gUv = (vPositionW.xz - groomArea.xy) * groomArea.zw;
+    float freshLane = (gUv.x > 0.0 && gUv.y > 0.0 && gUv.x < 1.0 && gUv.y < 1.0) ? texture2D(groomMap, gUv).r : 0.0;
+    tWear = pisteWear * (1.0 - freshLane) * vVertexColor.a;
+    tWearSlope = vec2(0.0);
+    tScrape = 0.0;
+    if (tWear > 0.002) {
+        // (down the fall line: from the smooth 10 m map, not the ground's
+        // triangles, whose every edge would bend the tracks)
+        vec2 fall = texture2D(macroNormalMap, (vPositionW.xz - macroArea.xy) * macroArea.zw).xz * 2.0 - 1.0;
+        float fallLength = length(fall);
+        fall = fallLength > 0.03 ? fall / fallLength : vec2(0.0, 1.0);
+        tScrape = tWear * smoothstep(0.04, 0.13, 1.0 - n.y) * smoothstep(0.42, 0.72, lakeNoise(vPositionW.xz / 11.0));
+        // (the grooves are a few centimetres wide: only close by, where
+        // a pixel is smaller than one)
+        float pixel = length(fwidth(vPositionW.xz));
+        float tracksNear = (1.0 - smoothstep(0.012, 0.05, pixel)) * tWear;
+        float groove = 0.0;
+        if (tracksNear > 0.002) {
+            vec2 tp = vPositionW.xz;
+            float h0 = skiTracks(tp, fall);
+            float hx = skiTracks(tp + vec2(0.02, 0.0), fall);
+            float hz = skiTracks(tp + vec2(0.0, 0.02), fall);
+            tWearSlope = vec2(hx - h0, hz - h0) / 0.02 * 0.005 * tracksNear;
+            groove = -h0 * tracksNear;
+        }
+        groomed = mix(groomed, vec3(0.885, 0.905, 0.94), tWear * 0.8);
+        groomed *= 1.0 - 0.025 * min(groove, 1.0);
+        groomed = mix(groomed, vec3(0.78, 0.83, 0.9), tScrape * 0.55);
+    }
+    tCorduroy *= 1.0 - 0.9 * tWear;
     vec3 snow = mix(powder, groomed, vVertexColor.a);
     // Close up, the snow's grain: the same pattern, small (the main one
     // repeats every 8 m, far too big to show anything at your feet)
@@ -251,6 +318,14 @@ void getNormal() {
     vec3 grainB = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, vPositionW.zx / 0.31 + 0.37));
     vec2 grain = (grainA.xy * 0.7 + grainB.xy * 0.45) * grainNear;
     vec3 detailed = normalize(dTBN * normalize(mix(snowNormal, groomed, vVertexColor.a) + vec3(swell.xy * swellAmount + grain, 0.0)));
+    // (skied off: the ski tracks, and lumps of loose snow pushed about
+    // (less where it's scraped hard))
+    if (tWear > 0.002) {
+        vec3 lumps = {STD_NORMALDETAIL_TEXTURE_DECODE}(texture2D({STD_NORMALDETAIL_TEXTURE_NAME}, vPositionW.xz / 2.3 + 0.21));
+        float lumpsNear = 1.0 - smoothstep(25.0, 90.0, tDistance);
+        vec2 slope = tWearSlope + lumps.xy * 0.07 * tWear * lumpsNear * (1.0 - 0.7 * tScrape);
+        detailed = normalize(detailed - vec3(slope.x, 0.0, slope.y));
+    }
 
     // The ground's shape: close by, the terrain's own points are fine
     // enough (and include the small bumps); further away the 10 m
@@ -295,6 +370,8 @@ void getGlossiness() {
     dGlossiness = max(dGlossiness, glint * (1.0 - smoothstep(5.0, 30.0, tDistance)));
     // (bare ice: glossy, it reflects the sky)
     dGlossiness = mix(dGlossiness, 0.9, tIce);
+    // (scraped piste: polished by the skis)
+    dGlossiness = mix(dGlossiness, 0.62, tScrape * 0.6);
     dGlossiness = mix(dGlossiness, 0.12, tRock);
     // (a crystal: a tiny mirror)
     dGlossiness = mix(dGlossiness, 0.95, tGlint) + 0.0000001;

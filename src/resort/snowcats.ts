@@ -9,6 +9,7 @@ import { applyMountainLight } from './terrainMaterial.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import { pointOnLine, type Line } from './resortSkiers.ts';
+import { GroomMap } from './groomMap.ts';
 
 // --------------------------------------------------
 // SNOW GROOMERS AT NIGHT
@@ -21,6 +22,12 @@ import { pointOnLine, type Line } from './resortSkiers.ts';
 //
 // Out of hours they're in the garage (they come and go only out of sight).
 // Ski into one and you fall.
+//
+// Behind each one the piste is fresh corduroy again, lane by lane, while
+// the rest is still skied off from the day (groomMap.ts). On the steepest
+// pistes they work on a winch: a steel cable from a drum on the machine
+// back to an anchor at the top of the piste holds them on the slope.
+// Stay well clear: ski into the cable and you fall.
 // --------------------------------------------------
 
 const CATS = 14;
@@ -31,6 +38,10 @@ const OUT_OF_SIGHT = 450;          // metres from the camera to come or go
 const SPOT_LIGHTS = 3;             // real headlights at once (the nearest cats)
 const SPOT_REACH = 380;
 const HALF_WIDTH = 2.7, HALF_LENGTH = 3.9;   // the machine with blade and tiller (for bumping)
+const WINCH_STEEP = 0.27;          // a piste this steep on average (height per metre) needs a winch
+const WINCHES = 3;                 // at most this many winch cats
+const CABLE_SEEN = 650;            // metres from the camera the cable is drawn
+const CABLE_COLOR = new pc.Color(0.16, 0.16, 0.17);
 
 // On duty: from just after the lifts close to near midnight, and again before dawn
 function onDuty(at: number, i: number): boolean {
@@ -48,6 +59,15 @@ interface Cat {
     x: number; z: number; y: number;
     heading: number;
     out: boolean;
+    turned: boolean;      // it has just turned round onto a new lane
+    winch: Winch | null;
+}
+
+interface Winch {
+    x: number; y: number; z: number;   // the anchor at the top of the piste
+    top: number;                       // ...how far along the line it is
+    lamp: pc.MeshInstance;
+    cable: pc.Vec3[];                  // where the cable runs, this frame
 }
 
 const RED: RGB = [178, 28, 24];
@@ -88,7 +108,25 @@ function buildMachine(b: MeshBuilder, glow: MeshBuilder, beacon: MeshBuilder) {
     beacon.addCylinder(0, 3.04, -0.2, 0.11, 0.18, 10, [255, 140, 20]);
 }
 
+// The winch: a turning boom on the roof behind the cab, the drum on it
+function buildWinch(b: MeshBuilder) {
+    b.addCylinder(0, 1.75, -1.0, 0.5, 0.25, 14, DARK, STEEL);                 // turntable
+    b.addRoundedBox([0, 2.35, -1.25], [0.5, 1.0, 0.6], 0.2, RED);            // the boom's foot
+    b.addBeam([0, 2.8, -1.25], [0, 3.55, -2.4], 0.11, RED, 6);               // the boom
+    b.addRoundedBox([0, 2.25, -1.7], [1.1, 0.7, 0.7], 0.3, STEEL);            // the drum's housing
+    b.addCylinder(0, 3.45, -2.45, 0.16, 0.22, 10, DARK, DARK);               // the pulley at its end
+}
+
+// The anchor at the top of a winched piste: a steel post, an orange lamp
+function buildAnchor(b: MeshBuilder, lamp: MeshBuilder) {
+    b.addCylinder(0, 0, 0, 0.18, 1.5, 10, [70, 72, 76], [90, 92, 96]);
+    b.addRoundedBox([0, 1.2, 0.2], [0.12, 0.12, 0.4], 0.2, [60, 60, 62]);
+    b.addRoundedBox([0, 0.9, 0.19], [0.5, 0.36, 0.03], 0.1, [236, 186, 20]);  // a warning sign
+    lamp.addCylinder(0, 1.5, 0, 0.09, 0.16, 10, [255, 140, 20]);
+}
+
 export class Snowcats {
+    readonly lanes = new GroomMap();
     private readonly cats: Cat[] = [];
     private readonly ground: ResortGround;
     private readonly spots: pc.Entity[] = [];
@@ -113,22 +151,48 @@ export class Snowcats {
         this.glowMaterial = lightMaterial(3);
         this.beaconMaterial = lightMaterial(4);
 
-        // the long pistes, spread through the list (so all over the mountain)
-        const long = lines.filter(l => l.length > 500).sort((a, b) => (a.minX + a.minZ) - (b.minX + b.minZ));
+        // the long pistes, spread through the list (so all over the mountain);
+        // the steepest few get the winch cats (only groomed pistes: no
+        // snowcat goes down a ski route)
+        const long = lines.filter(l => l.length > 500 && l.shape.groomed).sort((a, b) => (a.minX + a.minZ) - (b.minX + b.minZ));
+        const steepness = (l: Line) => (l.topHeight - l.bottomHeight) / l.length;
+        const steep = long.filter(l => steepness(l) > WINCH_STEEP).sort((a, b) => steepness(b) - steepness(a)).slice(0, WINCHES);
+        const winchBody = new MeshBuilder();
+        buildWinch(winchBody);
+        const winchMesh = winchBody.toMesh(device);
+        const anchorBody = new MeshBuilder(), anchorLamp = new MeshBuilder();
+        buildAnchor(anchorBody, anchorLamp);
+        const anchorMesh = anchorBody.toMesh(device), anchorLampMesh = anchorLamp.toMesh(device);
         for (let i = 0; i < CATS && long.length; i++) {
-            const line = long[Math.floor((i + 0.5) * long.length / CATS) % long.length];
+            const line = i < steep.length ? steep[i] : long[Math.floor((i + 0.5) * long.length / CATS) % long.length];
             const entity = new pc.Entity('Snow groomer');
             entity.addComponent('render', {
                 meshInstances: [
                     new pc.MeshInstance(bodyMesh, paint),
                     new pc.MeshInstance(glowMesh, this.glowMaterial),
-                    new pc.MeshInstance(beaconMesh, this.beaconMaterial)
+                    new pc.MeshInstance(beaconMesh, this.beaconMaterial),
+                    ...(i < steep.length ? [new pc.MeshInstance(winchMesh, paint)] : [])
                 ],
                 castShadows: true
             });
             entity.enabled = false;
             app.root.addChild(entity);
-            this.cats.push({ entity, line, at: line.length * ((i * 0.37) % 1), dir: i % 2 ? 1 : -1, lane: i % 5 - 2, x: 0, z: 0, y: 0, heading: 0, out: false });
+            let winch: Winch | null = null;
+            if (i < steep.length) {
+                // (the anchor: at the top of the piste, beside it)
+                const top = line.downhill === 1 ? 0 : line.length;
+                const p = pointOnLine(line.path, top);
+                const ax = p.x - p.dirZ * (p.half + 3), az = p.z + p.dirX * (p.half + 3);
+                const ay = ground.surfaceHeight(ax, az);
+                const lamp = new pc.MeshInstance(anchorLampMesh, this.beaconMaterial);
+                const anchor = new pc.Entity('Winch anchor');
+                anchor.addComponent('render', { meshInstances: [new pc.MeshInstance(anchorMesh, paint), lamp], castShadows: true });
+                anchor.setPosition(ax, ay - 0.05, az);
+                anchor.setEulerAngles(0, Math.atan2(p.dirX * line.downhill, p.dirZ * line.downhill) * 180 / Math.PI, 0);
+                app.root.addChild(anchor);
+                winch = { x: ax, y: ay, z: az, top, lamp, cable: [] };
+            }
+            this.cats.push({ entity, line, at: line.length * ((i * 0.37) % 1), dir: i % 2 ? 1 : -1, lane: i % 5 - 2, x: 0, z: 0, y: 0, heading: 0, out: false, turned: false, winch });
         }
 
         // the headlights' beams for the nearest few
@@ -142,7 +206,7 @@ export class Snowcats {
             app.root.addChild(e);
             this.spots.push(e);
         }
-        console.log(`ALPINE: ${this.cats.length} snow groomers`);
+        console.log(`ALPINE: ${this.cats.length} snow groomers (${steep.length} on winches: ${steep.map(l => `${l.shape.piste.ref || l.shape.piste.name || '?'} ${Math.round(steepness(l) * 100)}%`).join(', ')})`);
     }
 
     // The nearest snow groomer at work (for its engine's sound)
@@ -171,13 +235,23 @@ export class Snowcats {
                 if (duty) this.drive(cat, 0);           // (where it would be)
                 if (Math.hypot(cat.x - camera.x, cat.z - camera.z) > OUT_OF_SIGHT) cat.out = duty;
             }
-            if (!cat.out) { if (cat.entity.enabled) cat.entity.enabled = false; return; }
+            if (cat.winch) cat.winch.lamp.visible = cat.out;
+            if (!cat.out) { if (cat.entity.enabled) cat.entity.enabled = false; if (cat.winch) cat.winch.cable.length = 0; return; }
             this.drive(cat, dt);
+            // (fresh corduroy behind the tiller)
+            if (dt > 0) {
+                const h = cat.heading * Math.PI / 180;
+                this.lanes.record(i, cat.x - Math.sin(h) * 3.4, cat.z - Math.cos(h) * 3.4, cat.turned);
+                cat.turned = false;
+            }
+            if (cat.winch) this.winch(cat, cat.winch, camera);
             const d = Math.hypot(cat.x - camera.x, cat.z - camera.z);
             cat.entity.enabled = true;
             if (d < SPOT_REACH) lit.push({ cat, d });
             this.bump(cat);
         });
+
+        this.lanes.update(dt, camera);
 
         lit.sort((a, b) => a.d - b.d);
         this.spots.forEach((spot, i) => {
@@ -196,12 +270,13 @@ export class Snowcats {
     private drive(cat: Cat, dt: number) {
         const line = cat.line;
         const downhill = cat.dir === line.downhill;
-        cat.at += cat.dir * (downhill ? SPEED_DOWN : SPEED_UP) * dt;
+        cat.at += cat.dir * (downhill ? SPEED_DOWN : SPEED_UP) * (cat.winch ? 0.7 : 1) * dt;
         if (cat.at <= 0 || cat.at >= line.length) {
             // the end of the piste: turn round onto the next lane
             cat.at = Math.max(0, Math.min(line.length, cat.at));
             cat.dir = cat.dir > 0 ? -1 : 1;
             cat.lane = cat.lane >= 2 ? -2 : cat.lane + 1;
+            cat.turned = true;
         }
         const p = pointOnLine(line.path, cat.at);
         const lanes = Math.max(0, p.half - HALF_WIDTH) / 2;
@@ -221,6 +296,49 @@ export class Snowcats {
         cat.entity.setPosition(x, cat.y, z);
         cat.entity.setEulerAngles(0, cat.heading, 0);
         cat.entity.rotateLocal(-Math.atan(along) * 180 / Math.PI, 0, -Math.atan(across) * 180 / Math.PI);
+    }
+
+    // The winch cable: from the pulley on the boom, down onto the snow and
+    // back up the piste to the anchor (it lies on the snow, following the
+    // piste's bends). Ski into it and you fall.
+    private winch(cat: Cat, w: Winch, camera: pc.Vec3) {
+        const h = cat.heading * Math.PI / 180, fx = Math.sin(h), fz = Math.cos(h);
+        const cable = w.cable;
+        cable.length = 0;
+        // (the pulley, turned towards the anchor's side of the machine)
+        const back = (w.top - cat.at) * cat.dir < 0 ? -1 : 1;
+        const pulley = new pc.Vec3(cat.x - fx * 2.45 * back, cat.y + 3.45, cat.z - fz * 2.45 * back);
+        cable.push(pulley);
+        const g = this.ground;
+        const step = 14, toward = Math.sign(w.top - cat.at);
+        for (let d = cat.at + toward * 9; toward > 0 ? d < w.top : d > w.top; d += toward * step) {
+            const p = pointOnLine(cat.line.path, d);
+            cable.push(new pc.Vec3(p.x, g.surfaceHeight(p.x, p.z) + 0.08, p.z));
+        }
+        cable.push(new pc.Vec3(w.x, w.y + 1.2, w.z));
+        if (Math.hypot(cat.x - camera.x, cat.z - camera.z) < CABLE_SEEN) {
+            const lines: pc.Vec3[] = [];
+            for (let k = 1; k < cable.length; k++) lines.push(cable[k - 1], cable[k]);
+            app.drawLines(lines, CABLE_COLOR, true);
+        }
+        // (caught by it: near it and not well above it)
+        if (player.riding || player.crashTimer > 0 || player.onFoot) return;
+        for (let k = 1; k < cable.length; k++) {
+            const a = cable[k - 1], b = cable[k];
+            const ex = b.x - a.x, ez = b.z - a.z, len2 = ex * ex + ez * ez;
+            if (len2 < 1e-6) continue;
+            const t = Math.max(0, Math.min(1, ((player.x - a.x) * ex + (player.z - a.z) * ez) / len2));
+            const cx = a.x + ex * t, cz = a.z + ez * t, cy = a.y + (b.y - a.y) * t;
+            if (Math.hypot(player.x - cx, player.z - cz) < 0.5 && player.y < cy + 0.9 && player.y > cy - 1.5 && player.speed > 2) {
+                showTrick('CAUGHT IN A WINCH CABLE!');
+                player.crashTimer = CRASH_DURATION;
+                player.speed *= 0.2;
+                player.airRotation = 0;
+                player.flipRotation = 0;
+                player.landedRotation = 0;
+                return;
+            }
+        }
     }
 
     // Skiing into one: pushed off it, and (fast) a fall

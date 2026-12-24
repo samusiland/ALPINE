@@ -27,6 +27,12 @@ window.addEventListener('resize', () => app.resizeCanvas());
 // camera's tone mapping (postEffects.ts) turns them into screen colours.
 // --------------------------------------------------
 
+// The small lamps (street lanterns, headlights...) never cast shadows,
+// so no shadow atlas for them: that keeps one of the 16 texture slots a
+// shader may use free for the ground's own maps (terrainMaterial.ts)
+app.scene.lighting.shadowsEnabled = false;
+app.scene.lighting.cookiesEnabled = false;
+
 // Only used until the sky lighting is ready
 app.scene.ambientLight = new pc.Color(0.48, 0.55, 0.68);
 app.scene.exposure = 0.72;
@@ -197,6 +203,13 @@ pc.ShaderChunks.get(app.graphicsDevice, pc.SHADERLANGUAGE_GLSL).set('ambientPS',
     scope.resolve('bounceSunMap').setValue(white);
     scope.resolve('bounceSunArea').setValue([0, 0, 0, 0]);
     scope.resolve('bounceSunMix').setValue([0, 0]);
+    // (no snowcat lanes, fresh pistes: resort/groomMap.ts sets these)
+    const black = new pc.Texture(app.graphicsDevice, { name: 'No groomed lanes', width: 1, height: 1, format: pc.PIXELFORMAT_RGBA8, mipmaps: false });
+    black.lock().set([0, 0, 0, 255]);
+    black.unlock();
+    scope.resolve('groomMap').setValue(black);
+    scope.resolve('groomArea').setValue([0, 0, 0, 0]);
+    scope.resolve('pisteWear').setValue(0);
 }
 
 app.root.addChild(cameraEntity);

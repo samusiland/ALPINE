@@ -54,6 +54,18 @@ const LIFTS_OPEN = 8 * 60 + 30;
 const SKIED_OFF = 5 * 60;           // minutes of skiing until the corduroy is gone
 const GROOMED = 6 * 60 + 30;        // when the snowcats are done
 
+// How skied-off the pistes are, 0 fresh corduroy .. 1 skied off: the
+// lifts have been running for a while (and stay so until the snowcats
+// have been out in the night)
+export function pisteWear(minuteOfDay = clockMinutes()): number {
+    const sinceGroomed = (minuteOfDay - GROOMED + 1440) % 1440;
+    return minuteOfDay >= LIFTS_OPEN ? Math.min(1, (minuteOfDay - LIFTS_OPEN) / SKIED_OFF) : (sinceGroomed > 10 * 60 ? 1 : 0);
+}
+
+// Where a snowcat has groomed this evening, 0..1 (resort/groomMap.ts)
+let groomedHere: (x: number, z: number) => number = () => 0;
+export function registerGroomedHere(find: (x: number, z: number) => number) { groomedHere = find; }
+
 let enabled = false;
 let altitudeOffset = 0;
 const patches = new SimplexNoise(9127);
@@ -153,12 +165,14 @@ function work(x: number, z: number, now: number): SnowHere {
 
     // ---- on a piste ----
     // how skied-off it is: the lifts have been running for a while
-    const skiing = minuteOfDay >= LIFTS_OPEN ? Math.min(1, (minuteOfDay - LIFTS_OPEN) / SKIED_OFF) : (sinceGroomed > 10 * 60 ? 1 : 0);
+    // (behind a snowcat this evening: fresh again)
+    const groomed = groomedHere(x, z);
+    const skiing = pisteWear(minuteOfDay) * (1 - groomed);
     const corduroy = 1 - skiing;
     // scraped to ice where everyone turns: steep, cold, here and there
     const scraped = skiing * smooth(16, 30, steep) * smooth(0.45, 0.75, patch) * smooth(0.35, 0, soft);
     // froze after being soft (the evening, before the groomers)
-    const frozen = refrozen(peakPiste);
+    const frozen = refrozen(peakPiste) * (1 - groomed);
     const ice = Math.min(1, Math.max(scraped, frozen));
     // the snow falling today lies on top
     const layer = smooth(0, 12, snowSinceGrooming());

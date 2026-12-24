@@ -373,6 +373,7 @@ export function createResortWorld(slug: string): World {
             if (day !== groomedDay) {
                 groomedDay = day;
                 resetSkiTracks();
+                snowcats.lanes.clear();
                 // (the patrol opens the closed pistes again)
                 jobs.openPistes();
                 // a snowy night: a powder day
