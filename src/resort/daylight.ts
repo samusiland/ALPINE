@@ -34,6 +34,12 @@ const ALPENGLOW: RGB = [1.0, 0.44, 0.4];        // the last light on the peaks, 
 const NIGHT_SKY = { zenith: [0.005, 0.008, 0.017] as RGB, horizon: [0.022, 0.028, 0.042] as RGB, ground: [0.03, 0.033, 0.042] as RGB };
 const NIGHT_FOG: RGB = [0.02, 0.025, 0.038];
 
+// The haze thins with height: as thick as the weather says at HAZE_HEIGHT,
+// e times thinner every HAZE_THINS metres higher (real air: its dust and
+// moisture stay low, so from up high the far peaks are sharp)
+const HAZE_HEIGHT = 2000;
+const HAZE_THINS = 1400;
+
 const BLEND_MINUTES = 25;       // game minutes for one weather to turn into the next
 const REPAINT_DEGREES = 1.5;    // repaint the sky when the sun has moved this far
 const TWILIGHT_REPAINT = 0.5;   // ...and in the twilight, when its colours change fastest
@@ -79,6 +85,13 @@ export class Daylight {
     private readonly axis = new pc.Vec3();
     private readonly shadowBlend: pc.ScopeId;
     private readonly shadowStrength: pc.ScopeId;
+    // the haze (engine.ts): the sun's way and glow, how it thins with height
+    private readonly hazeSunDir: pc.ScopeId;
+    private readonly hazeSunGlow: pc.ScopeId;
+    private readonly hazeHeight: pc.ScopeId;
+    private readonly hazeFalloff: pc.ScopeId;
+    private readonly hazeDir = [0, 1, 0];
+    private readonly hazeGlow = [0, 0, 0];
     private jumps = clockJumps();
     // how dark it is (0 day .. 1 night), for others (the crowd, lights)
     night = 0;
@@ -90,6 +103,12 @@ export class Daylight {
         this.shadowStrength = scope.resolve('sunShadowStrength');
         this.shadowBlend.setValue(0);
         this.shadowStrength.setValue(1);
+        this.hazeSunDir = scope.resolve('hazeSunDir');
+        this.hazeSunGlow = scope.resolve('hazeSunGlow');
+        this.hazeHeight = scope.resolve('hazeHeight');
+        this.hazeFalloff = scope.resolve('hazeFalloff');
+        this.hazeHeight.setValue(HAZE_HEIGHT);
+        this.hazeFalloff.setValue(1 / HAZE_THINS);
     }
 
     // The weather changed (weather.ts hands its look over). The first one
@@ -177,6 +196,14 @@ export class Daylight {
         const fog = mix(NIGHT_FOG, mix(look.fogColor, scale(mix(look.fogColor, LOW_SUN, 0.35), 0.8), warm * 0.6 * clear), day);
         app.scene.fog.color = new pc.Color(...fog);
         app.scene.fog.density = look.fogDensity * hazeScale();
+        // the haze lit by the sun: a glow round it, warm when it's low
+        // (nothing at night, and little under thick cloud)
+        const glow = moon ? 0 : sunUp * (0.25 + 0.75 * clear) * (0.7 + 0.8 * warm);
+        const tint = mix([1.0, 0.93, 0.8], LOW_GLOW, warm * clear);
+        this.hazeGlow[0] = tint[0] * glow; this.hazeGlow[1] = tint[1] * glow; this.hazeGlow[2] = tint[2] * glow;
+        if (!moon) { this.hazeDir[0] = this.direction.x; this.hazeDir[1] = this.direction.y; this.hazeDir[2] = this.direction.z; }
+        this.hazeSunDir.setValue(this.hazeDir);
+        this.hazeSunGlow.setValue(this.hazeGlow);
         // (the eye adapts: a darker scene is shown brighter, though night stays night)
         app.scene.exposure = look.exposure * (1 + 2.2 * (1 - day) + 0.5 * (1 - sunUp) * day);
 

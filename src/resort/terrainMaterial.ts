@@ -49,7 +49,6 @@ float lakeNoise(vec2 p) {
 }
 vec3 tBlend;            // how much each of the three rock projections counts
 float tGlint;           // an ice crystal here, turned just right to flash in the sun (0..1)
-vec2 tGlintTilt;        // ...which way it's turned
 
 // The sparkle: snow is a heap of tiny ice crystals, and a few of them
 // always face just the right way to mirror the sun. Crystals a few
@@ -64,7 +63,6 @@ float glintHash(vec2 p) {
 }
 void snowGlints() {
     tGlint = 0.0;
-    tGlintTilt = vec2(0.0);
     vec2 p = vPositionW.xz;
     float nearFade = 1.0 - smoothstep(30.0, 45.0, tDistance);
     float farFade = smoothstep(30.0, 45.0, tDistance) * (1.0 - smoothstep(80.0, 120.0, tDistance));
@@ -73,7 +71,6 @@ void snowGlints() {
         float h = glintHash(cell);
         if (h > 0.97) {
             tGlint = nearFade;
-            tGlintTilt = vec2(glintHash(cell + 7.1), glintHash(cell + 3.3)) - 0.5;
         }
     }
     if (farFade > 0.0) {
@@ -81,7 +78,6 @@ void snowGlints() {
         float h = glintHash(cell + 19.7);
         if (h > 0.98) {
             tGlint = max(tGlint, farFade);
-            tGlintTilt = vec2(glintHash(cell + 1.9), glintHash(cell + 5.3)) - 0.5;
         }
     }
 }
@@ -280,9 +276,6 @@ void getNormal() {
     rockN = normalize(mix(rockN, base, smoothstep(250.0, 1400.0, tDistance)));
 
     dNormalW = normalize(mix(snowN, rockN, tRock));
-    // (a crystal: turned a little its own way, so the sparkles spread
-    // round the sun's reflection instead of all flashing at once)
-    if (tGlint > 0.0) dNormalW = normalize(dNormalW + dTBN * vec3(tGlintTilt * 0.7, 0.0));
 }
 `;
 
