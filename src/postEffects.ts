@@ -42,3 +42,45 @@ export function createPostEffects() {
     frame.update();
     cameraFrame = frame;
 }
+
+// --------------------------------------------------
+// THE LENS FOR STILL PICTURES AND REPLAYS
+// While you ski the edges are smoothed by 4x multisampling: sharp even at
+// speed. Photo mode (a still picture) switches to temporal smoothing
+// (TAA: the picture is built up over several frames, a little shifted
+// each time, so thin cables, poles and branches come out clean, which it
+// only does well while nothing moves) and both photo mode and replays
+// can blur what's out of focus, like a real camera's lens.
+// --------------------------------------------------
+
+export interface Lens {
+    still: boolean;             // nothing moves: temporal smoothing
+    focus: number | null;       // metres to what's sharp (null: no blur)
+    depth: number;              // metres either side that stay sharp
+    blur: number;               // how strong the blur is (pixels-ish)
+}
+
+let lensKey = '';
+export function setLens(lens: Lens | null) {
+    const frame = cameraFrame;
+    if (!frame) return;
+    const still = !!lens?.still, dof = !!lens && lens.focus !== null;
+    const key = `${still}-${dof}`;
+    if (dof) {
+        frame.dof.focusDistance = lens!.focus!;
+        frame.dof.focusRange = lens!.depth;
+        frame.dof.blurRadius = lens!.blur;
+    }
+    if (key === lensKey && !dof) return;
+    if (key !== lensKey) {
+        lensKey = key;
+        frame.taa.enabled = still;
+        frame.rendering.samples = still ? 1 : 4;
+        // (TAA softens a little: sharpen it back)
+        frame.rendering.sharpness = still ? 0.6 : 0.25;
+        frame.dof.enabled = dof;
+        frame.dof.nearBlur = true;
+        frame.dof.highQuality = true;
+    }
+    frame.update();
+}

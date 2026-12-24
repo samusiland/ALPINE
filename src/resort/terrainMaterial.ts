@@ -194,10 +194,17 @@ void getAlbedo() {
     // streaks running down the gullies. (Far away, where a band would
     // be thinner than a pixel, it becomes an even grey-white mix)
     float steepRock = smoothstep(0.8, 0.4, n.y) * smoothstep(0.08, 0.3, n.y) * smoothstep(2500.0, 3100.0, vPositionW.y);
-    float strata = (vPositionW.y + vPositionW.x * 0.06 - vPositionW.z * 0.03) / 26.0 + rockVast.a * 0.7 + rockFar.a * 0.6;
+    // (not evenly spaced: the layers' thickness wanders, each ledge holds
+    // its own amount of snow, some none, and each breaks off and starts
+    // again along its length)
+    float strata = (vPositionW.y + vPositionW.x * 0.06 - vPositionW.z * 0.03) / 26.0 + rockVast.a * 1.7 + rockFar.a * 0.9;
     float bandWidth = fwidth(strata);
-    float band = smoothstep(0.84 - bandWidth, 0.84 + bandWidth, fract(strata));
-    band = mix(band, 0.1, smoothstep(0.1, 0.3, bandWidth));
+    float layer = floor(strata);
+    float edgeAt = 0.74 + 0.22 * glintHash(vec2(layer, 3.7));
+    float band = smoothstep(edgeAt - bandWidth, edgeAt + bandWidth, fract(strata));
+    band *= step(0.25, glintHash(vec2(layer, 11.3)));
+    band *= smoothstep(0.38, 0.58, rockFar.a * 0.7 + rockNear.a * 0.3 + glintHash(vec2(layer, 5.1)) * 0.25);
+    band = mix(band, 0.08, smoothstep(0.1, 0.3, bandWidth));
     float gully = smoothstep(0.55, 0.75, rockVast.a) * 0.6;
     // (the Matterhorn's own carved gullies, from the vertex green: their
     // snow streaks are what shape the face from far away)

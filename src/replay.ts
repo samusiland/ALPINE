@@ -5,6 +5,7 @@ import { player } from './player';
 import { skier } from './skier';
 import { isMenuOpen } from './menu';
 import { snapCamera } from './camera';
+import { setLens } from './postEffects';
 
 // --------------------------------------------------
 // REPLAY (L)
@@ -159,6 +160,7 @@ function start(): boolean {
 function stop() {
     active = false;
     held.clear();
+    setLens(null);
     if (live) {
         // (the live skier back where it was)
         apply(live, live, 0);
@@ -273,6 +275,8 @@ function updateCamera(dt: number) {
         // (zoomed so you stay about the same size)
         fov = Math.max(8, Math.min(55, 2 * Math.atan(4.5 / dist) * 180 / Math.PI));
         cameraEntity.setPosition(tv);
+        // (a long TV lens: you sharp, the slope behind softly blurred)
+        setLens({ still: false, focus: dist, depth: Math.max(1.5, dist * 0.12), blur: 3 });
     } else {
         const back = mode === 'CHASE' ? 6 : 18, up = mode === 'CHASE' ? 2.2 : 14, side = mode === 'CHASE' ? 0 : 16;
         want.set(
@@ -285,6 +289,7 @@ function updateCamera(dt: number) {
         smooth.y = Math.max(smooth.y, surfaceHeight(smooth.x, smooth.z) + 1);
         fov = mode === 'CHASE' ? 62 : 50;
         cameraEntity.setPosition(smooth);
+        setLens(null);
     }
     cameraEntity.lookAt(target);
     cameraEntity.camera!.fov = fov;

@@ -4,6 +4,7 @@ import { surfaceHeight } from './world/ground';
 import { player } from './player';
 import { isMenuOpen } from './menu';
 import { showTrick } from './hud';
+import { setLens } from './postEffects';
 
 // --------------------------------------------------
 // PHOTO MODE (P)
@@ -13,6 +14,7 @@ import { showTrick } from './hud';
 //   W A S D   fly        SPACE / Q   up / down       SHIFT   faster
 //   ← → ↑ ↓ or drag the mouse: look round            wheel   zoom
 //   H   hide / show the screen's text                ENTER   save the picture
+//   F   focus: on the skier, on the middle of the picture, or all sharp
 //   P   back to the game
 // The camera stays within reach of the skier (FAR) and above the snow.
 // --------------------------------------------------
@@ -30,6 +32,9 @@ const held = new Set<string>();
 const position = new pc.Vec3();
 let yaw = 0, pitch = 0, fov = 60;
 let screenHidden = false;
+type Focus = 'SKIER' | 'MIDDLE' | 'OFF';
+const FOCUSES: Focus[] = ['SKIER', 'MIDDLE', 'OFF'];
+let focus: Focus = 'SKIER';
 let dragging = false;
 let lastX = 0, lastY = 0;
 
@@ -38,8 +43,9 @@ panel.className = 'race-hint';
 panel.style.cssText = 'display:none; top:auto; bottom:24px; line-height:1.7; text-align:center; color:#fff; background:rgba(16,22,32,0.72); z-index:20;';
 panel.innerHTML = 'PHOTO MODE<br><span style="font-weight:400; font-size:0.85em">'
     + 'W A S D FLY · SPACE / Q UP, DOWN · SHIFT FAST · ARROWS OR DRAG: LOOK · WHEEL: ZOOM<br>'
-    + 'H HIDE THE SCREEN · ENTER SAVE THE PICTURE · P BACK TO THE GAME</span>';
+    + 'H HIDE THE SCREEN · F FOCUS: <span class="photo-focus">SKIER</span> · ENTER SAVE THE PICTURE · P BACK TO THE GAME</span>';
 document.body.appendChild(panel);
+const focusLabel = panel.querySelector<HTMLElement>('.photo-focus')!;
 // (the photo book's line: what's in the picture now)
 const bookLine = document.createElement('div');
 bookLine.className = 'photo-book-line';
@@ -86,6 +92,7 @@ function start() {
 
 function stop() {
     active = false;
+    setLens(null);
     held.clear();
     dragging = false;
     setScreen(false);
@@ -128,6 +135,10 @@ window.addEventListener('keydown', event => {
     if (event.repeat) return;
     if (k === 'h') setScreen(!screenHidden);
     else if (k === 'enter') savePicture();
+    else if (k === 'f') {
+        focus = FOCUSES[(FOCUSES.indexOf(focus) + 1) % FOCUSES.length];
+        focusLabel.textContent = focus === 'MIDDLE' ? 'MIDDLE OF THE PICTURE' : focus === 'OFF' ? 'ALL SHARP' : 'SKIER';
+    }
 }, true);
 window.addEventListener('keyup', event => held.delete(event.key.toLowerCase()));
 window.addEventListener('blur', () => held.clear());
@@ -150,6 +161,21 @@ canvas.addEventListener('wheel', event => {
     event.preventDefault();
     fov = Math.max(12, Math.min(90, fov * Math.exp(event.deltaY * 0.001)));
 }, { passive: false });
+
+// How far away the sharp part of the picture is (null: all sharp)
+function focusDistance(): number | null {
+    if (focus === 'OFF') return null;
+    if (focus === 'SKIER') return Math.max(0.5, Math.hypot(player.x - position.x, player.y + 1 - position.y, player.z - position.z));
+    // the middle of the picture: along the view, to the snow it meets
+    const f = cameraEntity.forward;
+    let d = 0.5;
+    while (d < 4000) {
+        const x = position.x + f.x * d, y = position.y + f.y * d, z = position.z + f.z * d;
+        if (y <= surfaceHeight(x, z)) return d;
+        d *= 1.06;
+    }
+    return 4000;
+}
 
 // Every frame while it's on (the game itself is stopped)
 export function updatePhotoMode(dt: number) {
@@ -176,6 +202,17 @@ export function updatePhotoMode(dt: number) {
     cameraEntity.setPosition(position);
     cameraEntity.setEulerAngles(pitch, yaw, 0);
     cameraEntity.camera!.fov = fov;
+
+    // the lens: smooth edges for a still picture, and the blur of what's
+    // out of focus. As with a real lens: focused close, little is sharp;
+    // focused further off, more and more, until (past a few hundred
+    // metres) everything to the horizon is; a long zoom makes it shallower
+    const far = focusDistance();
+    const zoom = 60 / fov;
+    let depth = far === null ? 0 : Math.max(0.6, (far * 0.35 + far * far / 120) / (zoom * zoom));
+    // (focused far enough off: sharp all the way to the horizon)
+    if (far !== null && far * zoom > 250) depth = 100000;
+    setLens({ still: true, focus: far, depth, blur: 2.5 });
 
     liveWait -= dt;
     if (judge && liveWait <= 0) {
