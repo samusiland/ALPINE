@@ -1051,7 +1051,7 @@ export function createRoadTextures(): RoadTextures {
             const shift = (wander[i] - 0.5) * 0.06;
             const rut = Math.max(...[0.3, 0.7].map(c => 1 - smooth(0.035, 0.1, Math.abs(u - c - shift))));
             // along the kerbs: loose, cleaner snow pushed aside
-            const edge = 1 - smooth(0.04, 0.16, Math.min(u, 1 - u));
+            const edge = 1 - smooth(0.02, 0.08, Math.min(u, 1 - u));
             // packed snow, dirtier where it's trodden (blotchy)
             let c = mixc(PACKED, DIRTY, smooth(0.45, 0.8, mid[i] * 0.6 + big[i] * 0.4) * 0.7);
             c = mixc(c, RUT, rut * 0.8);
@@ -1060,7 +1060,7 @@ export function createRoadTextures(): RoadTextures {
             const slush = smooth(0.44, 0.54, n * (0.55 + rut * 0.6) + fine[i] * 0.08 - edge * 0.4) - bare;
             c = mixc(c, SLUSH, slush * 0.6);
             c = mixc(c, ASPHALT, bare);
-            c = mixc(c, CLEAN, edge * (0.6 + 0.4 * fine[i]));
+            c = mixc(c, CLEAN, edge * (0.3 + 0.3 * fine[i]));
             // fine grain everywhere, grit specks (brown) on the snow
             const g = (grain[i] - 0.5) * 22;
             let r = c[0] + g, gg = c[1] + g, b = c[2] + g;

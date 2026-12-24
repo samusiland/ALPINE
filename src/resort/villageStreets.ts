@@ -255,6 +255,14 @@ export class VillageStreets {
             const hit = this.index.nearest(x, z, 8, st => st !== self && isMain(st));
             return !!hit && hit.distance < hit.street.width / 2 - 0.1;
         };
+        // At a junction, the bigger street's road shows on top: wider, or
+        // as wide and longer (the through street, not the side lane)
+        const lengthOf = new Map(streets.map(st => [st, st.points.reduce((sum, p, i) => i ? sum + Math.hypot(p[0] - st.points[i - 1][0], p[1] - st.points[i - 1][1]) : 0, 0)]));
+        const bigger = (a: Street, b: Street) => a.width !== b.width ? a.width > b.width : lengthOf.get(a)! > lengthOf.get(b)!;
+        const underBigger = (x: number, z: number, self: Street) => {
+            const hit = this.index.nearest(x, z, 8, st => st !== self && st.name !== self.name && isMain(st) && bigger(st, self));
+            return !!hit && hit.distance < hit.street.width / 2 - 0.1;
+        };
         // At a corner (two streets' ends meeting at an angle) each road
         // runs on a little past the corner, filling the gap on the outside
         const ends = new Map<string, { street: Street; dx: number; dz: number }[]>();
@@ -316,7 +324,10 @@ export class VillageStreets {
                     const p = paved[r];
                     const off = -road + (2 * road * c) / across;
                     const x = p.x + p.rx * off, z = p.z + p.rz * off;
-                    return [x, height(x, z) + 0.09 + rank, z];
+                    // (where it overlaps a bigger street at a junction, it
+                    // dips just under that street's road: only one shows)
+                    const under = underBigger(x, z, s) ? 0.05 : 0;
+                    return [x, height(x, z) + 0.09 + rank - under, z];
                 }, {
                     color: () => [255, 255, 255],
                     uv: (r, c) => [c / across, paved[r].d / ROAD_REPEAT],
