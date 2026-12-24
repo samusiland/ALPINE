@@ -470,7 +470,7 @@ function photoFrames(count: number): { x: number; y: number; w: number; h: numbe
         const w = 0.42, h = 0.24;
         const x = (col - (across - 1) / 2) * 0.54, y = 1.55 - (rows - 1) * 0.18 + row * 0.36;
         block(x - w / 2 - 0.03, y - h / 2 - 0.03, 0, x + w / 2 + 0.03, y + h / 2 + 0.03, 0.025, DARK_WOOD);
-        block(x - w / 2 - 0.012, y - h / 2 - 0.012, 0.025, x + w / 2 + 0.012, y + h / 2 + 0.012, 0.027, [236, 232, 224]);   // the mount
+        block(x - w / 2 - 0.012, y - h / 2 - 0.012, 0.025, x + w / 2 + 0.012, y + h / 2 + 0.012, 0.03, [236, 232, 224]);    // the mount
         spots.push({ x, y, w, h });
     }
     return spots;
@@ -529,7 +529,7 @@ interface Room {
     solids: Footprint[];
     bed: { x: number; z: number } | null;
     wasOnFoot: boolean;
-    photos: { material: pc.StandardMaterial; texture: pc.Texture; gone: boolean }[];
+    photos: { material: pc.StandardMaterial; texture: pc.Texture | null; gone: boolean }[];
 }
 
 function hexToRgb(hex: string): RGB {
@@ -811,7 +811,7 @@ export class HomeInterior {
             }
             return false;
         };
-        const framed: { x: number; y: number; z: number; deg: number; w: number; h: number; picture: string }[] = [];
+        const framed: { m: pc.Mat4; x: number; y: number; w: number; h: number; picture: string }[] = [];
         if (shows(look, 'trophies')) {
             const cups: RGB[] = [];
             for (const want of [1, 2, 3]) for (const r of Object.values(career.races)) if (r.place === want) cups.push(want === 1 ? GOLD : want === 2 ? SILVER : BRONZE);
@@ -822,12 +822,8 @@ export class HomeInterior {
             const width = pictures.length >= 3 ? 1.7 : pictures.length * 0.54 + 0.2;
             if (pictures.length) onWall(width, () => {
                 // (where the frames are, in the room: for the pictures, added after)
-                const m = b.transform!;
-                for (const [i, f] of photoFrames(pictures.length).entries()) {
-                    const at = m.transformPoint(new pc.Vec3(f.x, f.y, 0.028));
-                    const ahead = m.transformVector(new pc.Vec3(0, 0, 1));
-                    framed.push({ x: at.x, y: at.y, z: at.z, deg: Math.atan2(ahead.x, ahead.z) * 180 / Math.PI, w: f.w, h: f.h, picture: pictures[i].picture });
-                }
+                const m = b.transform!.clone();
+                for (const [i, f] of photoFrames(pictures.length).entries()) framed.push({ m, x: f.x, y: f.y, w: f.w, h: f.h, picture: pictures[i].picture });
             });
         }
         if (shows(look, 'skis')) onWall(0.95, () => skiWall(hexToRgb(settings.outfit.skis)));
@@ -963,28 +959,38 @@ export class HomeInterior {
         entity.setEulerAngles(0, Math.atan2(fx, fz) * 180 / Math.PI, 0);
         app.root.addChild(entity);
 
-        // your photos in their frames (each its own picture, loaded from the photo book)
-        const photos: { material: pc.StandardMaterial; texture: pc.Texture; gone: boolean }[] = [];
+        // your photos in their frames (each its own picture, loaded from the photo book):
+        // a flat card in front of the frame's mount, the picture put on once it's loaded
+        const photos: { material: pc.StandardMaterial; texture: pc.Texture | null; gone: boolean }[] = [];
         for (const f of framed) {
-            // (pictures are stored top row first: flipped the way the plane expects)
-            const texture = new pc.Texture(app.graphicsDevice, { width: 4, height: 4, format: pc.PIXELFORMAT_RGBA8, mipmaps: true, name: 'Home photo', flipY: true });
+            const card = new MeshBuilder();
+            // (clearly in front of the mount: a millimetre apart, the two flicker at a distance)
+            const corner = (r: number, c: number): Vec3Tuple => {
+                const p = f.m.transformPoint(new pc.Vec3(f.x - f.w / 2 + c * f.w, f.y - f.h / 2 + r * f.h, 0.045));
+                return [p.x, p.y, p.z];
+            };
+            const n = f.m.transformVector(new pc.Vec3(0, 0, 1));
+            // (a picture's first row is its top)
+            card.addSurface(1, 1, corner, { uv: (r, c) => [c, 1 - r], facing: [n.x, n.y, n.z] });
             const material = new pc.StandardMaterial();
-            material.diffuseMap = texture;
+            material.diffuse = new pc.Color(0.88, 0.87, 0.84);
             material.gloss = 0.5;
             material.update();
+            const child = new pc.Entity('Home photo');
+            child.addComponent('render', { meshInstances: [new pc.MeshInstance(card.toMesh(app.graphicsDevice), material)], castShadows: false });
+            entity.addChild(child);
+            const entry: { material: pc.StandardMaterial; texture: pc.Texture | null; gone: boolean } = { material, texture: null, gone: false };
             const image = new Image();
-            const entry = { material, texture, gone: false };
-            image.onload = () => { if (!entry.gone) texture.setSource(image); };
+            image.onload = () => {
+                if (entry.gone) return;
+                const texture = new pc.Texture(app.graphicsDevice, { width: image.width, height: image.height, format: pc.PIXELFORMAT_RGBA8, mipmaps: true, name: 'Home photo' });
+                texture.setSource(image);
+                entry.texture = texture;
+                material.diffuseMap = texture;
+                material.diffuse = new pc.Color(1, 1, 1);
+                material.update();
+            };
             image.src = f.picture;
-            const pivot = new pc.Entity('Home photo');
-            pivot.setLocalPosition(f.x, f.y, f.z);
-            pivot.setLocalEulerAngles(0, f.deg, 0);
-            const plane = new pc.Entity();
-            plane.addComponent('render', { type: 'plane', material, castShadows: false });
-            plane.setLocalEulerAngles(90, 0, 0);
-            plane.setLocalScale(f.w, 1, f.h);
-            pivot.addChild(plane);
-            entity.addChild(pivot);
             photos.push(entry);
         }
 
@@ -1177,7 +1183,7 @@ export class HomeInterior {
         for (const l of r.lights) l.destroy();
         r.fire?.destroy();
         r.fireLight?.destroy();
-        for (const p of r.photos) { p.gone = true; p.material.destroy(); p.texture.destroy(); }
+        for (const p of r.photos) { p.gone = true; p.material.destroy(); p.texture?.destroy(); }
         this.room = null;
     }
 

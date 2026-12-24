@@ -30,7 +30,7 @@ export interface StyleChoice { id: string; name: string; color: RGB; second?: RG
 export const STYLES: Record<StylePart, { label: string; choices: StyleChoice[] }> = {
     walls: { label: 'Walls', choices: [
         { id: 'pine', name: 'Arolla pine', color: [200, 150, 96] },
-        { id: 'larch', name: 'Old larch', color: [96, 62, 38] },
+        { id: 'larch', name: 'Old larch', color: [68, 42, 26] },
         { id: 'white', name: 'Whitewashed', color: [226, 220, 208] },
         { id: 'grey', name: 'Grey-washed', color: [168, 164, 158] }
     ] },
