@@ -1,5 +1,4 @@
 import * as pc from 'playcanvas';
-import { app } from '../engine';
 import { player, placePlayer, setWalkLeader } from '../player';
 import type { PlayerInput } from '../input';
 import { isMenuOpen } from '../menu';
@@ -13,7 +12,7 @@ import { snapCamera } from '../camera';
 import { nightLightsOn } from './nightLights.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
-import { createGuide, poseGuide, createRope, hangRope, showRope, addSolvayHut, addFixedRopes, addSummitCross, createFallingRocks, type Guide, type Rope } from './matterhornModels.ts';
+import { createGuide, poseGuide, createRope, hangRope, showRope, addSolvayHut, addFixedRopes, addSummitCross, createFallingRocks, createHeadlamp, aimHeadlamp, hideHeadlamp, type Guide, type Rope, type Headlamp } from './matterhornModels.ts';
 import { soundSystem, soundOutput } from '../audio';
 import type { Vec3Tuple } from '../meshBuilder';
 
@@ -27,8 +26,12 @@ import type { Vec3Tuple } from '../meshBuilder';
 //     ridge: the Moseley slabs, the Solvay hut (the little emergency
 //     shelter at 4,003 m), the Shoulder, the fixed ropes, the Roof (the
 //     last snow slope) and the summit, 4,478 m, as the sun comes up
-//   - hold W to climb behind your guide (SHIFT a little faster, ENTER
-//     skips to the next landmark; the time passes as it really would)
+//   - your guide leads, you follow on the rope: hold W to climb after
+//     him (SHIFT a little faster, ENTER skips to the next landmark; the
+//     time passes as it really would). Fall behind and the rope goes
+//     tight: he waits and calls you up. On the steep steps he climbs a
+//     rope length first, turns round to hold the rope, and calls you up
+//     to him; at each landmark he waits for you
 //   - on top: look around, then 1 paraglide down to Zermatt, 2 jump off
 //     the north face in the wingsuit, or 3 climb down with your guide
 // --------------------------------------------------
@@ -40,7 +43,15 @@ const PACE = 1.9;                   // m/s along the route holding W
 const FAST = 3.0;                   // with SHIFT
 const REAL_PACE = 0.13;             // m/s a real party makes along the ridge (for the time skipped)
 const STEP = 4;                     // metres between the route's points
-const AHEAD = 6;                    // metres the guide is ahead of you on the rope
+const AHEAD = 6;                    // metres the guide starts ahead of you
+const ROPE = 10;                    // metres of rope between you
+const CLOSE = 2.4;                  // the nearest you come up behind him
+const GUIDE_PACE = 1.75;            // m/s he climbs on easy ground
+const GUIDE_STEEP = 1.3;            // m/s up a steep step (leading it)
+const STEEP = 0.5;                  // how steep (0..1, see the scramble) a step he leads first
+const HARD_PARTS = ['MOSELEY', 'SHOULDER'];             // where he does: the slabs, the fixed ropes
+const HARD_LENGTH = 60;             // metres on from those landmarks (the Shoulder: up to the Roof)
+const MARK_REST = 2.5;              // seconds he stops with you at a landmark
 const LOST = 30;                    // metres off the route: you were moved away (map, heli, R)
 const EVENING = 18 * 60, START = 3 * 60 + 30;           // dinner at the hut; off at 3:30
 
@@ -79,6 +90,10 @@ const LANDMARKS: [number, string][] = [
 ];
 
 type Phase = 'idle' | 'toHut' | 'climb' | 'summit' | 'down';
+// what your guide is doing: climbing (you follow), leading a steep step
+// (you wait for him), holding the rope for you to climb up to him,
+// waiting for a tight rope to go slack, stopped with you at a landmark
+type GuideDoing = 'climb' | 'lead' | 'belay' | 'wait' | 'mark';
 interface RoutePoint { x: number; y: number; z: number; s: number }
 
 export class MatterhornClimb {
@@ -92,7 +107,13 @@ export class MatterhornClimb {
     private readonly startS: number = 0;             // where the climb starts (outside the hut)
     private readonly guide: Guide;
     private readonly rope: Rope;
-    private readonly lamp: pc.Entity;
+    private readonly lamp: Headlamp;
+    private readonly guideLamp: Headlamp;
+    private doing: GuideDoing = 'climb';
+    private holdS = 0;              // where you wait while he leads a step
+    private guideMark = 0;          // the next landmark he stops at
+    private restTime = 0;
+    private callTime = 0;           // (not calling out every second)
     private readonly hint: HTMLDivElement;
     private readonly card: HTMLDivElement;
     private phase: Phase = 'idle';
@@ -124,14 +145,11 @@ export class MatterhornClimb {
         showRope(this.rope, false);
         this.rocks = createFallingRocks(macro);
 
-        // your headlamp (on at night)
-        this.lamp = new pc.Entity('Headlamp');
-        this.lamp.addComponent('light', {
-            type: 'spot', color: new pc.Color(1, 0.97, 0.9), intensity: 1.6, range: 28,
-            innerConeAngle: 14, outerConeAngle: 32, falloffMode: pc.LIGHTFALLOFF_LINEAR, castShadows: false
-        });
-        this.lamp.enabled = false;
-        app.root.addChild(this.lamp);
+        // the headlamps (on at night): yours and his (his glows from his
+        // helmet already)
+        this.lamp = createHeadlamp('Headlamp');
+        this.guideLamp = createHeadlamp('Guide headlamp', 0.85);
+        this.guideLamp.glow.enabled = false;
 
         this.hint = document.createElement('div');
         this.hint.className = 'race-hint shop-hint climb-hint';
@@ -325,17 +343,25 @@ export class MatterhornClimb {
         player.scramble += (scramble - player.scramble) * Math.min(1, dt * 3);
         want *= 1 - 0.4 * player.scramble;
         if (this.breath < TIRED) want = Math.min(want, PACE * 0.35);
+        // on the rope behind him: never past him (and staying put while
+        // he leads a step); slowing as you come up to him
+        const most = this.mostS();
+        want = Math.min(want, Math.max(0, most - this.s) * 1.6);
         this.pace += (want - this.pace) * Math.min(1, dt * 4);
         player.pressedToRock = this.rockT >= 0 && this.pace < 0.25;
         const before = this.s;
-        this.s = Math.min(this.length, this.s + this.pace * dt);
+        this.s = Math.min(this.length, Math.max(before, Math.min(most, this.s + this.pace * dt)));
         const p = this.at(this.s);
         if (this.phase === 'summit') {
             // look around up there (A D)
             const turn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
             player.heading += turn * 70 * dt;
         } else {
-            const target = this.headingAt(this.s + 1);
+            // A D: look around (back to the way up as you climb on)
+            const turn = this.phase === 'climb' ? (input.left ? 1 : 0) - (input.right ? 1 : 0) : 0;
+            if (turn) this.look = Math.max(-150, Math.min(150, this.look + turn * 80 * dt));
+            else if (this.pace > 0.3) this.look *= Math.max(0, 1 - dt * 1.5);
+            const target = this.headingAt(this.s + 1) + this.look;
             const d = ((target - player.heading + 540) % 360) - 180;
             player.heading += d * Math.min(1, dt * 5);
         }
@@ -346,6 +372,88 @@ export class MatterhornClimb {
         player.speed = this.pace;
         player.walkCycle += (this.s - before) / 1.3;
     };
+
+    // How far up you may go: behind him on the rope (all the way once
+    // he's on the top), or where you are while he leads a step
+    private mostS(): number {
+        if (this.phase !== 'climb') return this.length;
+        if (this.doing === 'lead') return Math.max(this.s, this.holdS);
+        if (this.guideS >= this.length - 0.5) return this.length;
+        return Math.max(this.s, this.guideS - CLOSE);
+    }
+
+    // how steep the ridge is at a point (0 a path, 1 a hand-over-hand step)
+    private steepAt(s: number): number {
+        const grade = (this.at(s + 3).y - this.at(s - 3).y) / 6;
+        return Math.max(0, Math.min(1, (grade - 0.22) / 0.45));
+    }
+
+    // the hard parts, where he leads a rope length at a time: the
+    // Moseley slabs, and from the Shoulder up the fixed ropes to the Roof
+    private hardAt(s: number): boolean {
+        for (let i = 0; i < this.marks.length; i++) {
+            const m = this.marks[i];
+            if (!HARD_PARTS.some(h => m.name.includes(h))) continue;
+            const end = m.name.includes('SHOULDER') ? (this.marks[i + 1]?.s ?? m.s + HARD_LENGTH) : m.s + HARD_LENGTH;
+            if (s >= m.s - 10 && s <= end) return true;
+        }
+        return false;
+    }
+
+    private say(text: string, time = 4.5) {
+        this.talk = text;
+        this.talkTime = time;
+        this.callTime = 6;
+    }
+
+    // ---------- YOUR GUIDE LEADS ----------
+
+    private guideClimbs(dt: number) {
+        const gap = this.guideS - this.s;
+        this.callTime -= dt;
+        let pace = 0;
+        if (this.rockT >= 0) {
+            // (pressed against the rock too)
+        } else if (this.doing === 'mark') {
+            if (gap < CLOSE + 1.2) this.restTime -= dt;
+            if (this.restTime <= 0) this.doing = 'climb';
+        } else if (this.doing === 'belay') {
+            if (gap < CLOSE + 0.8) {
+                this.doing = 'climb';
+                if (!this.hardAt(this.guideS + 3) && this.callTime < 0) this.say('YOUR GUIDE: "GOOD. EASIER NOW, WE MOVE TOGETHER."', 3.5);
+            }
+        } else if (this.doing === 'wait') {
+            if (gap < ROPE - 3) this.doing = 'climb';
+        } else if (this.doing === 'lead') {
+            // up the step, a rope length; then he turns to hold the rope
+            pace = GUIDE_STEEP;
+            if (gap >= ROPE - 0.5 || !this.hardAt(this.guideS + 2) || this.guideS >= this.length) {
+                this.doing = 'belay';
+                this.say('YOUR GUIDE: "OK, I\'VE GOT YOU! CLIMB!"  ·  HOLD W TO CLIMB UP TO HIM', 5);
+            }
+        } else {
+            pace = GUIDE_PACE * (1 - 0.45 * this.steepAt(this.guideS));
+            const mark = this.marks[this.guideMark];
+            if (mark && this.guideS >= mark.s) {
+                this.guideMark++;
+                this.doing = 'mark';
+                this.restTime = MARK_REST;
+                pace = 0;
+            } else if (gap >= ROPE) {
+                this.doing = 'wait';
+                pace = 0;
+                if (this.callTime < 0) this.say(this.breath < TIRED
+                    ? 'YOUR GUIDE: "TAKE YOUR TIME. BREATHE. I\'LL WAIT."'
+                    : 'YOUR GUIDE: "TIGHT ROPE! COME ON, KEEP UP."', 3.5);
+            } else if (gap < CLOSE + 1.5 && this.hardAt(this.guideS + 3) && this.steepAt(this.guideS + 3) >= STEEP && this.guideS < this.length - 8) {
+                // a steep step ahead: you wait, he goes first
+                this.doing = 'lead';
+                this.holdS = this.s;
+                this.say('YOUR GUIDE: "STEEP STEP. WAIT HERE, I GO FIRST."', 4);
+            }
+        }
+        this.guideS = Math.min(this.length, this.guideS + pace * dt);
+    }
 
     // ---------- EACH FRAME ----------
 
@@ -432,6 +540,10 @@ export class MatterhornClimb {
                 setFade(0);
                 this.phase = 'climb';
                 this.breath = 1;
+                this.doing = 'climb';
+                this.look = 0;
+                this.guideMark = 0;
+                this.callTime = 0;
                 this.rockIn = this.nextRockfall();
                 showTrick('THE HÖRNLI RIDGE · 1,200 M TO THE SUMMIT', 3);
             }
@@ -464,6 +576,7 @@ export class MatterhornClimb {
         }
         this.updateBreath(dt);
         this.updateRockfall(dt);
+        if (this.skip < 0) this.guideClimbs(dt);
         if (this.s >= this.length - 0.5) { this.reachTop(); return; }
 
         // ENTER: skip to the next landmark (a quick fade; the time it
@@ -477,6 +590,9 @@ export class MatterhornClimb {
                 setClock((clockMinutes() + minutes) % 1440);
                 this.s = Math.min(this.length, this.skip);
                 this.guideS = Math.min(this.length, this.s + AHEAD);
+                this.doing = 'climb';
+                this.restTime = 0;
+                while (this.guideMark < this.marks.length && this.marks[this.guideMark].s <= this.guideS) this.guideMark++;
                 this.lead(0, { accelerate: false } as PlayerInput);
                 snapCamera();
             } else {
@@ -489,11 +605,19 @@ export class MatterhornClimb {
         const where = `${next ? `${next.name === 'THE SUMMIT' ? 'THE SUMMIT' : next.name.split(' · ')[0]} IN ${Math.max(0, Math.round(next.s - this.s))} M` : ''} · ${Math.round(left)} M TO THE TOP`;
         const bars = Math.round(this.breath * 10);
         const breath = `BREATH ${'▮'.repeat(bars)}${'▯'.repeat(10 - bars)}${this.breath < TIRED ? ' · OUT OF BREATH: STOP TO REST' : ''}`;
+        const gap = this.guideS - this.s;
+        const slack = Math.max(0, Math.min(1, (ROPE - gap) / (ROPE - CLOSE)));
+        const ropeBars = Math.round(slack * 10);
+        const doing = this.doing === 'lead' ? 'YOUR GUIDE IS LEADING THE STEP ABOVE: WAIT FOR HIS CALL'
+            : this.doing === 'belay' ? 'HE HAS YOU ON THE ROPE: CLIMB UP TO HIM'
+            : this.doing === 'wait' ? 'TIGHT ROPE: HE IS WAITING FOR YOU'
+            : this.doing === 'mark' ? 'HE WAITS FOR YOU HERE' : 'FOLLOW YOUR GUIDE';
+        const rope = `ROPE ${'▮'.repeat(ropeBars)}${'▯'.repeat(10 - ropeBars)} ${gap >= ROPE - 1 ? 'TIGHT' : 'SLACK'} · ${doing}`;
         let top = where;
         if (this.rockT >= 0 && this.rockT < ROCKFALL_WARNING + ROCKFALL_PASS) top = 'ROCKFALL! LET GO OF W: PRESS YOURSELF AGAINST THE ROCK!';
         else if (this.talkTime > 0) top = this.talk;
         this.talkTime -= dt;
-        this.setHint(`${top}\n${breath}\nHOLD W TO CLIMB · SHIFT PUSH ON · ENTER SKIP AHEAD · X TURN BACK`);
+        this.setHint(`${top}\n${rope}\n${breath}\nHOLD W TO CLIMB · A D LOOK AROUND · SHIFT PUSH ON · ENTER SKIP AHEAD · X TURN BACK`);
     }
 
     private nextRockfall(): number {
@@ -745,7 +869,8 @@ export class MatterhornClimb {
         this.setHint('');
         this.setCard('');
         showRope(this.rope, false);
-        this.lamp.enabled = false;
+        hideHeadlamp(this.lamp);
+        hideHeadlamp(this.guideLamp);
     }
 
     // ---------- THE GUIDE, THE ROPE AND THE HEADLAMP ----------
@@ -769,7 +894,8 @@ export class MatterhornClimb {
                 g.root.enabled = near;
                 if (near) poseGuide(g, m.x, this.ground.surfaceHeight(m.x, m.z), m.z, m.heading + 180, 0, 0);
             }
-            this.lamp.enabled = false;
+            hideHeadlamp(this.lamp);
+            hideHeadlamp(this.guideLamp);
             g.lamp.enabled = false;
             return;
         }
@@ -777,13 +903,27 @@ export class MatterhornClimb {
         showRope(this.rope, climbing);
         if (!climbing) return;
 
-        // he keeps a rope's length ahead (and waits at the top)
-        const target = Math.min(this.length, this.s + AHEAD);
-        const before = this.guideS;
-        this.guideS += Math.max(-1, Math.min(1, target - this.guideS)) * Math.min(1, dt * 3) * 3;
-        if (Math.abs(this.guideS - target) > 15) this.guideS = target;
+        // climbing he leads (guideClimbs); before that he stands a few
+        // steps up from you
+        if (this.phase !== 'climb') {
+            const target = Math.min(this.length, this.s + AHEAD);
+            this.guideS += Math.max(-1, Math.min(1, target - this.guideS)) * Math.min(1, dt * 3) * 3;
+            if (Math.abs(this.guideS - target) > 15) this.guideS = target;
+        }
+        const step = this.guideS - this.lastGuideS;
+        this.lastGuideS = this.guideS;
         const p = this.at(this.guideS);
         let heading = this.headingAt(this.guideS + 1);
+        // stopped for you: he turns round to watch you come up (and to
+        // take in the rope)
+        const facing = this.phase === 'climb' && (this.doing === 'belay' || this.doing === 'wait' || this.doing === 'mark') && this.guideS - this.s > CLOSE + 0.6;
+        const turn = facing ? 1 : 0;
+        this.guideTurn += (turn - this.guideTurn) * Math.min(1, dt * 3);
+        if (this.guideTurn > 0.01) {
+            const back = Math.atan2(player.x - p.x, player.z - p.z) * 180 / Math.PI;
+            const d = ((back - heading + 540) % 360) - 180;
+            heading += d * this.guideTurn;
+        }
         let gx = p.x, gz = p.z;
         if (this.phase === 'summit') {
             // beside you on top, a step aside
@@ -794,26 +934,46 @@ export class MatterhornClimb {
         }
         const ahead = this.at(this.guideS + 2);
         const slope = (ahead.y - p.y) / 2;
-        poseGuide(g, gx, this.ground.surfaceHeight(gx, gz), gz, heading, this.guideS - before, slope);
+        poseGuide(g, gx, this.ground.surfaceHeight(gx, gz), gz, heading, step, this.guideTurn > 0.5 ? 0 : slope);
 
-        // the rope: your harness to his
+        // the rope: your harness to his (tight: straight; slack: hanging)
         this.waist.set(player.x, player.y + 0.95, player.z);
         this.guideWaist.set(gx, this.ground.surfaceHeight(gx, gz) + 0.95, gz);
-        hangRope(this.rope, this.waist, this.guideWaist, 0.6);
+        const slack = ROPE - this.waist.distance(this.guideWaist);
+        hangRope(this.rope, this.waist, this.guideWaist, Math.max(0.04, Math.min(1.2, slack * 0.16)));
 
-        // headlamps in the dark
+        // headlamps in the dark: yours up the ridge where you're going
+        // (bobbing a little with your steps), his ahead of him, or down
+        // at you when he's turned round
         const dark = nightLightsOn();
         g.lamp.enabled = dark > 0.3;
-        this.lamp.enabled = dark > 0.3;
-        if (this.lamp.enabled) {
-            const h = player.heading * Math.PI / 180;
-            this.lamp.setPosition(player.x + Math.sin(h) * 0.2, player.y + 1.75, player.z + Math.cos(h) * 0.2);
-            // (a spot shines down its -Y: turned to shine ahead and down)
-            this.lamp.setEulerAngles(0, player.heading, 0);
-            this.lamp.rotateLocal(-62, 0, 0);
-            this.lamp.light!.intensity = 1.6 * Math.min(1, dark * 1.4);
+        const h = player.heading * Math.PI / 180;
+        const bob = Math.sin(player.walkCycle * Math.PI * 2) * 0.03 * Math.min(1, this.pace);
+        this.lampFrom.set(player.x + Math.sin(h) * 0.16, player.y + 1.73 + bob, player.z + Math.cos(h) * 0.16);
+        if (this.phase === 'summit' || Math.abs(this.look) > 12) {
+            const x = player.x + Math.sin(h) * 9, z = player.z + Math.cos(h) * 9;
+            this.lampAt.set(x, this.ground.surfaceHeight(x, z) + 0.5, z);
+        } else {
+            const ahead = this.at(this.s + 7 + player.scramble * -3);
+            this.lampAt.set(ahead.x, ahead.y + 0.4 + bob * 4, ahead.z);
         }
+        aimHeadlamp(this.lamp, this.lampFrom, this.lampAt, dark, dt);
+        g.lamp.getWorldTransform().getTranslation(this.guideFrom);
+        if (this.guideTurn > 0.5) this.guideAt.set(player.x, player.y + 1.1, player.z);
+        else {
+            const ahead = this.at(this.guideS + 6);
+            this.guideAt.set(ahead.x, ahead.y + 0.3, ahead.z);
+        }
+        aimHeadlamp(this.guideLamp, this.guideFrom, this.guideAt, dark, dt);
     }
+
+    private look = 0;               // degrees you've turned to look around
+    private lastGuideS = 0;
+    private guideTurn = 0;
+    private readonly lampFrom = new pc.Vec3();
+    private readonly lampAt = new pc.Vec3();
+    private readonly guideFrom = new pc.Vec3();
+    private readonly guideAt = new pc.Vec3();
 
     // For the map: the meeting point (Schwarzsee)
     meetingPoint(): { x: number; z: number } | null {

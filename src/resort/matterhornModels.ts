@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { app } from '../engine';
+import { app, cameraEntity } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { MacroMaps } from './macroMaps.ts';
@@ -321,4 +321,133 @@ export function createFallingRocks(macro: MacroMaps, count = 6): pc.Entity[] {
         rocks.push(root);
     }
     return rocks;
+}
+
+// ---------- HEADLAMPS ----------
+// A real head torch: a bright spot where you look, a faint beam in the
+// cold air (you see it from behind, as climbers do on the ridge at
+// night), the lamp's own glow on the helmet and the light thrown back
+// off the rock and snow it shines on
+
+export interface Headlamp {
+    root: pc.Entity;            // at the lamp, its -Z the way it shines
+    spot: pc.Entity;
+    beam: pc.Entity;
+    glow: pc.Entity;
+    bounce: pc.Entity;
+    aim: pc.Vec3;               // where it shines (smoothed: a head turns, not snaps)
+    started: boolean;
+    power: number;
+}
+
+const BEAM_LENGTH = 11;
+const LAMP = 1.0;                // the spot's brightness
+const BOUNCE = 0.16;             // the light thrown back off the rock
+
+let beamMaterial: pc.StandardMaterial | null = null;
+let glowMaterial: pc.StandardMaterial | null = null;
+
+export function createHeadlamp(name: string, power = 1): Headlamp {
+    const root = new pc.Entity(name);
+    // the spot shines down its -Y: turned to shine along the root's -Z
+    const spot = new pc.Entity(`${name} light`);
+    spot.addComponent('light', {
+        type: 'spot', color: new pc.Color(1, 0.97, 0.92), intensity: LAMP * power, range: 34,
+        innerConeAngle: 6, outerConeAngle: 30, falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED, castShadows: false
+    });
+    spot.setLocalEulerAngles(90, 0, 0);
+    root.addChild(spot);
+
+    // the beam: a soft strip of light along the way it shines, brightest
+    // down its middle and just in front of the lamp, fading out to the
+    // sides and along it, turned about its length to face the camera
+    // (so it looks like a glowing shaft of air from anywhere, no edges)
+    if (!beamMaterial) {
+        beamMaterial = new pc.StandardMaterial();
+        beamMaterial.diffuse = new pc.Color(0, 0, 0);
+        beamMaterial.specular = new pc.Color(0, 0, 0);
+        beamMaterial.emissive = new pc.Color(1, 0.97, 0.9);
+        beamMaterial.emissiveVertexColor = true;
+        beamMaterial.useLighting = false;
+        beamMaterial.useSkybox = false;
+        beamMaterial.blendType = pc.BLEND_ADDITIVE;
+        beamMaterial.depthWrite = false;
+        beamMaterial.cull = pc.CULLFACE_NONE;
+        beamMaterial.update();
+    }
+    const b = new MeshBuilder();
+    const ROWS = 16, COLS = 12;
+    b.addSurface(ROWS, COLS, (r, c) => {
+        const d = (r / ROWS) * BEAM_LENGTH;
+        return [(c / COLS * 2 - 1) * (0.05 + d * 0.33), 0, -d];
+    }, {
+        color: (r, c) => {
+            const along = r / ROWS, across = c / COLS * 2 - 1;
+            const v = Math.round(34 * Math.pow(1 - along, 1.7) * Math.min(1, along * 10) * Math.exp(-across * across * 4.5) * (1 - across * across));
+            return [v, v, v];
+        }
+    });
+    const beam = new pc.Entity(`${name} beam`);
+    beam.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), beamMaterial)], castShadows: false, receiveShadows: false });
+    root.addChild(beam);
+
+    // the lamp itself, glowing (seen from in front: the guide turned to you)
+    if (!glowMaterial) {
+        glowMaterial = new pc.StandardMaterial();
+        glowMaterial.diffuse = new pc.Color(0, 0, 0);
+        glowMaterial.emissive = new pc.Color(1, 0.97, 0.88);
+        glowMaterial.emissiveIntensity = 8;
+        glowMaterial.useLighting = false;
+        glowMaterial.update();
+    }
+    const glow = new pc.Entity(`${name} glow`);
+    glow.addComponent('render', { type: 'sphere', material: glowMaterial, castShadows: false, receiveShadows: false });
+    glow.setLocalScale(0.026, 0.022, 0.016);
+    root.addChild(glow);
+
+    // the light thrown back off the lit rock (soft, all round)
+    const bounce = new pc.Entity(`${name} bounce`);
+    bounce.addComponent('light', {
+        type: 'omni', color: new pc.Color(0.95, 0.95, 1), intensity: BOUNCE * power, range: 7,
+        falloffMode: pc.LIGHTFALLOFF_INVERSESQUARED, castShadows: false
+    });
+    app.root.addChild(bounce);
+
+    root.enabled = false;
+    bounce.enabled = false;
+    app.root.addChild(root);
+    return { root, spot, beam, glow, bounce, aim: new pc.Vec3(), started: false, power };
+}
+
+// The lamp at `from` (the forehead), shining at `at`; `on` 0..1 (how dark it is)
+export function aimHeadlamp(lamp: Headlamp, from: pc.Vec3, at: pc.Vec3, on: number, dt: number, beam = true) {
+    const lit = on > 0.3;
+    lamp.root.enabled = lit;
+    lamp.bounce.enabled = lit;
+    if (!lit) { lamp.started = false; return; }
+    if (!lamp.started) { lamp.aim.copy(at); lamp.started = true; }
+    else lamp.aim.lerp(lamp.aim, at, Math.min(1, dt * 6));
+    lamp.root.setPosition(from);
+    if (lamp.aim.distance(from) > 0.1) lamp.root.lookAt(lamp.aim);
+    const k = Math.min(1, on * 1.4);
+    lamp.spot.light!.intensity = LAMP * lamp.power * k;
+    lamp.beam.enabled = beam;
+    if (beam) {
+        // (turned about its length, its face to the camera)
+        inverse.copy(lamp.root.getWorldTransform()).invert();
+        inverse.transformPoint(cameraEntity.getPosition(), local);
+        lamp.beam.setLocalEulerAngles(0, 0, Math.atan2(-local.x, local.y) * 180 / Math.PI);
+    }
+    // (the bounce: a little back from where it lands, towards the lamp)
+    lamp.bounce.setPosition(lamp.aim.x + (from.x - lamp.aim.x) * 0.25, lamp.aim.y + 0.6, lamp.aim.z + (from.z - lamp.aim.z) * 0.25);
+    lamp.bounce.light!.intensity = BOUNCE * lamp.power * k;
+}
+
+const inverse = new pc.Mat4();
+const local = new pc.Vec3();
+
+export function hideHeadlamp(lamp: Headlamp) {
+    lamp.root.enabled = false;
+    lamp.bounce.enabled = false;
+    lamp.started = false;
 }

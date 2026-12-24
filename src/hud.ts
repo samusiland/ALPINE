@@ -181,7 +181,7 @@ const CLIMB_CONTROLS: Control[] = [
     ['W', 'CLIMB (FOLLOW YOUR GUIDE)'],
     ['SHIFT', 'HOLD TO CLIMB FASTER'],
     ['ENTER', 'SKIP AHEAD (NEXT LANDMARK)'],
-    ['A D', 'LOOK AROUND (ON TOP)'],
+    ['A D', 'LOOK AROUND'],
     ['X', 'TURN BACK']
 ];
 
