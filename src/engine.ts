@@ -135,6 +135,70 @@ pc.ShaderChunks.get(app.graphicsDevice, pc.SHADERLANGUAGE_GLSL).set('fogPS', HAZ
     scope.resolve('hazeHeight').setValue(0);
     scope.resolve('hazeFalloff').setValue(0);
 }
+// The light off the snow: everything standing on sunlit snow is lit
+// from below by it, white and strong (a shaded wall facing a sunny
+// street, the underside of a balcony, a skier's legs and chin), much
+// more than the sky's light alone gives. Only where the snow round about
+// is in the sun (the mountains' shadows: sunShadows.ts) and only by day
+// (daylight.ts sets it). The rest is the engine's own ambient light.
+const SNOW_BOUNCE = `
+#ifdef LIT_AMBIENT_SOURCE == AMBIENTSH
+    uniform vec3 ambientSH[9];
+#endif
+#if LIT_AMBIENT_SOURCE == ENVALATLAS
+    #include "envAtlasPS"
+    #ifndef ENV_ATLAS
+    #define ENV_ATLAS
+        uniform sampler2D {LIT_ENV_ATLAS};
+    #endif
+#endif
+uniform vec3 snowBounce;
+uniform sampler2D bounceSunMap;
+uniform vec4 bounceSunArea;
+uniform vec2 bounceSunMix;          // (between the two keyframes, how much they count)
+void addAmbient(vec3 worldNormal) {
+    #ifdef LIT_AMBIENT_SOURCE == AMBIENTSH
+        vec3 n = cubeMapRotate(worldNormal);
+        vec3 color =
+            ambientSH[0] +
+            ambientSH[1] * n.x +
+            ambientSH[2] * n.y +
+            ambientSH[3] * n.z +
+            ambientSH[4] * n.x * n.z +
+            ambientSH[5] * n.z * n.y +
+            ambientSH[6] * n.y * n.x +
+            ambientSH[7] * (3.0 * n.z * n.z - 1.0) +
+            ambientSH[8] * (n.x * n.x - n.y * n.y);
+        dDiffuseLight += processEnvironment(max(color, vec3(0.0)));
+    #endif
+    #if LIT_AMBIENT_SOURCE == ENVALATLAS
+        vec3 dir = normalize(cubeMapRotate(worldNormal) * vec3(-1.0, 1.0, 1.0));
+        vec2 uv = mapUv(toSphericalUv(dir), vec4(128.0, 256.0 + 128.0, 64.0, 32.0) / atlasSize);
+        dDiffuseLight += processEnvironment({ambientDecode}(texture2D({LIT_ENV_ATLAS}, uv)));
+    #endif
+    #if LIT_AMBIENT_SOURCE == CONSTANT
+        dDiffuseLight += light_globalAmbient;
+    #endif
+    // (how much of the snow below this surface sees: all of it facing
+    // down, half for a wall, none facing up)
+    float below = 0.5 - 0.5 * worldNormal.y;
+    vec2 keys = texture2D(bounceSunMap, (vPositionW.xz - bounceSunArea.xy) * bounceSunArea.zw).rg;
+    float sunny = mix(1.0, mix(keys.r, keys.g, bounceSunMix.x), bounceSunMix.y);
+    dDiffuseLight += snowBounce * below * sunny;
+}
+`;
+pc.ShaderChunks.get(app.graphicsDevice, pc.SHADERLANGUAGE_GLSL).set('ambientPS', SNOW_BOUNCE);
+{
+    const scope = app.graphicsDevice.scope;
+    const white = new pc.Texture(app.graphicsDevice, { name: 'No mountain shadows', width: 1, height: 1, format: pc.PIXELFORMAT_RGBA8, mipmaps: false });
+    white.lock().set([255, 255, 255, 255]);
+    white.unlock();
+    scope.resolve('snowBounce').setValue([0, 0, 0]);
+    scope.resolve('bounceSunMap').setValue(white);
+    scope.resolve('bounceSunArea').setValue([0, 0, 0, 0]);
+    scope.resolve('bounceSunMix').setValue([0, 0]);
+}
+
 app.root.addChild(cameraEntity);
 
 // Sunlight

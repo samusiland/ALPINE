@@ -37,6 +37,9 @@ const NIGHT_FOG: RGB = [0.02, 0.025, 0.038];
 // The haze thins with height: as thick as the weather says at HAZE_HEIGHT,
 // e times thinner every HAZE_THINS metres higher (real air: its dust and
 // moisture stay low, so from up high the far peaks are sharp)
+// How much sunlit snow lights things from below (its whiteness, less
+// what the sky's light already gives from below)
+const SNOW_BOUNCE = 0.95;
 const HAZE_HEIGHT = 2000;
 const HAZE_THINS = 1400;
 
@@ -85,6 +88,10 @@ export class Daylight {
     private readonly axis = new pc.Vec3();
     private readonly shadowBlend: pc.ScopeId;
     private readonly shadowStrength: pc.ScopeId;
+    private readonly snowBounce: pc.ScopeId;
+    private readonly bounceMix: pc.ScopeId;
+    private readonly bounce = [0, 0, 0];
+    private readonly bounceMixValue = [0, 0];
     // the haze (engine.ts): the sun's way and glow, how it thins with height
     private readonly hazeSunDir: pc.ScopeId;
     private readonly hazeSunGlow: pc.ScopeId;
@@ -107,6 +114,11 @@ export class Daylight {
         this.hazeSunGlow = scope.resolve('hazeSunGlow');
         this.hazeHeight = scope.resolve('hazeHeight');
         this.hazeFalloff = scope.resolve('hazeFalloff');
+        this.snowBounce = scope.resolve('snowBounce');
+        this.bounceMix = scope.resolve('bounceSunMix');
+        const area = shadows.map(0);
+        scope.resolve('bounceSunMap').setValue(area.texture);
+        scope.resolve('bounceSunArea').setValue(area.place);
         this.hazeHeight.setValue(HAZE_HEIGHT);
         this.hazeFalloff.setValue(1 / HAZE_THINS);
     }
@@ -150,7 +162,8 @@ export class Daylight {
         }
         const look = this.weather;
         setSnowfall(look.snow);
-        this.shadowBlend.setValue(this.shadows.update(clockTotal(), jumped));
+        const keyBlend = this.shadows.update(clockTotal(), jumped);
+        this.shadowBlend.setValue(keyBlend);
         showClock(formatClock(at));
 
         // how much of the day is left in the light (the last of it, below
@@ -191,6 +204,14 @@ export class Daylight {
             this.shadowStrength.setValue(1);
         }
         light.castShadows = look.shadows && light.intensity > 0.04;
+
+        // ----- the light off the snow (engine.ts): the sunlit snow's
+        // brightness (the more the sun is up, the brighter), white-ish ----
+        const lit = moon ? 0 : light.intensity * Math.max(0, Math.sin(e * Math.PI / 180)) * SNOW_BOUNCE;
+        this.bounce[0] = light.color.r * lit; this.bounce[1] = light.color.g * lit; this.bounce[2] = light.color.b * lit;
+        this.snowBounce.setValue(this.bounce);
+        this.bounceMixValue[0] = keyBlend; this.bounceMixValue[1] = moon ? 0 : 1;
+        this.bounceMix.setValue(this.bounceMixValue);
 
         // ----- the haze and the camera -----
         const fog = mix(NIGHT_FOG, mix(look.fogColor, scale(mix(look.fogColor, LOW_SUN, 0.35), 0.8), warm * 0.6 * clear), day);

@@ -250,6 +250,11 @@ export class VillageStreets {
             const t = Math.max(0, Math.min(1, (hit.distance - hit.street.width / 2 - 0.1) / 1.4));
             return t * t * (3 - 2 * t);
         };
+        // Whether a spot is on another proper street's road (kerb to kerb)
+        const onRoad = (x: number, z: number, self: Street) => {
+            const hit = this.index.nearest(x, z, 8, st => st !== self && isMain(st));
+            return !!hit && hit.distance < hit.street.width / 2 - 0.1;
+        };
         // At a corner (two streets' ends meeting at an angle) each road
         // runs on a little past the corner, filling the gap on the outside
         const ends = new Map<string, { street: Street; dx: number; dz: number }[]>();
@@ -350,10 +355,13 @@ export class VillageStreets {
                         // (the snow, not the kerb, heaps up and spreads out unevenly)
                         const k = c >= 4 ? heap(p.d, sideSign) : 1;
                         const off = c >= 4 ? hw + 0.12 + (rawOff - hw - 0.12) * (0.75 + 0.35 * k) : rawOff;
-                        const up = (c >= 3 ? rawUp * k * fade(p.d) : rawUp * (0.3 + 0.7 * fade(p.d))) * open[r];
                         const x = p.x + p.rx * off * sideSign, z = p.z + p.rz * off * sideSign;
+                        // (this very point lying on another street's road, at a
+                        // tight junction: sunk too, whatever the rest of the row does)
+                        const o = Math.min(open[r], onRoad(x, z, s) ? 0 : 1);
+                        const up = (c >= 3 ? rawUp * k * fade(p.d) : rawUp * (0.3 + 0.7 * fade(p.d))) * o;
                         // (at a junction: sunk out of sight under the other road)
-                        return [x, height(x, z) + up + 0.02 + rank - (1 - open[r]) * 0.12, z];
+                        return [x, height(x, z) + up + 0.02 + rank - (1 - o) * 0.12, z];
                     }, {
                         color: (_r, c) => edge[c][2],
                         // (the bump picture: along the street, and up and over the bank)

@@ -23,7 +23,7 @@ export function createPostEffects() {
     frame.rendering.sharpness = 0.25;
 
     frame.ssao.type = pc.SSAOTYPE_LIGHTING;
-    frame.ssao.intensity = 0.45;
+    frame.ssao.intensity = 0.55;
     frame.ssao.radius = 1.2;
     frame.ssao.samples = 12;
     frame.ssao.blurEnabled = true;
