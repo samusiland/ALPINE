@@ -74,11 +74,22 @@ export const DECORATIONS: Decoration[] = [
     { id: 'lanterns', name: 'Lanterns', description: 'Candle lanterns glowing on the floor, for cosy evenings.', price: 120 }
 ];
 
-let changed: (propertyId: string) => void = () => {};
+// Things outside, round the house (homeOutside.ts): bought the same way
+export const OUTSIDE: Decoration[] = [
+    { id: 'eaves', name: 'Festive lights', description: 'Strings of warm lights all round the house under the eaves, bright after dark.', price: 400 },
+    { id: 'door', name: 'Door lanterns and wreath', description: 'Two iron lanterns by the door and a fir wreath with a red bow.', price: 150 },
+    { id: 'rack', name: 'Ski rack', description: 'A rack by the door with your skis in it, ready to go.', price: 200 },
+    { id: 'snowman', name: 'Snowman', description: 'Three snowballs, a carrot, coal buttons and an old scarf, in front of the house.', price: 80 },
+    { id: 'hottub', name: 'Wooden hot tub', description: 'A steaming larch-wood hot tub beside the house, for after a long day on the mountain.', price: 2500 },
+    { id: 'helipad', name: 'Your own helipad', description: 'A landing pad near the house: call your helicopter (H) near home and it lands here.', price: 5000 }
+];
 
-// The room, built again when its look changes (homeInterior.ts)
+const listeners: ((propertyId: string) => void)[] = [];
+const changed = (propertyId: string) => listeners.forEach(l => l(propertyId));
+
+// The room (homeInterior.ts) and the things outside (homeOutside.ts), built again when the look changes
 export function onHomeChanged(handler: (propertyId: string) => void) {
-    changed = handler;
+    listeners.push(handler);
 }
 
 export function homeLook(propertyId: string): HomeLook {
@@ -109,7 +120,7 @@ export function setHomeStyle(propertyId: string, part: StylePart, id: string): s
 
 // Buy a decoration, or (once bought) put it away / bring it out again
 export function homeDecoration(propertyId: string, id: string): string {
-    const deco = DECORATIONS.find(d => d.id === id);
+    const deco = DECORATIONS.find(d => d.id === id) ?? OUTSIDE.find(d => d.id === id);
     if (!deco) return '';
     const look = homeLook(propertyId);
     if (!look.bought.includes(id)) {
@@ -140,7 +151,7 @@ export function homeStyleHtml(propertyId: string): string {
                 }).join('')}
             </div>
         </div>`).join('');
-    const items = DECORATIONS.map(d => {
+    const item = (d: Decoration) => {
         const owned = look.bought.includes(d.id), out = shows(look, d.id);
         const button = owned
             ? `<button class="shop-button" data-action="home-deco" data-deco="${d.id}">${out ? 'PUT AWAY' : 'PUT OUT'}</button>`
@@ -153,11 +164,14 @@ export function homeStyleHtml(propertyId: string): string {
             </div>
             ${button}
         </div>`;
-    }).join('');
+    };
+    const items = DECORATIONS.map(item).join('');
+    const outside = OUTSIDE.map(item).join('');
     return `
         <div class="menu-section"><div class="menu-heading">MAKE IT YOURS</div>
             <div class="career-help">Free to change as often as you like. Walk in (ENTER at the door) to see it.</div>
             ${rows}
         </div>
-        <div class="menu-section"><div class="menu-heading">DECORATIONS</div>${items}</div>`;
+        <div class="menu-section"><div class="menu-heading">DECORATIONS</div>${items}</div>
+        <div class="menu-section"><div class="menu-heading">OUTSIDE</div>${outside}</div>`;
 }

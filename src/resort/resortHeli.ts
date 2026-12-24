@@ -7,7 +7,7 @@ import { skier, stowSkis } from '../skier';
 import { snapCamera } from '../camera';
 import { spreadWingsuit } from '../wingsuitFlight';
 import { career, earn } from '../career';
-import { registerHeli, RENT_ID, type HeliRow } from '../heli';
+import { getHomePad, registerHeli, registerPadFinder, RENT_ID, type HeliRow } from '../heli';
 import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
 import { setHeliSound } from '../audio';
 import { cameraEntity } from '../engine';
@@ -121,6 +121,18 @@ export class ResortHeli {
         // wherever you like)
         this.place();
         this.pin = createPin();
+        // (a spot for your own helipad: open and level, clear of the house)
+        registerPadFinder((x, z) => {
+            for (let ring = 16; ring <= 220; ring += 5) {
+                const count = Math.max(8, Math.round(ring / 3));
+                for (let k = 0; k < count; k++) {
+                    const a = k / count * Math.PI * 2;
+                    const px = x + Math.cos(a) * ring, pz = z + Math.sin(a) * ring;
+                    if (this.canLand(px, pz, keepsClear)) return { x: px, z: pz, y: this.ground.surfaceHeight(px, pz) };
+                }
+            }
+            return null;
+        });
         registerHeli({ rows: () => this.rows(), book: id => this.book(id), repaint: () => repaintHelicopter(this.heli) });
         window.addEventListener('keydown', event => {
             if (event.key.toLowerCase() === 'h' && !event.repeat && !isMenuOpen()) this.call = true;
@@ -196,7 +208,11 @@ export class ResortHeli {
         // where it lands for you: the heliport if you're there, else
         // the nearest open, level spot
         const atPad = Math.hypot(player.x - this.pad.x, player.z - this.pad.z) < 120;
-        const pickup = atPad ? { x: this.pad.x, z: this.pad.z, y: this.pad.y } : this.landingNear(player.x, player.z, 90);
+        // (near home, with your own helipad: it lands there)
+        const home = getHomePad();
+        const pickup = atPad ? { x: this.pad.x, z: this.pad.z, y: this.pad.y }
+            : home && Math.hypot(player.x - home.x, player.z - home.z) < 250 ? home
+            : this.landingNear(player.x, player.z, 90);
         if (!pickup) return 'There is nowhere open and level enough to land near you. Go to open ground, or take a taxi to the heliport.';
         this.pickup = pickup;
         this.drop = drop ?? null;

@@ -286,6 +286,8 @@ export function createResortWorld(slug: string): World {
                 return what && !pisteAt(x, z) ? what : '';
             });
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
+            // (now the helicopter can find a spot for your own helipad)
+            properties.outside.refresh();
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot(), macro);
             rescue = new AvalancheRescue(ground, avalanche, macro);
             // (P is the probe while you search for someone buried)

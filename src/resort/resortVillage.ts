@@ -150,6 +150,13 @@ interface Plan {
 
 const SHOP_KINDS = new Set(['shop', 'sports', 'restaurant', 'cafe', 'bar', 'bank', 'museum']);
 
+// Each building's wall top (metres above the sea), by its outline: for
+// things hung under its eaves (homeOutside.ts)
+const wallTops = new WeakMap<object, number>();
+export function wallTopOf(outline: object): number | undefined {
+    return wallTops.get(outline);
+}
+
 export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear: ((x: number, z: number) => boolean) | undefined,
     streets: StreetIndex, places: Place[]) {
     // ---------- 1. WHAT EACH BUILDING IS ----------
@@ -350,6 +357,7 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
     const raised = style === 'stadel' ? 0.85 : 0;
     const floorY = style === 'stadel' ? high + raised : low - 0.5;
     const wallTop = high + raised + storeys * STOREY;
+    wallTops.set(plan.building.outline, wallTop);
 
     // what it's built of, floor by floor
     const groundStyle: FacadeStyle = style === 'stadel' ? 'barn' : style === 'grand' || style === 'church' ? 'plaster' : 'stone';

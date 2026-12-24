@@ -495,4 +495,5 @@ export function createHelipad(macro: MacroMaps, x: number, z: number, heading: n
     const entity = new pc.Entity('Helipad');
     entity.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), material)], castShadows: false, receiveShadows: true });
     app.root.addChild(entity);
+    return entity;
 }

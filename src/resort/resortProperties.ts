@@ -15,6 +15,8 @@ import type { StreetIndex } from './villageStreets.ts';
 import type { Place } from './villageData.ts';
 import type { Point } from './types.ts';
 import { HomeInterior, type HomeSite } from './homeInterior.ts';
+import { HomeOutside } from './homeOutside.ts';
+import { onHomeChanged } from '../homeStyle';
 
 // --------------------------------------------------
 // PROPERTIES FOR SALE (in the resort)
@@ -120,6 +122,7 @@ export class ResortProperties {
     private enter = false;
     private shown = '';
     readonly interior: HomeInterior;
+    readonly outside: HomeOutside;
 
     constructor(ground: ResortGround, macro: MacroMaps, streets: StreetIndex, places: Place[], middle: Point) {
         // every building, with what we need to choose
@@ -204,7 +207,11 @@ export class ResortProperties {
             return home ? { x: home.x, z: home.z, heading: home.heading, onFoot: inVillage(home) } : null;
         };
 
-        registerProperties(properties, p => this.goTo(p), () => this.refreshSigns());
+        // what you've bought for outside your homes (homeOutside.ts)
+        this.outside = new HomeOutside(ground, macro, streets, this.spots.map(sp => sp.site));
+        this.outside.refresh();
+        onHomeChanged(id => this.outside.refresh(id));
+        registerProperties(properties, p => this.goTo(p), () => { this.refreshSigns(); this.outside.refresh(); });
 
         this.hint = document.createElement('div');
         this.hint.className = 'race-hint property-hint';

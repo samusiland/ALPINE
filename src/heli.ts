@@ -37,6 +37,27 @@ export function registerHeli(s: HeliService) {
     service = s;
 }
 
+// Your own helipad by your home (homeOutside.ts): called near it, the
+// helicopter lands there. And how to find a level, open spot for one.
+let homePad: { x: number; z: number; y: number } | null = null;
+let padFinder: ((x: number, z: number) => { x: number; z: number; y: number } | null) | null = null;
+
+export function setHomePad(pad: { x: number; z: number; y: number } | null) {
+    homePad = pad;
+}
+
+export function getHomePad() {
+    return homePad;
+}
+
+export function registerPadFinder(find: (x: number, z: number) => { x: number; z: number; y: number } | null) {
+    padFinder = find;
+}
+
+export function findPadNear(x: number, z: number) {
+    return padFinder ? padFinder(x, z) : null;
+}
+
 export function bookHeli(id: string): string {
     return service ? service.book(id) : 'There is no helicopter here.';
 }
