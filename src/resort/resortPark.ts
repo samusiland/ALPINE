@@ -92,7 +92,6 @@ const LINES: Item[][] = [
     ]
 ];
 
-const SNOW: RGB = [242, 245, 250];
 const LIP: RGB = [36, 84, 200];             // the blue dye parks spray on lips
 const MARKER: RGB = [240, 110, 20];
 const STEEL: RGB = [140, 146, 156];
@@ -261,6 +260,11 @@ export class ResortParks {
         this.kickers.push(k);
         const length = size.takeoff + size.table + size.height * DECK * LANDING;
         const reach = Math.hypot(length, size.half + SIDES + size.height) + 1;
+        // (the terrain drawn fine over just the kicker itself)
+        const wide = size.half + SIDES + size.height * 0.8 + 1;
+        const xs: number[] = [], zs: number[] = [];
+        for (const s of [-2, length + 2]) for (const t of [-wide, wide]) { xs.push(ox + dx * s + dz * t); zs.push(oz + dz * s - dx * t); }
+        this.ground.fineAreas.push({ minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) });
         this.ground.addSnow({
             minX: ox + dx * length / 2 - reach, maxX: ox + dx * length / 2 + reach,
             minZ: oz + dz * length / 2 - reach, maxZ: oz + dz * length / 2 + reach,
@@ -277,26 +281,19 @@ export class ResortParks {
         });
     }
 
-    // The kicker's own snow surface, finer than the terrain's squares
-    // (so the lip is a sharp edge), a hair above it, with a blue lip
-    // line and orange poles either side of the lip
+    // The kicker itself is the terrain's snow (drawn fine over it, see
+    // resortTerrain.ts); here the blue dye line parks spray along the
+    // lip (just under its edge, a hair above the snow) and the orange
+    // poles either side of it
     private drawKicker(snow: MeshBuilder, b: MeshBuilder, k: PlacedKicker) {
         const g = this.ground, size = k.size;
-        const length = size.takeoff + size.table + size.height * DECK * LANDING;
-        const wide = size.half + SIDES + size.height * 0.8;
-        const along = Math.ceil(length / 0.4), across = Math.ceil(wide * 2 / 0.5);
         const px = k.dz, pz = -k.dx;
-        snow.addSurface(along, across, (r, c) => {
-            const s = r / along * length, t = -wide + c / across * wide * 2;
+        const across = Math.ceil(size.half * 2 / 0.4);
+        snow.addSurface(2, across, (r, c) => {
+            const s = size.takeoff - 0.45 + r / 2 * 0.4, t = -size.half + c / across * size.half * 2;
             const x = k.ox + k.dx * s + px * t, z = k.oz + k.dz * s + pz * t;
-            return [x, g.surfaceHeight(x, z) + 0.06, z];
-        }, {
-            facing: [0, 1, 0],
-            color: (r, c) => {
-                const s = r / along * length, t = -wide + c / across * wide * 2;
-                return Math.abs(s - size.takeoff) < 0.35 && Math.abs(t) < size.half ? LIP : SNOW;
-            }
-        });
+            return [x, g.surfaceHeight(x, z) + 0.02, z];
+        }, { facing: [0, 1, 0], color: () => LIP });
         for (const side of [-1, 1]) {
             const t = side * (size.half + 0.8);
             const x = k.ox + k.dx * size.takeoff + px * t, z = k.oz + k.dz * size.takeoff + pz * t;
@@ -319,6 +316,7 @@ export class ResortParks {
         const start = item.profile[0][1], half = Math.max(0.6, item.width / 2 + 0.5);
         const px = dz, pz = -dx;
         this.ground.addSnow({
+            fine: true,
             minX: ox - RAMP - 4, maxX: ox + RAMP + 4, minZ: oz - RAMP - 4, maxZ: oz + RAMP + 4,
             height: (x, z) => {
                 const s = (x - ox) * dx + (z - oz) * dz;

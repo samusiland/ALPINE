@@ -1192,6 +1192,8 @@ export class ResortGround {
     drawnHeight(x: number, z: number): number {
         // (on the moguls the squares nearby are fine enough to show them)
         if (this.moguls.length && this.mogulRun(x, z) > 0) return this.snowHeight(x, z);
+        // (and on the kickers and ramps)
+        if (this.fineAreas.length && this.inFineArea(x, z)) return this.snowHeight(x, z);
         const g = this.terrain;
         const fx = (x - g.minX) / DRAWN_SPACING, fz = (z - g.minZ) / DRAWN_SPACING;
         const i = Math.floor(fx), j = Math.floor(fz);
@@ -1218,8 +1220,17 @@ export class ResortGround {
     // inside a box (so the rest of the mountain doesn't ask)
     private readonly builtUp: { minX: number; maxX: number; minZ: number; maxZ: number; height: (x: number, z: number) => number }[] = [];
 
-    addSnow(shape: { minX: number; maxX: number; minZ: number; maxZ: number; height: (x: number, z: number) => number }) {
+    // (`fine`: something small and sharp, a kicker or a ramp: the terrain
+    // draws it with points close together, see resortTerrain.ts)
+    addSnow(shape: { minX: number; maxX: number; minZ: number; maxZ: number; height: (x: number, z: number) => number; fine?: boolean }) {
         this.builtUp.push(shape);
+        if (shape.fine) this.fineAreas.push(shape);
+    }
+    readonly fineAreas: { minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+
+    private inFineArea(x: number, z: number): boolean {
+        for (const a of this.fineAreas) if (x >= a.minX && x <= a.maxX && z >= a.minZ && z <= a.maxZ) return true;
+        return false;
     }
 
     // (public: the far-away terrain squares draw it too, so a big built

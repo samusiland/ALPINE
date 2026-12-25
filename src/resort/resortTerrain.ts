@@ -178,12 +178,19 @@ export class ResortTerrain {
         else if (!node.queued) { node.queued = true; this.queue.push(node); }
     }
 
-    // The smallest a square gets here (smaller on the moguls)
+    // The smallest a square gets here (smaller on the moguls, smaller
+    // still on a park's kickers and ramps: a point every 31 cm, so a
+    // kicker's lip is a sharp edge of the snow itself)
     private leafSize(node: TerrainNode): number {
-        for (const f of this.ground.moguls) {
-            if (node.x0 < f.maxX && node.x0 + node.size > f.minX && node.z0 < f.maxZ && node.z0 + node.size > f.minZ) return LEAF_SIZE / 4;
-        }
+        const over = (f: { minX: number; maxX: number; minZ: number; maxZ: number }) =>
+            node.x0 < f.maxX && node.x0 + node.size > f.minX && node.z0 < f.maxZ && node.z0 + node.size > f.minZ;
+        if (this.ground.fineAreas.some(over)) return LEAF_SIZE / 8;
+        if (this.ground.moguls.some(over)) return LEAF_SIZE / 4;
         return LEAF_SIZE;
+    }
+
+    private onMoguls(node: TerrainNode): boolean {
+        return this.ground.moguls.some(f => node.x0 < f.maxX && node.x0 + node.size > f.minX && node.z0 < f.maxZ && node.z0 + node.size > f.minZ);
     }
 
     private unbuild(node: TerrainNode) {
@@ -347,7 +354,7 @@ export class ResortTerrain {
             // (but not the mogul runs: the sun's shadow map is far too
             // coarse for metre-high bumps, they'd shade themselves in
             // jagged streaks; their shape still shades them)
-            castShadows: spacing <= DRAWN_SPACING && this.leafSize(node) === LEAF_SIZE,
+            castShadows: spacing <= DRAWN_SPACING && !this.onMoguls(node),
             receiveShadows: true
         });
         entity.enabled = false;

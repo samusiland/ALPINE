@@ -83,6 +83,7 @@ export function setUpMogulCourse(ground: ResortGround): MogulCourse | null {
         const p = field.pointDown(lip);
         const reach = KICK_RAMP + KICK_HALF + 2;
         ground.addSnow({
+            fine: true,
             minX: p.x - reach, maxX: p.x + reach, minZ: p.z - reach, maxZ: p.z + reach,
             height: (x, z) => {
                 const a = (x - p.x) * p.dirX + (z - p.z) * p.dirZ;

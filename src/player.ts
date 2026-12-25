@@ -729,13 +729,13 @@ function slideName(): string {
 function startSlide(index: number, top: number) {
     // How the skier arrives: skis must be along the rail or across it
     const stance = ((Math.abs(player.airRotation + player.landedRotation) % 180) + 180) % 180;
-    const along = Math.min(stance, 180 - stance) < 30;
-    const across = Math.abs(stance - 90) < 30;
+    const along = Math.min(stance, 180 - stance) < 35;
+    const across = Math.abs(stance - 90) < 35;
     const flipOk = Math.abs(player.flipRotation) % 360 < 40 || Math.abs(player.flipRotation) % 360 > 320;
 
     const feature = parkFeatures[index];
     const off = ((player.heading - featureHeading(feature)) % 360 + 540) % 360 - 180;
-    if ((!along && !across) || !flipOk || Math.abs(off) > 35) {
+    if ((!along && !across) || !flipOk || Math.abs(off) > 45) {
         bail('BAILED!');
         return;
     }
@@ -800,19 +800,38 @@ function slideStep(dt: number) {
     }
 }
 
+// Coming in to a rail or box: on its snow ramp (or in the air just
+// before it), lined up roughly, you're eased onto its line, as a rider
+// steers the last metres onto a rail
+const LINE_UP = 4.5;              // metres before it
+const LINE_UP_WIDTH = 1.6;        // metres either side of its line
+const LINE_UP_ANGLE = 40;         // degrees off its way
+const LINE_UP_SPEED = 1.4;        // m/s sideways at most
+
 // Is the skier touching a rail or box this step?
-function checkFeatures() {
+function checkFeatures(dt: number) {
     for (let i = 0; i < parkFeatures.length; i++) {
         const feature = parkFeatures[i];
         const [across, along] = toFeature(feature, player.x, player.z);
+        if (along >= feature.z - LINE_UP && along < feature.z + 0.5 && player.speed > 2) {
+            const dx = across - featureX(feature, feature.z);
+            const off = ((player.heading - featureHeading(feature)) % 360 + 540) % 360 - 180;
+            if (Math.abs(dx) < LINE_UP_WIDTH && Math.abs(off) < LINE_UP_ANGLE) {
+                const move = Math.sign(dx) * Math.min(Math.abs(dx), LINE_UP_SPEED * dt);
+                [player.x, player.z] = fromFeature(feature, across - move, along);
+                // (and the skis turned a little more along it, not while spinning)
+                if (!player.airborne) player.heading -= off * Math.min(1, dt * 2.5);
+            }
+        }
         if (along < feature.z || along > feature.z + feature.length) continue;
 
         const dx = across - featureX(feature, along);
-        const reach = feature.width / 2 + 0.3;      // skis are wider than a rail
+        const reach = feature.width / 2 + (feature.kind === 'rail' ? 0.55 : 0.45);      // skis are wider than a rail
         if (Math.abs(dx) > reach) continue;
 
         const top = featureTop(feature, along);
-        const fromAbove = player.y >= top - 0.25 && player.y <= top + 0.06;
+        // (coming down onto it from a little above counts too)
+        const fromAbove = player.y >= top - 0.3 && player.y <= top + (player.airborne ? 0.35 : 0.1);
 
         if (fromAbove && (!player.airborne || player.verticalVelocity <= 0.5)) {
             startSlide(i, top);
@@ -1195,7 +1214,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         }
     }
 
-    if (parkFeatures.length > 0 && !crashed) checkFeatures();
+    if (parkFeatures.length > 0 && !crashed) checkFeatures(dt);
 }
 
 // ---------- CALLED ONCE PER FRAME ----------
