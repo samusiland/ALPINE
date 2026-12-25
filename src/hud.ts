@@ -158,7 +158,7 @@ export function showScore(runScore: number, bestScore: number) {
 // the ride's own keys while a lift, carpet or train carries you.
 // --------------------------------------------------
 
-export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train' | 'lift' | 'taxi' | 'heli' | 'pilot' | 'rental';
+export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train' | 'lift' | 'taxi' | 'heli' | 'pilot' | 'rental' | 'rescue';
 
 type Control = [key: string, what: string];
 
@@ -247,14 +247,26 @@ const RIDE_CONTROLS: Record<RideKind, Control[]> = {
     pilot: [
         ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
         ['A D / ← →', 'TURN'],
+        ['Q / E', 'SLIDE LEFT / RIGHT (IN THE AIR)'],
         ['SPACE', 'CLIMB (AND LIFT OFF)'],
         ['SHIFT', 'GO DOWN (AND LAND)'],
         ['E', 'GET OUT (LANDED ON LEVEL SNOW)'],
         ['G', 'AUTOPILOT TO THE PIN']
     ],
+    rescue: [
+        ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
+        ['A D / ← →', 'TURN'],
+        ['Q / E', 'SLIDE LEFT / RIGHT'],
+        ['SPACE', 'CLIMB'],
+        ['SHIFT', 'GO DOWN (AND LAND)'],
+        ['', 'LET GO: IT HOLDS A HOVER'],
+        ['G', 'AUTOPILOT (TO THE PATIENT, TO THE BASE)'],
+        ['H', 'CALL OFF THE RESCUE']
+    ],
     rental: [
         ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
         ['A D / ← →', 'TURN'],
+        ['Q / E', 'SLIDE LEFT / RIGHT (IN THE AIR)'],
         ['SPACE', 'CLIMB (AND LIFT OFF)'],
         ['SHIFT', 'GO DOWN (AND LAND)'],
         ['E', 'GET OUT (LANDED ON LEVEL SNOW)'],
@@ -269,7 +281,8 @@ const RIDE_NAMES: Record<RideKind, string> = {
     taxi: 'IN A TAXI',
     heli: 'IN THE HELICOPTER',
     pilot: 'FLYING THE HELICOPTER',
-    rental: 'YOUR HELICOPTER'
+    rental: 'YOUR HELICOPTER',
+    rescue: 'RESCUE FLIGHT'
 };
 
 const controlsDisplay = document.querySelector<HTMLDivElement>('#controls')!;
@@ -282,7 +295,7 @@ let shownControls = '';
 // The ride you're on (its name), for the career's discoveries
 export function rideName(): string {
     // (a taxi isn't a lift to discover)
-    return rideKind === 'taxi' || rideKind === 'heli' || rideKind === 'pilot' || rideKind === 'rental' ? '' : rideTitle;
+    return rideKind === 'taxi' || rideKind === 'heli' || rideKind === 'pilot' || rideKind === 'rental' || rideKind === 'rescue' ? '' : rideTitle;
 }
 
 export function setRideControls(kind: RideKind, name = '') {

@@ -306,6 +306,8 @@ export function createResortWorld(slug: string): World {
             jobs.setAvalanche(rescue, avalanche);
             map.setJob(() => rescue.mapTarget() ?? jobs.mapTarget() ?? encounters.mapTarget() ?? heli.mapTarget());
             restaurants = new ResortRestaurants(ground, village.places);
+            // (the rescue flights: an injured skier, and the huts and stations to say where)
+            heli.setRescueHelpers(() => skiers.makeAdult(5), restaurants.list.map(r => ({ name: r.name, x: r.x, z: r.z })));
             // the ice cave under the glacier at Klein Matterhorn
             palace = new GlacierPalace(ground, lifts);
             // (their terraces, busy at lunchtime)

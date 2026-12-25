@@ -39,6 +39,8 @@ export interface PlayerInput {
     wingsuit: boolean;      // spread the wingsuit (high in the air) or jump out of the helicopter
     skins: boolean;         // climbing skins on (to walk uphill on the skis) or off
     rocket: boolean;        // light the rocket on your back (B)
+    slideLeft: boolean;     // the helicopter sideways (Q, E)
+    slideRight: boolean;
 }
 
 export function readInput(): PlayerInput {
@@ -55,6 +57,8 @@ export function readInput(): PlayerInput {
         feet: !!keys['f'],
         wingsuit: !!keys['v'],
         skins: !!keys['k'],
-        rocket: !!keys['b']
+        rocket: !!keys['b'],
+        slideLeft: !!keys['q'],
+        slideRight: !!keys['e']
     };
 }

@@ -2686,3 +2686,19 @@ body.podium-on #hud > *:not(.podium-card) { opacity: 0 !important; }
 .tv-wipe { position: absolute; top: 0; bottom: 0; left: -40%; width: 30%; background: linear-gradient(90deg, transparent, rgba(29, 63, 143, 0.95) 30%, rgba(29, 63, 143, 0.95) 70%, transparent); opacity: 0; }
 .tv-wipe.go { animation: tv-wipe 0.45s ease-in-out; }
 @keyframes tv-wipe { 0% { left: -40%; opacity: 1; } 100% { left: 110%; opacity: 1; } }
+
+/* The hoist operator's radar on a rescue flight (resort/heliRescue.ts):
+   you in the middle, the patient as a dot, 10 m to the ring */
+.hoist-radar {
+    position: absolute; right: 24px; top: 34%; transform: translateY(-50%);
+    width: 110px; height: 110px; border-radius: 50%;
+    background: rgba(10, 14, 20, 0.55); border: 2px solid rgba(255, 255, 255, 0.55);
+    opacity: 0; transition: opacity 0.3s; pointer-events: none;
+}
+.hoist-radar.show { opacity: 1; }
+.hoist-ring { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -13px 0 0 -13px; border: 2px dashed rgba(255, 255, 255, 0.6); border-radius: 50%; }
+.hoist-heli { position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -9px 0 0 -6px; border: 6px solid transparent; border-bottom: 12px solid #fff; border-top: 0; }
+.hoist-dot { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #e8352a; box-shadow: 0 0 8px #e8352a; }
+.hoist-radar.steady { border-color: #3ad06a; }
+.hoist-radar.steady .hoist-dot { background: #3ad06a; box-shadow: 0 0 8px #3ad06a; }
+.hoist-label { position: absolute; left: 0; right: 0; bottom: -22px; text-align: center; font: 700 11px/1 Arial, Helvetica, sans-serif; letter-spacing: 1px; color: #fff; text-shadow: 0 1px 3px #000; }

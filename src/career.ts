@@ -66,6 +66,7 @@ export interface CareerSave {
         flights: number;            // speed-flying flights
         jobs: number;               // jobs done (see jobs.ts)
         heliRuns?: number;
+        heliRescues?: number;       // rescue flights with the winch (see heliRescue.ts)
         bestChain?: number;         // the biggest skill chain banked (see skillChain.ts)          // heli-skiing runs skied to the bottom (see heli.ts)
     };
     owned: { equipment: string[]; properties: string[] };    // (stages 5 and 6)

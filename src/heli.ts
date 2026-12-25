@@ -21,6 +21,8 @@ export interface HeliRow {
 
 // Calling it to fly yourself
 export const RENT_ID = 'rent';
+// Calling it for a rescue flight with the winch (resort/heliRescue.ts)
+export const RESCUE_ID = 'rescue';
 
 interface HeliService {
     // whether it can come now ('problem' if not)
@@ -96,6 +98,13 @@ export function heliPageHtml(message = ''): string {
                     <div class="shop-item-description">It flies over from the heliport and lands near you. Fly it wherever you want: over the Matterhorn, to Italy, onto any summit. Land on level snow and press E to get out.</div>
                 </div>
                 <button class="shop-button buy" data-action="heli-go" data-heli="${RENT_ID}">CALL</button>
+            </div>
+            <div class="shop-item">
+                <div class="shop-item-text">
+                    <div class="shop-item-name">Rescue flight</div>
+                    <div class="shop-item-description">A skier is hurt on a slope too steep to land on. Fly there, hold a steady hover while the rescuer goes down on the winch, winch them both up and fly them back to the heliport. Paid for how fast and how gently.</div>
+                </div>
+                <button class="shop-button buy" data-action="heli-go" data-heli="${RESCUE_ID}">FLY</button>
             </div></div>`}
         <div class="menu-section"><div class="menu-heading">PAINT</div>${paint}</div>
         ${avalancheHtml('heli')}`;
