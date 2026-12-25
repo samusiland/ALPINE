@@ -61,6 +61,7 @@ import { slopeCrowd } from './liftHours.ts';
 import { updateLampLights } from './nightLights.ts';
 import { Snowcats } from './snowcats.ts';
 import { MogulContest, setUpMogulCourse, type MogulCourse } from './mogulContest.ts';
+import { SlopestyleContest } from './slopestyleContest.ts';
 import { WorldSounds } from './worldSounds.ts';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { clockTotal, sunDirection } from '../dayClock';
@@ -100,6 +101,7 @@ export function createResortWorld(slug: string): World {
     let races: ResortRaces;
     let mogulCourse: MogulCourse | null = null;
     let mogulContest: MogulContest | null = null;
+    let slopestyle: SlopestyleContest | null = null;
     let shops: ResortShops;
     let properties: ResortProperties;
     let taxis: ResortTaxis;
@@ -258,9 +260,12 @@ export function createResortWorld(slug: string): World {
             await nextFrame();
             races = new ResortRaces(ground, macro);
             mogulContest = mogulCourse ? new MogulContest(ground, macro, mogulCourse) : null;
+            // (the slopestyle contest in Zermatt's Gravity Park)
+            const gravity = parks.parks.find(p => p.name === 'Gravity Park');
+            slopestyle = gravity ? new SlopestyleContest(ground, macro, gravity, parks.kickerSpots, parks.features) : null;
             challenges = new Challenges(ground, parks.kickerSpots);
             skiJump?.build(macro);
-            setYardSaleBlocked(() => races.active || !!mogulContest?.active);
+            setYardSaleBlocked(() => races.active || !!mogulContest?.active || !!slopestyle?.active);
             shops = new ResortShops(village.places);
             properties = new ResortProperties(ground, macro, streets.index, village.places, middle);
             onProgress('Drawing the piste map');
@@ -395,7 +400,7 @@ export function createResortWorld(slug: string): World {
             // (your race's piste is closed to everyone else)
             // (and the pistes the ski patrol has closed)
             // (a race or the mogul contest: the rest of the mountain waits)
-            const racing = races.active || !!mogulContest?.active;
+            const racing = races.active || !!mogulContest?.active || !!slopestyle?.active;
             skiers.setClosed(races.active || jobs.anyClosed
                 ? (x, z) => (races.active && races.onClosedCourse(x, z)) || jobs.closedAt(x, z)
                 : null);
@@ -415,7 +420,8 @@ export function createResortWorld(slug: string): World {
             avalanche.update(dt, racing);
             rescue.update(dt, racing);
             races.update(dt);
-            mogulContest?.update(dt, races.active);
+            mogulContest?.update(dt, races.active || !!slopestyle?.active);
+            slopestyle?.update(dt, races.active || !!mogulContest?.active);
             skiJump?.update(dt, racing);
             nightSky.update(daylight.night, cameraEntity.getPosition());
             shops.update(racing);
@@ -446,7 +452,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { mogulContest, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { mogulContest, slopestyle, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

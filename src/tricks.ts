@@ -44,6 +44,27 @@ const CRASH_SPIN_ERROR = 50;
 const SKETCHY_FLIP_ERROR = 35;
 const CRASH_FLIP_ERROR = 70;
 
+// Something watching the tricks (the slopestyle judges): told of every
+// landing off a jump and every rail or box slid
+export interface TrickEvent {
+    kind: 'air' | 'slide';
+    quality: LandingQuality;
+    halfTurns: number;          // spin, in half-turns (air)
+    flipTurns: number;          // flips (air)
+    grab: boolean;              // grabbed at least 0.3 s (air)
+    airTime: number;            // seconds (air)
+    metres: number;             // slid (slide)
+    sideways: boolean;          // a boardslide (slide)
+    name: string;
+}
+const trickWatchers: ((event: TrickEvent) => void)[] = [];
+export function watchTricks(watcher: (event: TrickEvent) => void) {
+    trickWatchers.push(watcher);
+}
+function tell(event: TrickEvent) {
+    for (const w of trickWatchers) w(event);
+}
+
 const COMBO_WINDOW = 4;     // seconds to land the next trick to keep a combo going
 const MAX_MULTIPLIER = 4;
 
@@ -136,6 +157,8 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
         quality = 'sketchy';
     }
 
+    tell({ kind: 'air', quality, halfTurns, flipTurns, grab: trick.grabTime >= 0.3, airTime: trick.airTime, metres: 0, sideways: false, name: '' });
+
     if (quality === 'crash') {
         comboCount = 0;
         showTrick(flipError > CRASH_FLIP_ERROR * k ? 'CRASHED! (LAND ON YOUR FEET)' : 'CRASHED!');
@@ -175,6 +198,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
 // Rails and boxes (called when a slide ends)
 export function scoreSlide(name: string, metres: number, clean: boolean) {
     const points = 100 + Math.round(metres * 25);
+    tell({ kind: 'slide', quality: clean ? 'clean' : 'sketchy', halfTurns: 0, flipTurns: 0, grab: false, airTime: 0, metres, sideways: name.startsWith('BOARDSLIDE'), name });
     showTrick(award(`${name} ${Math.round(metres)} M`, points, !clean));
     dailyTrick();
     careerTrick(clean ? points : points / 2);

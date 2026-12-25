@@ -114,6 +114,20 @@ export function addParkPistes(slug: string, origin: { lat: number; lon: number }
     }
 }
 
+// A park, as the slopestyle contest needs it: its lines' extent (`down`
+// metres along the fall line dx dz, `across` along px pz), and which of
+// the kickers and rails/boxes are its own
+export interface ParkCourse {
+    name: string;
+    top: { x: number; z: number };
+    heading: number;
+    dx: number; dz: number; px: number; pz: number;
+    from: number; to: number;            // (down: the lines' top and bottom)
+    middle: number; half: number;        // (across: the lines' middle, half their spread plus a margin)
+    kickers: number[];                   // (indices into kickerSpots)
+    features: number[];                  // (indices into features)
+}
+
 // A kicker placed on a line
 interface PlacedKicker { size: KickerSize; ox: number; oz: number; dx: number; dz: number }
 
@@ -121,7 +135,7 @@ export class ResortParks {
     private readonly ground: ResortGround;
     readonly features: GroundFeature[] = [];
     private readonly kickers: PlacedKicker[] = [];
-    readonly parks: { name: string; top: { x: number; z: number }; heading: number }[] = [];
+    readonly parks: ParkCourse[] = [];
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -130,7 +144,13 @@ export class ResortParks {
         for (const park of PARKS) {
             if (park.slug !== resort.slug) continue;
             const outline = park.outline.map(([lon, lat]) => toLocal(resort.origin, lon, lat));
+            const k0 = this.kickers.length, f0 = this.features.length;
             this.layOut(park.name, outline);
+            const course = this.parks[this.parks.length - 1];
+            if (course && course.name === park.name) {
+                for (let i = k0; i < this.kickers.length; i++) course.kickers.push(i);
+                for (let i = f0; i < this.features.length; i++) course.features.push(i);
+            }
         }
         if (!this.kickers.length && !this.features.length) return;
         for (const k of this.kickers) this.drawKicker(snow, b, k);
@@ -216,7 +236,13 @@ export class ResortParks {
             const mid = lanes.reduce((a, l) => a + l.c, 0) / lanes.length;
             const top = Math.min(...lanes.map(l => l.from));
             const [x, z] = at(mid, top + 4);
-            this.parks.push({ name, top: { x, z }, heading: Math.atan2(dx, dz) * 180 / Math.PI });
+            const cs = lanes.map(l => l.c);
+            this.parks.push({
+                name, top: { x, z }, heading: Math.atan2(dx, dz) * 180 / Math.PI,
+                dx, dz, px, pz, from: top, to: Math.max(...lanes.map(l => l.to)),
+                middle: (Math.min(...cs) + Math.max(...cs)) / 2, half: (Math.max(...cs) - Math.min(...cs)) / 2 + MARGIN,
+                kickers: [], features: []
+            });
         }
     }
 

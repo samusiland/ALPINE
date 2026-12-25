@@ -531,7 +531,7 @@ export class MogulContest {
 }
 
 // A banner's picture: white words on a colour, with thin white edges
-function bannerMaterial(words: string, colour: string, macro: MacroMaps): pc.StandardMaterial {
+export function bannerMaterial(words: string, colour: string, macro: MacroMaps): pc.StandardMaterial {
     const canvas = document.createElement('canvas');
     canvas.width = 1024;
     canvas.height = 128;
