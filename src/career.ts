@@ -76,7 +76,6 @@ export interface CareerSave {
     restaurants?: string[];                                    // mountain restaurants found (see restaurants.ts)
     profile?: Profile;                                         // who you are (see the YOUR SKIER page)
     matterhorn?: number;                                       // times on top of the Matterhorn (see resort/matterhornClimb.ts)
-    torchlight?: number;                                       // best share (%) in line on the torchlight descent (see resort/torchlightDescent.ts)
     tours?: string[];                                          // ski tours done (see resort/skiTours.ts)
     rescues?: number;                                          // buried skiers dug out (see resort/avalancheRescue.ts)
     duels?: Record<string, DuelRecord>;                        // 1v1 duels, by rival's name (see resort/resortRaces.ts)
@@ -376,35 +375,6 @@ export function registerRating(html: () => string, tab: CareerTab = 'overview') 
     ratingSections.push({ html, tab });
 }
 
-// Events (the torchlight descent...): on the GOALS tab, each with a GO
-// button that takes you to it (resort/torchlightDescent.ts registers it)
-export interface CareerEvent { id: string; title: string; name: string; detail: string; status: () => string; go: () => void }
-const events: CareerEvent[] = [];
-export function registerEvent(event: CareerEvent) {
-    events.push(event);
-}
-export function goToEvent(id: string) {
-    events.find(e => e.id === id)?.go();
-}
-function eventsHtml(): string {
-    if (!events.length) return '';
-    return `
-        <div class="menu-section">
-            <div class="menu-heading">EVENTS</div>
-            ${events.map(e => `
-                <div class="race-row">
-                    <div class="race-medal"></div>
-                    <div class="race-text">
-                        <div class="race-title">${e.title}</div>
-                        <div class="race-name">${e.name}</div>
-                        <div class="race-detail">${e.detail}</div>
-                    </div>
-                    <div class="race-result">${e.status()}</div>
-                    <button class="race-go" data-action="event-go" data-event="${e.id}">GO</button>
-                </div>`).join('')}
-        </div>`;
-}
-
 // Speed traps and jump zones (resort/challenges.ts registers them)
 let challengesHtml: () => string = () => '';
 export function registerChallenges(html: () => string) {
@@ -639,7 +609,7 @@ export function careerPageHtml(life = ''): string {
                 Each level brings a sponsor bonus and unlocks better gear in the shops.</div>
                 <button class="menu-button danger" data-action="new-career">START A NEW CAREER</button>
             </div>`,
-        goals: eventsHtml() + sections('goals') + challengesHtml(),
+        goals: sections('goals') + challengesHtml(),
         races: seasonHtml() + racesHtml(),
         sponsors: sponsors.html() || '<div class="menu-section"><div class="career-help">No sponsors yet: win races and climb the levels, and offers come in.</div></div>',
         life: life + sections('life')

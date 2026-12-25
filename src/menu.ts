@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { coach, type Attribute } from './skierRating';
 import { openSpin } from './rewardSpins';
-import { career, careerPageHtml, hubPageHtml, signSponsor, formatChf, goToRace, goToEvent, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
+import { career, careerPageHtml, hubPageHtml, signSponsor, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
 import { passHtml } from './liftPass';
 import { flag } from './nations';
 import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
@@ -731,11 +731,6 @@ export function initMenu(onRestart: () => void) {
             const problem = id ? signSponsor(id) : '';
             if (problem) window.alert(problem);
             showPage(menu, 'career');
-        }
-        if (action === 'event-go') {
-            const id = target.closest<HTMLElement>('[data-event]')?.dataset.event;
-            setMenuOpen(menu, false);
-            if (id) goToEvent(id);
         }
         if (action === 'race-go') {
             const id = target.closest<HTMLElement>('[data-race]')?.dataset.race;

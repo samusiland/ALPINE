@@ -72,7 +72,7 @@ const REST_TIME = 6;              // seconds standing at the bottom before leavi
 // with sharp corners, and following those made people jump sideways at
 // every corner. Points every PATH_STEP metres, each the average of its
 // neighbours, and the piste's width evened out the same way.
-export interface Path { points: Point[]; along: number[]; halves: number[] }
+interface Path { points: Point[]; along: number[]; halves: number[] }
 const PATH_STEP = 2;
 const PATH_SMOOTHING = 7;         // points each side in the average (14 m)
 
@@ -681,11 +681,6 @@ export class ResortSkiers {
     // Someone waiting in a lift queue (liftQueues.ts)
     makeAdult(i: number): Person {
         return new Person('adult', this.adultMeshes[i % this.adultMeshes.length]);
-    }
-
-    // A ski-school instructor (for the torchlight descent)
-    makeInstructor(): Person {
-        return new Person('instructor', this.instructorMesh);
     }
 
     // A ski-school kid of your own (for the ski-school job)
