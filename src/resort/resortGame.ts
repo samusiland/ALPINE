@@ -62,6 +62,8 @@ import { updateLampLights } from './nightLights.ts';
 import { Snowcats } from './snowcats.ts';
 import { MogulContest, setUpMogulCourse, type MogulCourse } from './mogulContest.ts';
 import { SlopestyleContest } from './slopestyleContest.ts';
+import { Fireworks } from './fireworks.ts';
+import { TorchlightDescent } from './torchlightDescent.ts';
 import { WorldSounds } from './worldSounds.ts';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { clockTotal, sunDirection } from '../dayClock';
@@ -102,6 +104,7 @@ export function createResortWorld(slug: string): World {
     let mogulCourse: MogulCourse | null = null;
     let mogulContest: MogulContest | null = null;
     let slopestyle: SlopestyleContest | null = null;
+    let torchlight: TorchlightDescent;
     let shops: ResortShops;
     let properties: ResortProperties;
     let taxis: ResortTaxis;
@@ -265,7 +268,7 @@ export function createResortWorld(slug: string): World {
             slopestyle = gravity ? new SlopestyleContest(ground, macro, gravity, parks.kickerSpots, parks.features) : null;
             challenges = new Challenges(ground, parks.kickerSpots);
             skiJump?.build(macro);
-            setYardSaleBlocked(() => races.active || !!mogulContest?.active || !!slopestyle?.active);
+            setYardSaleBlocked(() => races.active || !!mogulContest?.active || !!slopestyle?.active || !!torchlight?.active);
             shops = new ResortShops(village.places);
             properties = new ResortProperties(ground, macro, streets.index, village.places, middle);
             onProgress('Drawing the piste map');
@@ -279,6 +282,8 @@ export function createResortWorld(slug: string): World {
             map.setChallenges(() => challenges.mapList());
             miniMap = new MiniMap(map);
             skiers = new ResortSkiers(ground);
+            // (the ski school's torchlight descent in the evening, and fireworks)
+            torchlight = new TorchlightDescent(ground, skiers, new Fireworks());
             // (the ski jump's rivals in a competition: one of the resort's skier figures)
             skiJump?.setPeople(() => skiers.makeAdult(7));
             queues = new LiftQueues(ground, lifts, skiers);
@@ -400,7 +405,7 @@ export function createResortWorld(slug: string): World {
             // (your race's piste is closed to everyone else)
             // (and the pistes the ski patrol has closed)
             // (a race or the mogul contest: the rest of the mountain waits)
-            const racing = races.active || !!mogulContest?.active || !!slopestyle?.active;
+            const racing = races.active || !!mogulContest?.active || !!slopestyle?.active || torchlight.active;
             skiers.setClosed(races.active || jobs.anyClosed
                 ? (x, z) => (races.active && races.onClosedCourse(x, z)) || jobs.closedAt(x, z)
                 : null);
@@ -421,7 +426,8 @@ export function createResortWorld(slug: string): World {
             rescue.update(dt, racing);
             races.update(dt);
             mogulContest?.update(dt, races.active || !!slopestyle?.active);
-            slopestyle?.update(dt, races.active || !!mogulContest?.active);
+            slopestyle?.update(dt, races.active || !!mogulContest?.active || torchlight.active);
+            torchlight.update(dt, races.active || !!mogulContest?.active || !!slopestyle?.active);
             skiJump?.update(dt, racing);
             nightSky.update(daylight.night, cameraEntity.getPosition());
             shops.update(racing);
@@ -452,7 +458,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { mogulContest, slopestyle, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { mogulContest, slopestyle, torchlight, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }
