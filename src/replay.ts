@@ -131,9 +131,12 @@ export function recordReplay(dt: number) {
         nodes = collect();
         samples.length = 0;
     }
+    // (where the skier is drawn: raised onto the drawn snow, see
+    // updateSkierPosition, or the skis disappear into it in the replay)
+    const at = skier.getPosition();
     const last = samples[samples.length - 1];
-    if (last && Math.hypot(player.x - last.x, player.z - last.z, player.y - last.y) > JUMP) samples.length = 0;
-    samples.push({ x: player.x, y: player.y, z: player.z, heading: player.heading, speed: player.speed, pose: pose() });
+    if (last && Math.hypot(at.x - last.x, at.z - last.z, at.y - last.y) > JUMP) samples.length = 0;
+    samples.push({ x: at.x, y: at.y, z: at.z, heading: player.heading, speed: player.speed, pose: pose() });
     recorded++;
     if (samples.length > KEEP * RATE) samples.shift();
 }

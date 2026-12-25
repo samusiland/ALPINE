@@ -8,7 +8,7 @@ import { setFade } from '../hud';
 import { settings } from '../settings';
 import { formatTime } from '../career';
 import { vertexColorMaterial } from '../materials';
-import { buildFigure } from './resortSkiers.ts';
+import { limb } from './resortSkiers.ts';
 import { TEAM } from './raceOpponents.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
 import type { MacroMaps } from './macroMaps.ts';
@@ -203,7 +203,7 @@ export class RacePodium {
         }
         // the sponsors' wall behind, on posts
         const wall = new MeshBuilder();
-        for (const sx of [-4.6, 0, 4.6]) wall.addBeam([sx, -1.5, -1.0], [sx, 3.3, -1.0], 0.06, [40, 40, 44], 6);
+        for (const sx of [-4.6, 4.6]) wall.addBeam([sx, -1.5, -1.0], [sx, 3.3, -1.0], 0.06, [40, 40, 44], 6);
         this.add(root, steps, vertexColorMaterial);
         this.add(root, wall, vertexColorMaterial);
         // (pictures: the wall's print, the place numbers)
@@ -226,13 +226,13 @@ export class RacePodium {
                 ? { jacket: hex(outfit.jacket), pants: hex(outfit.pants), helmet: hex(outfit.helmet), skis: hex(outfit.skis) }
                 : { jacket: team.suit, pants: team.suit, helmet: team.helmet, skis: team.trim };
             const winner = k === 0;
-            const figure = buildFigure({ ...look, bib: r.you ? undefined : team.suit, poles: false, podium: winner ? 'arms up' : 'standing' });
-            const e = this.add(root, figure, vertexColorMaterial, true);
+            const person = buildPerson({ jacket: look.jacket, pants: look.pants, cap: look.helmet, trim: r.you ? look.skis : team.trim }, winner, seedOf(r.name));
+            const e = this.add(root, person, vertexColorMaterial, true);
             e.setLocalPosition(STEP_AT[k], HEIGHTS[k], -0.05);
             // (the others turned a little towards the winner)
             e.setLocalEulerAngles(0, k === 1 ? 12 : k === 2 ? -12 : 0, 0);
             const cup = new MeshBuilder();
-            this.trophy(cup, winner ? [0, 1.84, 0.12] : [0, 0.97, 0.4], [GOLD, SILVER, BRONZE][k], winner ? 1.15 : 0.9);
+            this.trophy(cup, winner ? [0, 1.93, 0.07] : [0.27, 1.6, 0.17], [GOLD, SILVER, BRONZE][k], winner ? 1.15 : 0.9);
             const t = this.add(root, cup, this.shiny, true);
             t.setLocalPosition(STEP_AT[k], HEIGHTS[k], -0.05);
             t.setLocalEulerAngles(0, k === 1 ? 12 : k === 2 ? -12 : 0, 0);
@@ -327,7 +327,7 @@ export class RacePodium {
         const { x, y, z, fx, fz } = this.at;
         const t = Math.min(1, this.time / SHOW);
         const ease = t * t * (3 - 2 * t);
-        const back = 10.5 - 4 * ease, side = 2.6 * (1 - ease) - 0.6;
+        const back = 9.5 - 4 * ease, side = 2.6 * (1 - ease) - 0.6;
         const rx = -fz, rz = fx;
         const px = x + fx * back + rx * side, pz = z + fz * back + rz * side;
         const py = Math.max(y + 1.7 + back * 0.05, this.ground.surfaceHeight(px, pz) + 1.4);
@@ -449,4 +449,97 @@ export class RacePodium {
                 </div>`).join('')}
             <div class="podium-keys">ENTER SKIP</div>`;
     }
+}
+
+// ---------- THE PEOPLE ON THE PODIUM ----------
+
+// (a number from a name: the same person always looks the same)
+function seedOf(name: string): number {
+    let h = 7;
+    for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 100003;
+    return h;
+}
+
+const SKINS: RGB[] = [[236, 192, 160], [224, 172, 138], [198, 140, 104], [160, 108, 76], [245, 205, 178]];
+const HAIRS: RGB[] = [[60, 40, 26], [96, 64, 38], [150, 110, 62], [214, 180, 120], [30, 26, 24]];
+const BOOT: RGB = [40, 43, 50];
+
+// Someone standing on the podium after a race: in ski boots, the team
+// jacket zipped up, a cap and sunglasses, as real racers stand there. The
+// winner holds the trophy up over their head with both hands; the others
+// hold theirs up in the right hand, the left arm by their side. Standing
+// on its feet at 0, facing +z, about 1.8 m tall.
+function buildPerson(look: { jacket: RGB; pants: RGB; cap: RGB; trim: RGB }, winner: boolean, seed: number): MeshBuilder {
+    const m = new MeshBuilder();
+    const skin = SKINS[seed % SKINS.length], hair = HAIRS[(seed >> 3) % HAIRS.length];
+    const darker = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
+    for (const s of [-1, 1]) {
+        const x = 0.1 * s;
+        // ski boots: a hard shell to mid-calf, buckles
+        m.addLoft([
+            { x, y: 0.0, z: 0.04, w: 0.06, d: 0.155 },
+            { x, y: 0.06, z: 0.04, w: 0.064, d: 0.15 },
+            { x, y: 0.18, z: 0.03, w: 0.066, d: 0.1 },
+            { x, y: 0.34, z: 0.02, w: 0.064, d: 0.08 }
+        ], { sides: 12, steps: 2, power: 0.7, color: () => BOOT });
+        for (const y of [0.13, 0.22, 0.3]) m.addRoundedBox([x + 0.062 * s, y, 0.04], [0.012, 0.018, 0.05], 0.5, [150, 155, 160]);
+        // legs: trousers over the boots, knees nearly straight
+        const ankle: Vec3Tuple = [x, 0.3, 0.02], knee: Vec3Tuple = [x * 1.02, 0.52, 0.03], hip: Vec3Tuple = [x * 1.0, 0.92, -0.01];
+        limb(m, ankle, knee, [0.068, 0.062], look.pants, 1.04);
+        limb(m, knee, hip, [0.064, 0.085], look.pants, 1.05);
+        m.addEllipsoid(knee, [0.064, 0.066, 0.068], { sides: 10, stacks: 7, color: look.pants });
+    }
+    // hips and the jacket: a fitted team jacket, a stripe across the chest, the zip
+    m.addEllipsoid([0, 0.95, -0.01], [0.17, 0.1, 0.12], { sides: 14, stacks: 8, color: look.pants });
+    m.addLoft([
+        { y: 0.9, z: -0.01, w: 0.175, d: 0.13 },
+        { y: 1.05, z: 0.0, w: 0.162, d: 0.118 },
+        { y: 1.2, z: 0.01, w: 0.17, d: 0.12 },
+        { y: 1.33, z: 0.01, w: 0.19, d: 0.118 },
+        { y: 1.42, z: 0.0, w: 0.19, d: 0.1 },
+        { y: 1.47, z: 0.0, w: 0.09, d: 0.075 }
+    ], { sides: 18, steps: 3, color: (along, angle) => {
+        if (Math.abs(Math.cos(angle)) < 0.05 && Math.sin(angle) > 0) return darker(look.jacket, 0.55);
+        if (along > 0.52 && along < 0.62) return look.trim;
+        return look.jacket;
+    } });
+    // the collar, up round the neck
+    m.addLoft([
+        { y: 1.44, z: 0.0, w: 0.078, d: 0.07 },
+        { y: 1.53, z: 0.0, w: 0.068, d: 0.064 }
+    ], { sides: 12, steps: 1, color: () => darker(look.jacket, 0.8), open: 'both' });
+    // neck and head: the face, ears, a nose, sunglasses, hair at the
+    // back and sides, a cap with its peak
+    const head: Vec3Tuple = [0, 1.665, 0.01];
+    m.addBeam([0, 1.48, 0], [0, 1.58, 0.005], 0.048, skin, 10);
+    m.addEllipsoid(head, [0.082, 0.108, 0.098], { sides: 16, stacks: 10, color: skin });
+    m.addEllipsoid([0, 1.6, 0.06], [0.06, 0.05, 0.05], { sides: 12, stacks: 6, color: skin });          // jaw and chin
+    m.addEllipsoid([0, 1.655, 0.105], [0.014, 0.022, 0.02], { sides: 8, stacks: 5, color: darker(skin, 0.95) });   // nose
+    for (const s of [-1, 1]) m.addEllipsoid([0.083 * s, 1.665, 0.0], [0.014, 0.028, 0.02], { sides: 8, stacks: 5, color: darker(skin, 0.92) });
+    m.addEllipsoid([0, 1.675, -0.012], [0.088, 0.105, 0.098], { sides: 16, stacks: 10, from: Math.PI * 0.3, to: Math.PI * 0.62, color: hair });
+    // (the sunglasses: a dark band across the eyes, round the front)
+    m.addSurface(1, 10, (r, c) => {
+        const a = (-62 + 124 * c / 10) * Math.PI / 180;
+        return [Math.sin(a) * 0.088, 1.678 + r * 0.032, 0.012 + Math.cos(a) * 0.094];
+    }, { facing: [0, 0, 1], color: () => [18, 20, 24] });
+    // the cap: a crown, a button on top, the peak
+    m.addEllipsoid([0, 1.705, 0.0], [0.094, 0.075, 0.104], { sides: 16, stacks: 7, to: Math.PI * 0.5, color: look.cap });
+    m.addEllipsoid([0, 1.78, 0.0], [0.014, 0.008, 0.014], { sides: 8, stacks: 3, color: look.cap });
+    m.addEllipsoid([0, 1.705, 0.12], [0.075, 0.008, 0.06], { sides: 14, stacks: 3, color: darker(look.cap, 0.85) });
+    // arms: the winner both up, holding the trophy over the head; the
+    // others the right arm up with theirs, the left down by their side
+    for (const s of [-1, 1]) {
+        const shoulder: Vec3Tuple = [0.19 * s, 1.41, 0.0];
+        const up = winner || s > 0;
+        const elbow: Vec3Tuple = winner ? [0.27 * s, 1.62, 0.02] : up ? [0.31 * s, 1.37, 0.12] : [0.22 * s, 1.14, -0.01];
+        const wrist: Vec3Tuple = winner ? [0.15 * s, 1.86, 0.06] : up ? [0.28 * s, 1.56, 0.16] : [0.23 * s, 0.9, 0.04];
+        const hand: Vec3Tuple = winner ? [0.11 * s, 1.92, 0.07] : up ? [0.27 * s, 1.62, 0.17] : [0.23 * s, 0.83, 0.05];
+        limb(m, shoulder, elbow, [0.055, 0.046], look.jacket, 1.06);
+        limb(m, elbow, wrist, [0.046, 0.036], look.jacket, 1.03);
+        m.addEllipsoid(shoulder, [0.06, 0.06, 0.06], { sides: 10, stacks: 7, color: look.jacket });
+        m.addEllipsoid(elbow, [0.047, 0.047, 0.047], { sides: 8, stacks: 6, color: look.jacket });
+        // (bare hands: the gloves are off for the trophy)
+        m.addEllipsoid(hand, [0.036, 0.048, 0.03], { sides: 10, stacks: 7, color: skin });
+    }
+    return m;
 }
