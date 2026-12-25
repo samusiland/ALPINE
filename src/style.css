@@ -2618,3 +2618,34 @@ body.hub-scenery #hud {
 .career-card.compact .career-card-next {
     font-size: 11px;
 }
+
+/* the podium (resort/racePodium.ts): a TV caption, bottom left */
+.podium-card {
+    position: fixed;
+    left: 40px;
+    bottom: 48px;
+    min-width: 360px;
+    padding: 12px 16px 10px;
+    background: linear-gradient(90deg, rgba(10, 22, 52, 0.92), rgba(10, 22, 52, 0.7));
+    border-left: 4px solid #ffd23c;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    transform: translateX(-24px);
+    transition: opacity 0.5s, transform 0.5s;
+    pointer-events: none;
+}
+.podium-card.open { opacity: 1; transform: none; }
+.podium-title { font-size: 12px; font-weight: 800; letter-spacing: 2px; color: #ffd23c; margin-bottom: 6px; }
+.podium-row { display: flex; align-items: center; gap: 10px; padding: 3px 0; font-size: 16px; font-weight: 700; }
+.podium-row.you .podium-name { color: #ffd23c; }
+.podium-place { width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 3px; font-weight: 900; color: #1a1a1a; }
+.podium-place.p1 { background: #dfb646; }
+.podium-place.p2 { background: #cdd0d7; }
+.podium-place.p3 { background: #b87640; }
+.podium-name { flex: 1; letter-spacing: 1px; }
+.podium-nation { width: 40px; font-size: 13px; opacity: 0.8; }
+.podium-time { min-width: 72px; text-align: right; }
+.podium-keys { margin-top: 6px; font-size: 10px; letter-spacing: 2px; opacity: 0.6; }
+/* (the rest of the screen out of the way meanwhile) */
+body.podium-on #hud > *:not(.podium-card) { opacity: 0 !important; }

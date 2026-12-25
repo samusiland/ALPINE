@@ -155,6 +155,9 @@ export interface Look {
     jacket: RGB; pants: RGB; helmet: RGB; skis: RGB; bib?: RGB; poles: boolean;
     // sitting on a chairlift (skis on) or in a gondola cabin (skis in the rack outside)
     seated?: 'chair' | 'cabin';
+    // standing on a podium: skis off, standing up straight, and the
+    // winner with both arms up (holding the trophy over their head)
+    podium?: 'standing' | 'arms up';
 }
 
 // A smooth, tapering limb from one joint to the next: built standing up
@@ -190,11 +193,12 @@ export function buildFigure(look: Look): MeshBuilder {
         const x = 0.11 * s;
         // (sitting: the feet hang down in front of the seat, under the knees)
         const sit = look.seated;
-        const ankle: Vec3Tuple = sit ? [x, 0.52, 0.5] : [x, 0.3, 0.1];
+        const ankle: Vec3Tuple = sit ? [x, 0.52, 0.5] : look.podium ? [x, 0.3, 0.06] : [x, 0.3, 0.1];
+        const skis = sit !== 'cabin' && !look.podium;
         if (sit) m.transform = new pc.Mat4().setTranslate(0, ankle[1] - 0.3, ankle[2] - 0.1);
         // the ski: narrow in the middle, wider at the tip and tail, the
         // tip curling up, a dark base under a coloured top
-        if (sit !== 'cabin') m.addLoft([
+        if (skis) m.addLoft([
             { x, y: 0.035, z: -0.74, w: 0.045, d: 0.01 },
             { x, y: 0.02, z: -0.6, w: 0.05, d: 0.012 },
             { x, y: 0.02, z: 0.1, w: 0.036, d: 0.013 },
@@ -203,7 +207,7 @@ export function buildFigure(look: Look): MeshBuilder {
             { x, y: 0.09, z: 0.9, w: 0.03, d: 0.007 }
         ], { axis: 'z', sides: 10, steps: 3, power: 0.35, color: (_a, angle) => Math.sin(angle) > 0 ? look.skis : [30, 30, 32] });
         // binding
-        if (sit !== 'cabin') m.addRoundedBox([x, 0.05, 0.02], [0.07, 0.04, 0.42], 0.4, [70, 72, 78]);
+        if (skis) m.addRoundedBox([x, 0.05, 0.02], [0.07, 0.04, 0.42], 0.4, [70, 72, 78]);
         // the boot: a hard shell, the cuff leaning forward
         m.addLoft([
             { x, y: 0.05, z: 0.03, w: 0.058, d: 0.155 },
@@ -216,17 +220,19 @@ export function buildFigure(look: Look): MeshBuilder {
         m.transform = null;
         // shin and thigh in baggy trousers, a rounded knee between them
         // (sitting: the thighs level on the seat)
-        const knee: Vec3Tuple = sit ? [x * 1.05, 0.99, 0.42] : [x * 1.05, 0.6, 0.22];
+        const knee: Vec3Tuple = sit ? [x * 1.05, 0.99, 0.42] : look.podium ? [x * 1.05, 0.62, 0.07] : [x * 1.05, 0.6, 0.22];
         const hip: Vec3Tuple = [x * 1.15, 0.95, -0.03];
         limb(m, ankle, knee, [0.072, 0.074], look.pants, 1.1);
         limb(m, knee, hip, [0.078, 0.098], look.pants, 1.1);
         m.addEllipsoid(knee, [0.08, 0.082, 0.085], { sides: 10, stacks: 7, color: look.pants });
         // the arm: a padded sleeve to the elbow and the wrist, a cuff, the glove
         const shoulder: Vec3Tuple = [0.19 * s, 1.36, 0.06];
-        const elbow: Vec3Tuple = [0.27 * s, 1.14, 0.2];
-        // (sitting: the hands resting on the thighs)
-        const wrist: Vec3Tuple = sit ? [0.22 * s, 1.13, 0.36] : [0.25 * s, 1.05, 0.37];
-        const hand: Vec3Tuple = sit ? [0.2 * s, 1.11, 0.43] : [0.25 * s, 1.02, 0.43];
+        const up = look.podium === 'arms up';
+        const elbow: Vec3Tuple = up ? [0.3 * s, 1.62, 0.1] : [0.27 * s, 1.14, 0.2];
+        // (sitting: the hands resting on the thighs; on the podium holding
+        // the trophy in front, or up over the head)
+        const wrist: Vec3Tuple = up ? [0.2 * s, 1.9, 0.12] : sit ? [0.22 * s, 1.13, 0.36] : look.podium ? [0.13 * s, 1.08, 0.34] : [0.25 * s, 1.05, 0.37];
+        const hand: Vec3Tuple = up ? [0.13 * s, 1.97, 0.12] : sit ? [0.2 * s, 1.11, 0.43] : look.podium ? [0.09 * s, 1.08, 0.38] : [0.25 * s, 1.02, 0.43];
         limb(m, shoulder, elbow, [0.066, 0.056], look.jacket, 1.1);
         limb(m, elbow, wrist, [0.056, 0.046], look.jacket, 1.05);
         m.addEllipsoid(shoulder, [0.07, 0.07, 0.07], { sides: 10, stacks: 7, color: look.jacket });

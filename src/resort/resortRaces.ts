@@ -11,6 +11,7 @@ import { addObstacle, findTreeCollision, removeObstacle, type TreeTrunk } from '
 import { RaceFans } from './raceFans.ts';
 import { prepareCrowd } from './raceCrowdSound.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
+import { RacePodium } from './racePodium.ts';
 import { sponsorRace, updateSponsors } from './sponsors.ts';
 import { setSeasonRaces, isNextEvent, nextEvent, seasonResult } from './season.ts';
 import { STORY, met, placeStoryRival, updateStory, afterRace, afterGrudge, type StoryRival } from './rivalStory.ts';
@@ -228,6 +229,7 @@ export class ResortRaces {
     private readonly hud: HTMLDivElement;
     private readonly hint: HTMLDivElement;
     private readonly results: HTMLDivElement;
+    private readonly podium: RacePodium;
     private splitTimer = 0;
     private lastHint = '';
     private retry: Race | null = null;     // the race just lost: R tries it again
@@ -276,6 +278,7 @@ export class ResortRaces {
         this.results = document.createElement('div');
         this.results.className = 'race-results';
         hudRoot.appendChild(this.results);
+        this.podium = new RacePodium(ground, macro, hudRoot);
 
         window.addEventListener('keydown', event => {
             if (isMenuOpen() || event.repeat) return;
@@ -852,6 +855,12 @@ export class ResortRaces {
         if (this.state === 'finished' && race) {
             this.time += dt;
             if (this.rival.racing) this.rival.update(this.time, dt);
+            // on the podium (ENTER or X skips to the results)
+            if (this.podium.active) {
+                this.podium.update(dt);
+                if (keys.enter || keys.close) this.podium.skip();
+                return;
+            }
             if (keys.enter) return this.begin(race, 'field');
             if (keys.duel) return this.begin(race, 'duel');
             if (keys.grudge && this.grudgeRival(race)) return this.begin(race, 'grudge');
@@ -959,6 +968,7 @@ export class ResortRaces {
     }
 
     private begin(race: Race, mode: Mode) {
+        this.podium.stop();
         if (this.race && this.race !== race) this.takeDownCourse(this.race);
         this.race = race;
         this.mode = mode;
@@ -1018,6 +1028,7 @@ export class ResortRaces {
 
     private abandon(message: string) {
         if (this.state === 'idle') return;
+        this.podium.stop();
         if (message) this.flashBig(message);
         // (out of a duel by your own mistake: they win it; quitting doesn't count)
         if (this.mode !== 'field' && this.race && this.state === 'running' && message && message !== 'RACE ABANDONED') {
@@ -1038,6 +1049,7 @@ export class ResortRaces {
     }
 
     private close() {
+        this.podium.stop();
         this.takeDownCourse(this.race);
         this.rival.stop();
         this.ghost.stop();
@@ -1166,8 +1178,18 @@ export class ResortRaces {
             <div class="race-board">${rows}</div>
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${pay !== 1 ? `  ·  ${DIFFICULTY[settings.raceDifficulty].label.toUpperCase()}: PRIZES ×${pay}` : ''}${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
             <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
-        this.results.classList.add('open');
         this.hud.classList.remove('open');
+        // in the top three of the field: up on the podium first, then the board
+        if (this.mode === 'field' && place <= 3) {
+            const n = race.line.length - 1;
+            const [ax, az] = race.line[n - 1], [bx, bz] = race.line[n];
+            const l = Math.hypot(bx - ax, bz - az) || 1;
+            this.podium.start({ x: bx, z: bz, dx: (bx - ax) / l, dz: (bz - az) / l }, board.slice(0, 3),
+                `${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline]}`.toUpperCase(),
+                () => this.fans.cheerFinish(), () => this.results.classList.add('open'));
+        } else {
+            this.results.classList.add('open');
+        }
     }
 
     // ---------- ON SCREEN ----------

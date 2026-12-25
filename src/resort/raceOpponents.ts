@@ -28,7 +28,7 @@ export interface Course {
 }
 
 // Speed suits in the team colours
-const TEAM: Record<string, { suit: RGB; trim: RGB; helmet: RGB }> = {
+export const TEAM: Record<string, { suit: RGB; trim: RGB; helmet: RGB }> = {
     SUI: { suit: [205, 22, 30], trim: [245, 245, 245], helmet: [205, 22, 30] },
     AUT: { suit: [230, 230, 232], trim: [200, 20, 30], helmet: [200, 20, 30] },
     ITA: { suit: [25, 80, 170], trim: [245, 245, 245], helmet: [25, 80, 170] },
