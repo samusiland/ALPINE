@@ -12,6 +12,7 @@ import { RaceFans } from './raceFans.ts';
 import { prepareCrowd } from './raceCrowdSound.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
 import { RacePodium } from './racePodium.ts';
+import { markReplay, startRaceReplay } from '../replay';
 import { sponsorRace, updateSponsors } from './sponsors.ts';
 import { setSeasonRaces, isNextEvent, nextEvent, seasonResult } from './season.ts';
 import { STORY, met, placeStoryRival, updateStory, afterRace, afterGrudge, type StoryRival } from './rivalStory.ts';
@@ -76,6 +77,7 @@ const COURSE: Record<Discipline, { first: number; spacing: number; offset: numbe
 };
 const GAP = 3;                      // metres: at least this gap in the middle, between a left and a right gate
 
+const REPLAY_AFTER = 1.3;           // seconds after the finish before the TV replay
 const MISSED_GATE = 5;              // seconds added for each gate missed
 const DISQUALIFIED = 2;             // ...and this many missed: disqualified (as in a real race, where one is enough)
 const FASTER = 0.94;                // the rivals: this much faster than the slots' paces say (made harder)
@@ -230,6 +232,8 @@ export class ResortRaces {
     private readonly hint: HTMLDivElement;
     private readonly results: HTMLDivElement;
     private readonly podium: RacePodium;
+    private replayIn = 0;               // seconds after the finish before the TV replay
+    private afterReplay: (() => void) | null = null;    // then: the podium or the results board
     private splitTimer = 0;
     private lastHint = '';
     private retry: Race | null = null;     // the race just lost: R tries it again
@@ -855,6 +859,17 @@ export class ResortRaces {
         if (this.state === 'finished' && race) {
             this.time += dt;
             if (this.rival.racing) this.rival.update(this.time, dt);
+            // a moment after the finish: the TV replay (ENTER or X: none)
+            if (this.afterReplay) {
+                this.replayIn -= dt;
+                const after = this.afterReplay;
+                if (keys.enter || keys.close) { this.afterReplay = null; after(); return; }
+                if (this.replayIn <= 0) {
+                    this.afterReplay = null;
+                    if (!startRaceReplay(`${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline]}`.toUpperCase(), after)) after();
+                }
+                return;
+            }
             // on the podium (ENTER or X skips to the results)
             if (this.podium.active) {
                 this.podium.update(dt);
@@ -945,6 +960,7 @@ export class ResortRaces {
         const gap = ref === null ? `<span class="split-gap good">${who} IS OUT</span>` : `<span class="split-gap ${time < ref ? 'good' : 'bad'}">${sign(time - ref)}</span><span class="split-who">VS ${who}</span>`;
         const place = this.mode === 'field' ? `<span class="split-rank">${placeName(rank).toUpperCase()}</span>` : '';
         const pb = best !== null ? `<div class="split-pb ${time < best ? 'good' : 'bad'}">YOUR BEST ${sign(time - best)}</div>` : '';
+        if (ref !== null) markReplay(`SPLIT ${n + 1}  ·  ${formatTime(time)}  ·  ${sign(time - ref)}${this.mode === 'field' ? `  ·  ${placeName(rank).toUpperCase()}` : ''}`, time < ref);
         box.innerHTML = `<div class="split-head">SPLIT ${n + 1} OF ${this.splitAt.length}  ·  ${formatTime(time)}</div><div class="split-main">${gap}${place}</div>${pb}`;
         box.classList.add('open');
         this.splitBoxTimer = SPLIT_SHOWN;
@@ -969,6 +985,7 @@ export class ResortRaces {
 
     private begin(race: Race, mode: Mode) {
         this.podium.stop();
+        this.afterReplay = null;
         if (this.race && this.race !== race) this.takeDownCourse(this.race);
         this.race = race;
         this.mode = mode;
@@ -1029,6 +1046,7 @@ export class ResortRaces {
     private abandon(message: string) {
         if (this.state === 'idle') return;
         this.podium.stop();
+        this.afterReplay = null;
         if (message) this.flashBig(message);
         // (out of a duel by your own mistake: they win it; quitting doesn't count)
         if (this.mode !== 'field' && this.race && this.state === 'running' && message && message !== 'RACE ABANDONED') {
@@ -1050,6 +1068,7 @@ export class ResortRaces {
 
     private close() {
         this.podium.stop();
+        this.afterReplay = null;
         this.takeDownCourse(this.race);
         this.rival.stop();
         this.ghost.stop();
@@ -1179,16 +1198,27 @@ export class ResortRaces {
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${pay !== 1 ? `  ·  ${DIFFICULTY[settings.raceDifficulty].label.toUpperCase()}: PRIZES ×${pay}` : ''}${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
             <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
         this.hud.classList.remove('open');
+        // for the replay: the finish
+        markReplay(`FINISH  ·  ${formatTime(time)}  ·  ${place === 1 ? 'IN THE LEAD' : placeName(place).toUpperCase()}`, place === 1, true);
         // in the top three of the field: up on the podium first, then the board
-        if (this.mode === 'field' && place <= 3) {
-            const n = race.line.length - 1;
-            const [ax, az] = race.line[n - 1], [bx, bz] = race.line[n];
-            const l = Math.hypot(bx - ax, bz - az) || 1;
-            this.podium.start({ x: bx, z: bz, dx: (bx - ax) / l, dz: (bz - az) / l }, board.slice(0, 3),
-                `${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline]}`.toUpperCase(),
-                () => this.fans.cheerFinish(), () => this.results.classList.add('open'));
+        const after = (wait?: number) => {
+            if (this.mode === 'field' && place <= 3) {
+                const n = race.line.length - 1;
+                const [ax, az] = race.line[n - 1], [bx, bz] = race.line[n];
+                const l = Math.hypot(bx - ax, bz - az) || 1;
+                this.podium.start({ x: bx, z: bz, dx: (bx - ax) / l, dz: (bz - az) / l }, board.slice(0, 3),
+                    `${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline]}`.toUpperCase(),
+                    () => this.fans.cheerFinish(), () => this.results.classList.add('open'), wait);
+            } else {
+                this.results.classList.add('open');
+            }
+        };
+        // first, a moment later, the TV replay of your run
+        if (settings.raceReplay) {
+            this.replayIn = REPLAY_AFTER;
+            this.afterReplay = () => after(0.4);
         } else {
-            this.results.classList.add('open');
+            after();
         }
     }
 

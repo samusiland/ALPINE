@@ -2649,3 +2649,40 @@ body.hub-scenery #hud {
 .podium-keys { margin-top: 6px; font-size: 10px; letter-spacing: 2px; opacity: 0.6; }
 /* (the rest of the screen out of the way meanwhile) */
 body.podium-on #hud > *:not(.podium-card) { opacity: 0 !important; }
+
+/* the TV replay after a race (replay.ts) */
+.tv-replay { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 30; color: #fff; font-variant-numeric: tabular-nums; }
+.tv-replay.open { display: block; }
+.tv-bug {
+    position: absolute; top: 28px; left: 36px;
+    padding: 7px 14px 7px 12px;
+    background: rgba(10, 22, 52, 0.88);
+    border-left: 4px solid #ffd23c;
+    font-size: 13px; font-weight: 800; letter-spacing: 2px;
+}
+.tv-dot { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: #ff3b30; animation: tv-blink 1s infinite; }
+@keyframes tv-blink { 50% { opacity: 0.25; } }
+.tv-speed { color: #ffd23c; }
+.tv-slow {
+    position: absolute; top: 28px; right: 36px;
+    padding: 7px 14px; background: rgba(255, 210, 60, 0.92); color: #10162a;
+    font-size: 12px; font-weight: 900; letter-spacing: 3px;
+    opacity: 0; transition: opacity 0.3s;
+}
+.tv-slow.open { opacity: 1; }
+.tv-mark {
+    position: absolute; bottom: 64px; left: 50%;
+    transform: translate(-50%, 16px);
+    padding: 9px 20px;
+    background: rgba(10, 22, 52, 0.9);
+    border-bottom: 3px solid #4fe07a;
+    font-size: 18px; font-weight: 800; letter-spacing: 2px; white-space: pre;
+    opacity: 0; transition: opacity 0.3s, transform 0.3s;
+}
+.tv-mark.bad { border-bottom-color: #ff5a4f; }
+.tv-mark.open { opacity: 1; transform: translate(-50%, 0); }
+.tv-keys { position: absolute; bottom: 24px; right: 36px; font-size: 10px; letter-spacing: 2px; opacity: 0.65; }
+/* (between two cuts: a blue band sweeps across, as on TV) */
+.tv-wipe { position: absolute; top: 0; bottom: 0; left: -40%; width: 30%; background: linear-gradient(90deg, transparent, rgba(29, 63, 143, 0.95) 30%, rgba(29, 63, 143, 0.95) 70%, transparent); opacity: 0; }
+.tv-wipe.go { animation: tv-wipe 0.45s ease-in-out; }
+@keyframes tv-wipe { 0% { left: -40%; opacity: 1; } 100% { left: 110%; opacity: 1; } }

@@ -87,7 +87,10 @@ export class RacePodium {
 
     // The race is over, you're in the top three: `finish` is the finish
     // line's middle and the way down the course there
-    start(finish: { x: number; z: number; dx: number; dz: number }, racers: PodiumRacer[], title: string, cheer: () => void, onDone: () => void) {
+    // (`wait`: seconds before it fades: shorter straight after the replay)
+    private wait = WAIT;
+    start(finish: { x: number; z: number; dx: number; dz: number }, racers: PodiumRacer[], title: string, cheer: () => void, onDone: () => void, wait = WAIT) {
+        this.wait = wait;
         this.stop();
         this.racers = racers.slice(0, 3);
         this.title = title;
@@ -110,7 +113,7 @@ export class RacePodium {
         if (this.phase === 'idle') return;
         this.time += dt;
         if (this.phase === 'wait') {
-            if (this.time >= WAIT) { this.phase = 'fadeOut'; this.time = 0; }
+            if (this.time >= this.wait) { this.phase = 'fadeOut'; this.time = 0; }
             return;
         }
         if (this.phase === 'fadeOut') {

@@ -43,6 +43,7 @@ export interface Settings {
     timeSpeed: 'stopped' | 'normal' | 'fast';    // how fast the day goes (see dayClock.ts)
     raceDifficulty: RaceDifficulty;
     racingLine: boolean;      // the blue line on the snow through a race's gates
+    raceReplay: boolean;      // a TV replay of your run after the finish (see replay.ts)
 }
 
 const STORAGE_KEY = 'alpine.settings.v1';
@@ -69,7 +70,8 @@ const DEFAULT_SETTINGS: Settings = {
     npcs: 2,
     timeSpeed: 'normal',
     raceDifficulty: 'normal',
-    racingLine: true
+    racingLine: true,
+    raceReplay: true
 };
 
 function loadSettings(): Settings {
@@ -92,6 +94,7 @@ function loadSettings(): Settings {
             settings.npcs = saved.npcs ?? settings.npcs;
             settings.raceDifficulty = saved.raceDifficulty ?? settings.raceDifficulty;
             settings.racingLine = saved.racingLine ?? settings.racingLine;
+            settings.raceReplay = saved.raceReplay ?? settings.raceReplay;
         }
     } catch {
         // Broken or missing saved settings: just use the defaults

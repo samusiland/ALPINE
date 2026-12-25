@@ -317,6 +317,13 @@ function buildMenu(): HTMLDivElement {
                         <button data-option="false">OFF</button>
                     </div>
                 </div>
+                <div class="menu-row">
+                    <div class="menu-label">TV replay after the finish</div>
+                    <div class="segmented" data-choice="raceReplay">
+                        <button data-option="true">ON</button>
+                        <button data-option="false">OFF</button>
+                    </div>
+                </div>
             </div>
             </div>
 
@@ -505,6 +512,9 @@ function buildMenu(): HTMLDivElement {
 function refreshMenu(menu: HTMLDivElement) {
     menu.querySelectorAll<HTMLButtonElement>('[data-choice="raceDifficulty"] button').forEach(button => {
         button.classList.toggle('selected', button.dataset.option === settings.raceDifficulty);
+    });
+    menu.querySelectorAll<HTMLButtonElement>('[data-choice="raceReplay"] button').forEach(button => {
+        button.classList.toggle('selected', button.dataset.option === String(settings.raceReplay));
     });
     menu.querySelectorAll<HTMLButtonElement>('[data-choice="racingLine"] button').forEach(button => {
         button.classList.toggle('selected', button.dataset.option === String(settings.racingLine));
@@ -766,6 +776,10 @@ export function initMenu(onRestart: () => void) {
             settings.raceDifficulty = target.dataset.option as RaceDifficulty;
             settingsChanged(menu);
             if (menuPage === 'hub') showPage(menu, 'hub');
+        }
+        if (choice === 'raceReplay') {
+            settings.raceReplay = target.dataset.option === 'true';
+            settingsChanged(menu);
         }
         if (choice === 'racingLine') {
             settings.racingLine = target.dataset.option === 'true';

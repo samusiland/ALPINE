@@ -20,6 +20,10 @@ import { setLens } from './postEffects';
 //   C   camera      SPACE   pause        S   slow motion
 //   ← →  back / forward (hold)            H   hide the panel
 //   L   back to the game
+// After a race (resort/resortRaces.ts) a short one plays by itself, as
+// on television (startRaceReplay): your fastest stretch, then the finish
+// with its last moment in slow motion, the split times coming up as you
+// pass them (markReplay). ENTER skips it.
 // A lift, a taxi, the map's teleport or the wing starts a new recording:
 // the replay is always of one stretch of skiing.
 // --------------------------------------------------
@@ -43,6 +47,7 @@ interface Sample {
 
 let nodes: pc.GraphNode[] = [];
 const samples: Sample[] = [];
+let recorded = 0;                   // samples ever written (the first kept is recorded - samples.length)
 let sinceSample = 0;
 let gap = 0;
 
@@ -129,6 +134,7 @@ export function recordReplay(dt: number) {
     const last = samples[samples.length - 1];
     if (last && Math.hypot(player.x - last.x, player.z - last.z, player.y - last.y) > JUMP) samples.length = 0;
     samples.push({ x: player.x, y: player.y, z: player.z, heading: player.heading, speed: player.speed, pose: pose() });
+    recorded++;
     if (samples.length > KEEP * RATE) samples.shift();
 }
 
@@ -188,6 +194,11 @@ export function onReplayRefused(show: (text: string) => void) {
 // (caught before the game's own keys while it's on)
 window.addEventListener('keydown', event => {
     const k = event.key.toLowerCase();
+    if (active && race && !event.repeat && (k === 'enter' || k === 'x' || k === 'l')) {
+        endRace();
+        event.stopImmediatePropagation();
+        return;
+    }
     if (k === 'l' && !event.repeat && !isMenuOpen()) {
         if (active) { stop(); event.stopImmediatePropagation(); return; }
         if (!skiing()) return;
@@ -297,6 +308,7 @@ function updateCamera(dt: number) {
 
 // Every frame while it's on (the game itself is stopped)
 export function updateReplay(dt: number) {
+    if (race) return updateRace(dt);
     const scrub = (held.has('arrowright') ? 1 : 0) - (held.has('arrowleft') ? 1 : 0);
     if (scrub) time += scrub * SCRUB * dt;
     else if (!paused) time += dt * (slow ? SLOW : 1);
@@ -310,4 +322,116 @@ export function updateReplay(dt: number) {
     modeLabel.textContent = ` · ${mode}`;
     speedLabel.textContent = `${Math.round((a.speed + (b.speed - a.speed) * f) * 3.6)} KM/H${paused ? ' · PAUSED' : slow ? ' · SLOW MOTION' : ''}`;
     bar.style.width = `${(time / length()) * 100}%`;
+}
+
+// ---------- THE RACE REPLAY ----------
+
+interface Mark { at: number; text: string; good: boolean; finish: boolean }     // (at: the sample, counted from the first ever)
+const marks: Mark[] = [];
+interface Cut { from: number; to: number; slowFrom: number; slowTo: number }    // seconds into the recording
+let race: { cuts: Cut[]; k: number; done: () => void; markTimer: number; modeBefore: CameraMode } | null = null;
+const RACE_SLOW = 0.35;             // the finish in slow motion: this fast
+const MARK_SHOWN = 2.6;             // seconds a split time stays up
+
+const bug = document.createElement('div');
+bug.className = 'tv-replay';
+bug.innerHTML = `
+    <div class="tv-bug"><span class="tv-dot"></span>REPLAY<span class="tv-title"></span><span class="tv-speed"></span></div>
+    <div class="tv-slow">SLOW MOTION</div>
+    <div class="tv-mark"></div>
+    <div class="tv-wipe"></div>
+    <div class="tv-keys">ENTER SKIP</div>`;
+document.body.appendChild(bug);
+const bugTitle = bug.querySelector<HTMLElement>('.tv-title')!;
+const bugSpeed = bug.querySelector<HTMLElement>('.tv-speed')!;
+const bugSlow = bug.querySelector<HTMLElement>('.tv-slow')!;
+const bugMark = bug.querySelector<HTMLElement>('.tv-mark')!;
+const bugWipe = bug.querySelector<HTMLElement>('.tv-wipe')!;
+
+// Something to show when the replay gets here (a split time, the finish)
+export function markReplay(text: string, good: boolean, finish = false) {
+    const first = recorded - samples.length;
+    while (marks.length && marks[0].at < first) marks.shift();
+    marks.push({ at: Math.max(first, recorded - 1), text, good, finish });
+}
+
+// The race is over: play it back like television, then `done`. False
+// (and nothing happens) if there isn't enough of it recorded.
+export function startRaceReplay(title: string, done: () => void): boolean {
+    if (active) return false;
+    const first = recorded - samples.length;
+    const finish = [...marks].reverse().find(m => m.finish && m.at >= first);
+    if (!finish) return false;
+    const fi = (finish.at - first) / RATE;
+    if (fi < 4) return false;
+    const cuts: Cut[] = [];
+    // your fastest moment before the run-in to the finish
+    let best = -1;
+    for (let i = 0; i < Math.floor((fi - 9) * RATE); i++) if (best < 0 || samples[i].speed > samples[best].speed) best = i;
+    if (best >= 0) {
+        const from = Math.max(0, best / RATE - 3), to = Math.min(fi - 7, best / RATE + 2.5);
+        if (to - from >= 3) cuts.push({ from, to, slowFrom: -1, slowTo: -1 });
+    }
+    // the finish: the last few seconds, slowing right down as you cross
+    cuts.push({ from: Math.max(0, fi - 6), to: Math.min(length(), fi + 1.3), slowFrom: fi - 1.0, slowTo: fi + 0.5 });
+    const modeBefore = mode;
+    mode = 'TV';
+    if (!start()) { mode = modeBefore; return false; }
+    race = { cuts, k: 0, done, markTimer: 0, modeBefore };
+    time = cuts[0].from;
+    panel.style.display = 'none';
+    bugTitle.textContent = ` · ${title}`;
+    bug.classList.add('open');
+    bugMark.classList.remove('open');
+    wipe();
+    return true;
+}
+
+function wipe() {
+    bugWipe.classList.remove('go');
+    void bugWipe.offsetWidth;
+    bugWipe.classList.add('go');
+}
+
+function endRace() {
+    if (!race) return;
+    const { done, modeBefore } = race;
+    race = null;
+    mode = modeBefore;
+    bug.classList.remove('open');
+    stop();
+    done();
+}
+
+function updateRace(dt: number) {
+    const r = race!;
+    const cut = r.cuts[r.k];
+    const slowNow = time >= cut.slowFrom && time <= cut.slowTo;
+    const before = time;
+    time += dt * (slowNow ? RACE_SLOW : 1);
+    if (time >= cut.to) {
+        r.k++;
+        if (r.k >= r.cuts.length) return endRace();
+        time = r.cuts[r.k].from;
+        tvSet = false;
+        wipe();
+    }
+    // the split times as you pass them
+    const first = recorded - samples.length;
+    for (const m of marks) {
+        const t = (m.at - first) / RATE;
+        if (t > before && t <= time) {
+            bugMark.textContent = m.text;
+            bugMark.className = `tv-mark open ${m.good ? 'good' : 'bad'}`;
+            r.markTimer = MARK_SHOWN;
+        }
+    }
+    r.markTimer -= dt;
+    if (r.markTimer <= 0) bugMark.classList.remove('open');
+    const { a, b, f } = at(time);
+    skier.setPosition(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f);
+    apply(a.pose, b.pose, f);
+    updateCamera(dt);
+    bugSlow.classList.toggle('open', slowNow);
+    bugSpeed.textContent = ` · ${Math.round((a.speed + (b.speed - a.speed) * f) * 3.6)} KM/H`;
 }
