@@ -488,7 +488,7 @@ export class ResortHeli {
             setRideControls('heli', `HELICOPTER TO ${this.drop!.name}`);
             return;
         }
-        if (ready) {
+        if (ready && !this.rescue.frozen) {
             const push = (input.accelerate ? PILOT_FORWARD : 0) - (input.brake ? PILOT_BACK : 0);
             // (on the skids it only moves once it's off the snow)
             if (!onGround || input.jump) forward += push * dt;
@@ -673,14 +673,15 @@ export class ResortHeli {
 
     // The pin over the drop (and its ring on the snow), while you're on your way
     private updatePin() {
-        const show = (this.phase === 'piloting' || this.phase === 'flying') && !!this.drop;
+        // (on a rescue: gone once you're over the patient, where it's in the way)
+        const show = (this.phase === 'piloting' || this.phase === 'flying') && !!this.drop && !(this.drop.id === 'rescue' && this.rescue.close);
         this.pin.enabled = show;
         if (!show) return;
         const d = this.drop!;
         const cam = this.position;
         // (bigger far away, so it's always easy to see)
         const far = Math.hypot(d.x - cam.x, d.z - cam.z, d.y - cam.y);
-        const scale = Math.max(1.5, far / 180);
+        const scale = d.id === 'rescue' ? Math.min(2.5, Math.max(0.8, far / 400)) : Math.max(1.5, far / 180);
         for (const child of this.pin.children) if (child.name.startsWith('ring ')) child.enabled = child.name === `ring ${d.id}`;
         const head = this.pin.findByName('Pin head')!;
         head.setPosition(d.x, d.y + PIN_HEIGHT * Math.min(scale, 3), d.z);

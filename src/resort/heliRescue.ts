@@ -26,15 +26,15 @@ import type { ResortGround } from './resortGround.ts';
 //                    STEADY"); the cable only pays out while you hold
 //                    it steady. Gusts push you about (more in a storm);
 //                    Q E slide sideways
-//   3. ON THE GROUND the rescuer gets the patient ready in the rescue
-//                    bag: stay close
-//   4. HOIST UP      the hook goes down again; hooked on, both are
-//                    winched up together, swinging on the cable
+//   3. ON THE GROUND a short scene, close up: the rescuer kneels by the
+//                    patient, packs them into the rescue bag and hooks
+//                    it on (the helicopter holds its hover by itself)
+//   4. HOIST UP      both winched up together, swinging on the cable
 //   5. TO THE BASE   fly them to the heliport and land: paid for how
 //                    fast and how gently it went
 // --------------------------------------------------
 
-type Phase = 'toSite' | 'lower' | 'treat' | 'fetch' | 'hookOn' | 'hoist' | 'toBase';
+type Phase = 'toSite' | 'lower' | 'cutscene' | 'hoist' | 'toBase';
 
 const SITE_NEAR = 1500, SITE_FAR = 5000;      // metres from you to the call
 const SITE_LOW = 2300, SITE_HIGH = 3600;      // metres above sea level
@@ -42,12 +42,11 @@ const STEEP_MIN = 0.45, STEEP_MAX = 0.95;     // the slope there (rise per metre
 const HOVER_LOW = 12, HOVER_HIGH = 70;        // metres from the hoist down to the snow
 const WINDOW = 5;                             // metres off the spot to lower
 const STEADY_SPEED = 2.5;                     // m/s at most to lower
-const PAY_OUT = 2.4;                          // m/s the cable goes down
-const REEL_IN = 2.0;                          // m/s it comes up
+const PAY_OUT = 3.5;                          // m/s the cable goes down
+const REEL_IN = 3.2;                          // m/s it comes up
 const CABLE_MAX = 90;                         // metres of cable (as on a real hoist)
-const TREAT_TIME = 14;                        // seconds getting the patient ready
-const HOOK_ON = 3;                            // seconds hooking on the bag
-const STAY_NEAR = 70;                         // metres you may drift away while they work
+const CUT_TIME = 9;                           // seconds of the scene on the ground
+const MAX_SWING = 32;                         // degrees the cable can swing from straight down
 const HANG = 1.95;                            // metres from the hook down to the rescuer's boots
 const GRAVITY = 9.81;
 const AT_BASE = 35;                           // metres from the pad: landed at the base
@@ -88,6 +87,9 @@ export class HeliRescue {
     private readonly load = new pc.Vec3();          // the hook
     private readonly loadVelocity = new pc.Vec3();
     private bumps = 0;
+    private out = false;                // the rescuer out of the door, on the cable
+    private readonly kneeling: pc.Entity;
+    private readonly slings: pc.Entity;
     // the wind: gusts that come and go, slowly turning
     private gustAngle = Math.random() * Math.PI * 2;
     private gustTime = Math.random() * 100;
@@ -114,9 +116,12 @@ export class HeliRescue {
         cable.addBeam([0, 0, 0], [0, -1, 0], 0.012, [40, 42, 46], 6);
         this.cable = entity('Hoist cable', cable);
         this.hook = entity('Hoist hook', buildHook());
-        this.rescuer = entity('Rescuer', buildRescuer());
+        this.rescuer = entity('Rescuer', buildRescuer('hang'));
+        this.kneeling = entity('Rescuer kneeling', buildRescuer('kneel'));
         this.bag = entity('Rescue bag', buildBag());
-        for (const e of [this.cable, this.hook, this.rescuer, this.bag]) { app.root.addChild(e); e.enabled = false; }
+        this.slings = entity('Rescue bag slings', buildSlings());
+        this.bag.addChild(this.slings);
+        for (const e of [this.cable, this.hook, this.rescuer, this.kneeling, this.bag]) { app.root.addChild(e); e.enabled = false; }
 
         this.radar = document.createElement('div');
         this.radar.className = 'hoist-radar';
@@ -167,6 +172,7 @@ export class HeliRescue {
         this.timer = 0;
         this.bumps = 0;
         this.length = 3;
+        this.out = false;
         this.arm.enabled = true;
         // the injured skier, lying in the snow, their skis crossed above them
         if (this.makeCasualty) {
@@ -252,7 +258,17 @@ export class HeliRescue {
 
     // Close in for the winch: the helicopter holds still unless you fly it
     get hovering(): boolean {
-        return this.phase !== null && this.phase !== 'toSite' && this.phase !== 'toBase';
+        return this.phase === 'lower' || this.phase === 'cutscene' || this.phase === 'hoist';
+    }
+
+    // The scene on the ground: the helicopter holds its hover by itself
+    get frozen(): boolean {
+        return this.phase === 'cutscene';
+    }
+
+    // Near enough the patient that the pin would be in the way
+    get close(): boolean {
+        return this.hovering;
     }
 
     // Every frame while you fly it. Gives the line of text to show
@@ -290,22 +306,32 @@ export class HeliRescue {
                 hint = `RESCUE · INJURED SKIER ${this.where} · ${(far / 1000).toFixed(1)} KM · ${way} · G: AUTOPILOT`;
                 if (far < 160 && f.position.y - this.site.y < 220) {
                     this.phase = 'lower';
-                    this.length = 2;
-                    this.hangFrom(hoist);
+                    this.out = false;
                     showTrick('HOIST OPERATOR: HOVER OVER THE PATIENT · I\'LL TALK YOU IN', 3.5);
                 }
                 break;
             }
             case 'lower': {
-                // the rescuer on the end of the cable, going down while you hold it steady
+                // the rescuer waits in the door until you first hold it
+                // steady, then goes down on the cable while you keep it so
+                if (!this.out) {
+                    hint = `HOIST OPERATOR: ${calls()} · HOLD IT STEADY OVER THE PATIENT AND THE RESCUER GOES OUT`;
+                    if (steadyHere) {
+                        this.out = true;
+                        this.length = 1.5;
+                        this.hangFrom(hoist);
+                        showTrick('RESCUER OUT OF THE DOOR · GOING DOWN', 2);
+                    }
+                    break;
+                }
                 if (steadyHere) this.length = Math.min(CABLE_MAX, this.length + PAY_OUT * dt);
                 const ground = this.swing(dt, hoist, HANG);
                 const feet = Math.hypot(this.load.x - this.site.x, this.load.z - this.site.z);
                 if (ground) {
-                    if (feet < 7) {
-                        this.phase = 'treat';
+                    if (feet < 8) {
+                        this.phase = 'cutscene';
                         this.timer = 0;
-                        showTrick('RESCUER ON THE GROUND · STAY CLOSE WHILE THEY GET THE PATIENT READY', 3.5);
+                        f.velocity.set(0, 0, 0);
                     } else {
                         // (down in the wrong place: back up a bit and try again)
                         this.length = Math.max(2, this.length - 4);
@@ -315,46 +341,12 @@ export class HeliRescue {
                 hint = `HOIST OPERATOR: ${calls()} · CABLE ${Math.round(this.length)} M${steadyHere ? ' · RESCUER GOING DOWN' : ''}`;
                 break;
             }
-            case 'treat': {
-                // the rescuer kneels by them; the hook comes up out of the way
-                const near = Math.hypot(this.site.x - f.position.x, this.site.z - f.position.z) < STAY_NEAR && above < HOVER_HIGH + 60;
-                if (near) this.timer += dt;
-                this.length = Math.max(4, this.length - REEL_IN * dt);
-                this.swing(dt, hoist, 0.3);
-                this.standRescuer();
-                const left = Math.max(0, Math.ceil(TREAT_TIME - this.timer));
-                hint = near ? `THE RESCUER IS PUTTING THE PATIENT IN THE RESCUE BAG · ${left} S · HOLD YOUR HOVER CLOSE BY`
-                    : 'TOO FAR AWAY! COME BACK OVER THE PATIENT';
-                if (this.timer >= TREAT_TIME) {
-                    this.phase = 'fetch';
-                    if (this.casualty) this.casualty.root.enabled = false;
-                    this.skis?.destroy();
-                    this.skis = null;
-                    this.bag.enabled = true;
-                    showTrick('RESCUER: PATIENT READY · SEND THE HOOK DOWN', 3);
-                }
-                break;
-            }
-            case 'fetch': {
-                // the empty hook down to them
-                if (steadyHere) this.length = Math.min(CABLE_MAX, this.length + PAY_OUT * 1.4 * dt);
-                const ground = this.swing(dt, hoist, 0.3);
-                this.standRescuer();
-                if (ground && Math.hypot(this.load.x - this.site.x, this.load.z - this.site.z) < 8) {
-                    this.phase = 'hookOn';
-                    this.timer = 0;
-                    showTrick('HOOK DOWN · HOOKING ON…', HOOK_ON);
-                }
-                hint = `HOIST OPERATOR: ${calls()} · HOOK GOING DOWN · CABLE ${Math.round(this.length)} M`;
-                break;
-            }
-            case 'hookOn': {
+            case 'cutscene': {
                 this.timer += dt;
-                this.swing(dt, hoist, 0.3);
-                this.standRescuer();
-                hint = `HOIST OPERATOR: ${calls()} · HOOKING ON`;
-                if (this.timer >= HOOK_ON) {
+                hint = this.scene(hoist);
+                if (this.timer >= CUT_TIME) {
                     this.phase = 'hoist';
+                    this.kneeling.enabled = false;
                     // (both of them on the hook now: from where they stand)
                     const g = this.ground.surfaceHeight(this.site.x, this.site.z);
                     this.load.set(this.site.x, g + HANG, this.site.z);
@@ -408,7 +400,7 @@ export class HeliRescue {
         const p = this.load, v = this.loadVelocity;
         v.y -= GRAVITY * dt;
         // (air: it settles down)
-        v.mulScalar(Math.exp(-0.35 * dt));
+        v.mulScalar(Math.exp(-0.8 * dt));
         p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt;
         // the cable: never further than its length from the hoist
         const dx = p.x - hoist.x, dy = p.y - hoist.y, dz = p.z - hoist.z;
@@ -419,6 +411,22 @@ export class HeliRescue {
             const nx = dx / d, ny = dy / d, nz = dz / d;
             const out = v.x * nx + v.y * ny + v.z * nz;
             if (out > 0) { v.x -= out * nx; v.y -= out * ny; v.z -= out * nz; }
+        }
+        // (no further out than a real swing: always well below the rotor)
+        {
+            const ex = p.x - hoist.x, ez = p.z - hoist.z, across = Math.hypot(ex, ez);
+            const depth = hoist.y - p.y, reach = Math.hypot(across, depth);
+            const most = Math.sin(MAX_SWING * Math.PI / 180) * reach;
+            if (across > most || depth < 0) {
+                const a = Math.min(across, most) / (across || 1);
+                p.x = hoist.x + ex * a; p.z = hoist.z + ez * a;
+                p.y = hoist.y - Math.sqrt(Math.max(0, reach * reach - Math.min(across, most) ** 2));
+                // (losing the speed that took it out there)
+                const ux = ex / (across || 1), uz = ez / (across || 1);
+                const outward = v.x * ux + v.z * uz;
+                if (outward > 0) { v.x -= outward * ux; v.z -= outward * uz; }
+                if (v.y > 0) v.y = 0;
+            }
         }
         // the snow
         const floor = this.ground.surfaceHeight(p.x, p.z) + hang;
@@ -443,6 +451,7 @@ export class HeliRescue {
         }
         if (this.phase === 'hoist') {
             this.bag.enabled = true;
+            this.slings.enabled = true;
             const r = (yaw + 90 + Math.sin(this.clock * 0.4) * 25) * Math.PI / 180;
             // (the bag hangs beside the rescuer, level, on its slings)
             this.bag.setPosition(p.x + Math.cos(r) * 0.55, p.y - HANG + 0.55, p.z - Math.sin(r) * 0.55);
@@ -454,19 +463,51 @@ export class HeliRescue {
         return down;
     }
 
-    // The rescuer and the bag on the snow beside the patient
-    private standRescuer() {
+    // ---------- THE SCENE ON THE GROUND ----------
+    // Close up, the camera slowly going round them: the rescuer unclips
+    // and kneels by the patient, checks them, packs them into the rescue
+    // bag and straps it up, stands, and the hook comes down to hook on.
+    private scene(hoist: pc.Vec3): string {
+        const t = this.timer, g = this.ground;
         const h = this.site.heading * Math.PI / 180;
-        const g = this.ground;
-        const rx = this.site.x + Math.cos(h) * 1.1, rz = this.site.z - Math.sin(h) * 1.1;
-        this.rescuer.enabled = true;
-        this.rescuer.setPosition(rx, g.surfaceHeight(rx, rz) - 0.05, rz);
-        this.rescuer.setEulerAngles(0, this.site.heading - 90, 0);
-        if (this.phase !== 'treat') {
-            this.bag.enabled = true;
-            this.bag.setPosition(this.site.x, g.surfaceHeight(this.site.x, this.site.z) + 0.05, this.site.z);
-            this.bag.setEulerAngles(0, this.site.heading + 90, 0);
+        const gy = g.surfaceHeight(this.site.x, this.site.z);
+        // (beside them, on their uphill side, facing them)
+        const rx = this.site.x + Math.cos(h) * 0.95 - Math.sin(h) * 0.3, rz = this.site.z - Math.sin(h) * 0.95 - Math.cos(h) * 0.3;
+        const kneel = t > 0.8 && t < 6.2;
+        this.kneeling.enabled = kneel;
+        this.rescuer.enabled = !kneel;
+        const face = this.site.heading - 90;
+        if (kneel) {
+            this.kneeling.setPosition(rx, g.surfaceHeight(rx, rz), rz);
+            this.kneeling.setEulerAngles(0, face, 0);
+        } else {
+            this.rescuer.setPosition(rx, g.surfaceHeight(rx, rz), rz);
+            this.rescuer.setEulerAngles(0, face, 0);
         }
+        // packed into the bag halfway through
+        const packed = t > 3.6;
+        if (this.casualty) this.casualty.root.enabled = !packed;
+        if (packed && this.skis) { this.skis.destroy(); this.skis = null; }
+        this.bag.enabled = packed;
+        if (packed) {
+            // (lying across the slope, tilted with it)
+            const steep = Math.atan((g.surfaceHeight(this.site.x - Math.sin(h) * 1.5, this.site.z - Math.cos(h) * 1.5) - g.surfaceHeight(this.site.x + Math.sin(h) * 1.5, this.site.z + Math.cos(h) * 1.5)) / 3) * 180 / Math.PI;
+            this.bag.setPosition(this.site.x, gy + 0.03, this.site.z);
+            this.bag.setEulerAngles(0, this.site.heading + 90, 0);
+            this.bag.rotateLocal(0, 0, steep);
+            this.slings.enabled = t > 7.6;
+        }
+        // the hook: up out of the way, then down to them
+        const down = Math.min(1, Math.max(0, (t - 6.2) / 2));
+        const e = down * down * (3 - 2 * down);
+        this.hook.enabled = t < 1 || t > 6.2;
+        const top = new pc.Vec3(hoist.x, hoist.y - 3, hoist.z);
+        if (t < 1) this.load.lerp(this.load, top, Math.min(1, t));
+        else this.load.lerp(top, new pc.Vec3(rx, g.surfaceHeight(rx, rz) + HANG, rz), e);
+        this.hook.setPosition(this.load);
+        return t < 3.6 ? 'THE RESCUER IS LOOKING AFTER THE PATIENT…'
+            : t < 6.2 ? 'INTO THE RESCUE BAG · STRAPPED IN…'
+            : 'HOOK DOWN · HOOKING ON…';
     }
 
     private drawCable(hoist: pc.Vec3) {
@@ -490,7 +531,7 @@ export class HeliRescue {
     }
 
     private updateRadar(ahead: number, right: number, steady: boolean, show: boolean) {
-        this.radar.classList.toggle('show', show && this.phase !== 'treat');
+        this.radar.classList.toggle('show', show && this.phase !== 'cutscene');
         if (!show) return;
         // (10 m to the ring's edge)
         const k = Math.min(1, Math.hypot(ahead, right) / 10) / (Math.hypot(ahead, right) / 10 || 1);
@@ -518,7 +559,16 @@ export class HeliRescue {
         // (following what hangs on the cable: the rescuer going down, the
         // two of them coming up; on the ground, the patient)
         const g = this.ground.surfaceHeight(this.site.x, this.site.z);
-        const onCable = this.hook.enabled && this.phase !== 'treat';
+        if (this.phase === 'cutscene') {
+            // (the scene: close, low, slowly going round them)
+            const a = (this.site.heading + 50 + this.timer * 7) * Math.PI / 180;
+            const cx = this.site.x + Math.sin(a) * 6.5, cz = this.site.z + Math.cos(a) * 6.5;
+            position.set(cx, Math.max(g + 2.4, this.ground.surfaceHeight(cx, cz) + 1.6), cz);
+            target.set(this.site.x, g + 0.5 + (this.timer > 6.2 ? (this.timer - 6.2) * 0.5 : 0), this.site.z);
+            this.doorView = 1;
+            return true;
+        }
+        const onCable = this.hook.enabled && this.out;
         const fx2 = onCable ? this.load.x : this.site.x, fz2 = onCable ? this.load.z : this.site.z;
         const fy = onCable ? this.load.y - HANG * 0.5 : g + 0.8;
         this.doorTarget.set(fx2, fy + (hoist.y - fy) * 0.12, fz2);
@@ -563,7 +613,7 @@ export class HeliRescue {
     }
 
     private hide() {
-        for (const e of [this.cable, this.hook, this.rescuer, this.bag]) e.enabled = false;
+        for (const e of [this.cable, this.hook, this.rescuer, this.kneeling, this.bag]) e.enabled = false;
     }
 }
 
@@ -601,58 +651,103 @@ function buildHook(): MeshBuilder {
     return m;
 }
 
-// The rescuer: red and black flight suit with reflective bands, a white
-// helmet with its visor down, the harness, boots; both hands up on the
-// cable above them. Feet at 0, the hook at HANG, facing +z.
-function buildRescuer(): MeshBuilder {
+// The rescuer: a red flight suit with black lower legs and shoulders,
+// reflective bands, the harness over it, a medical pack on the back,
+// mountain boots, gloves, a white helmet with the visor down.
+//   hang   on the cable: the right hand up on it, the left on the strop
+//          at the chest, legs a little bent and apart. Boots at 0, the
+//          hook at HANG
+//   kneel  on one knee by the patient (lying in front, +z), leaning
+//          over them, both hands down to them
+// Facing +z.
+type Joint = Vec3Tuple;
+function buildRescuer(pose: 'hang' | 'kneel'): MeshBuilder {
     const m = new MeshBuilder();
-    for (const s of [-1, 1]) {
-        const x = 0.11 * s;
-        m.addLoft([
-            { x, y: 0.0, z: 0.04, w: 0.06, d: 0.14 },
-            { x, y: 0.08, z: 0.03, w: 0.062, d: 0.12 },
-            { x, y: 0.26, z: 0.02, w: 0.06, d: 0.08 }
-        ], { sides: 10, steps: 2, color: () => BLACK });
-        const ankle: Vec3Tuple = [x, 0.24, 0.02], knee: Vec3Tuple = [x * 1.1, 0.52, 0.08], hip: Vec3Tuple = [x, 0.9, 0];
-        limb(m, ankle, knee, [0.065, 0.062], BLACK, 1.05);
-        limb(m, knee, hip, [0.064, 0.088], BLACK, 1.06);
-        m.addEllipsoid(knee, [0.064, 0.066, 0.068], { sides: 10, stacks: 7, color: BLACK });
-        m.addEllipsoid([x * 1.05, 0.4, 0.05], [0.07, 0.022, 0.07], { sides: 10, stacks: 4, color: REFLECT });
-        // (the harness's leg loops)
-        m.addEllipsoid([x, 0.84, 0], [0.095, 0.03, 0.095], { sides: 10, stacks: 4, color: [30, 30, 30] });
+    const kneel = pose === 'kneel';
+    const DARK_RED: RGB = [150, 22, 26], PACK: RGB = [58, 62, 68], GLOVE: RGB = [28, 28, 30], VISOR: RGB = [22, 24, 28];
+    // where the joints are: [side] → ankle, toe, knee, hip
+    const legs: { ankle: Joint; toe: Joint; knee: Joint; hip: Joint }[] = kneel ? [
+        // left: the knee down in the snow, the boot behind, toe dug in
+        { hip: [0.11, 0.6, -0.02], knee: [0.12, 0.09, 0.14], ankle: [0.12, 0.13, -0.3], toe: [0.12, 0.04, -0.5] },
+        // right: the foot planted forward, the knee up
+        { hip: [-0.11, 0.6, -0.02], knee: [-0.14, 0.56, 0.4], ankle: [-0.13, 0.12, 0.33], toe: [-0.13, 0.05, 0.53] }
+    ] : [
+        { hip: [0.11, 0.92, 0], knee: [0.14, 0.5, 0.1], ankle: [0.13, 0.13, 0.0], toe: [0.13, 0.03, 0.2] },
+        { hip: [-0.11, 0.92, 0], knee: [-0.13, 0.52, 0.06], ankle: [-0.12, 0.13, -0.04], toe: [-0.12, 0.02, 0.16] }
+    ];
+    for (const L of legs) {
+        // the boot: a stiff mountain boot, laced, a thick sole
+        limb(m, L.ankle, L.toe, [0.062, 0.05], BLACK, 1.12, 10);
+        m.addEllipsoid(L.ankle, [0.066, 0.07, 0.07], { sides: 10, stacks: 6, color: BLACK });
+        limb(m, L.ankle, L.knee, [0.062, 0.058], BLACK, 1.06);
+        limb(m, L.knee, L.hip, [0.066, 0.09], RED, 1.06);
+        m.addEllipsoid(L.knee, [0.068, 0.07, 0.07], { sides: 10, stacks: 7, color: BLACK });
+        // (a reflective band round the shin)
+        const band: Joint = [L.ankle[0] * 0.5 + L.knee[0] * 0.5, L.ankle[1] * 0.45 + L.knee[1] * 0.55, L.ankle[2] * 0.45 + L.knee[2] * 0.55];
+        m.addEllipsoid(band, [0.066, 0.024, 0.066], { sides: 10, stacks: 4, color: REFLECT });
+        // the harness's leg loop at the top of the thigh
+        const loop: Joint = [L.hip[0] * 0.85 + L.knee[0] * 0.15, L.hip[1] * 0.85 + L.knee[1] * 0.15, L.hip[2] * 0.85 + L.knee[2] * 0.15];
+        m.addEllipsoid(loop, [0.096, 0.03, 0.096], { sides: 12, stacks: 4, color: [26, 26, 28] });
     }
-    // body: the red top, a reflective band, the harness straps over it
-    m.addEllipsoid([0, 0.95, 0], [0.18, 0.11, 0.13], { sides: 14, stacks: 8, color: BLACK });
-    m.addLoft([
-        { y: 0.9, z: 0, w: 0.18, d: 0.135 },
-        { y: 1.1, z: 0.01, w: 0.17, d: 0.13 },
-        { y: 1.3, z: 0.01, w: 0.2, d: 0.13 },
-        { y: 1.42, z: 0, w: 0.2, d: 0.11 },
-        { y: 1.48, z: 0, w: 0.09, d: 0.08 }
-    ], { sides: 18, steps: 3, color: (along) => along > 0.45 && along < 0.53 ? REFLECT : along < 0.2 ? BLACK : RED });
-    for (const s of [-1, 1]) m.addBeam([0.1 * s, 0.92, 0.135], [0.12 * s, 1.44, 0.1], 0.022, [30, 30, 30], 6);
-    m.addBeam([0, 1.18, 0.14], [0, 1.24, 0.16], 0.03, STEEL, 6);              // the harness's ring at the chest
-    // head: the white helmet, visor down
-    m.addBeam([0, 1.48, 0], [0, 1.57, 0.005], 0.05, SKIN, 10);
-    m.addEllipsoid([0, 1.66, 0.01], [0.082, 0.105, 0.096], { sides: 14, stacks: 8, color: SKIN });
-    m.addEllipsoid([0, 1.69, 0], [0.118, 0.12, 0.13], { sides: 16, stacks: 9, to: Math.PI * 0.58, color: WHITE });
-    m.addSurface(1, 10, (r, c) => {
-        const a = (-60 + 120 * c / 10) * Math.PI / 180;
-        return [Math.sin(a) * 0.115, 1.62 + r * 0.075, 0.015 + Math.cos(a) * 0.12];
-    }, { facing: [0, 0, 1], color: () => [24, 26, 30] });
-    // arms: both up, the hands on the cable over the head
-    for (const s of [-1, 1]) {
-        const shoulder: Vec3Tuple = [0.2 * s, 1.41, 0];
-        const elbow: Vec3Tuple = [0.24 * s, 1.66, 0.06];
-        const hand: Vec3Tuple = [0.04 * s, HANG - 0.05 - (s > 0 ? 0.12 : 0), 0.03];
-        limb(m, shoulder, elbow, [0.056, 0.048], RED, 1.06);
-        limb(m, elbow, hand, [0.047, 0.04], RED, 1.03);
-        m.addEllipsoid(shoulder, [0.062, 0.062, 0.062], { sides: 10, stacks: 7, color: RED });
-        m.addEllipsoid(elbow, [0.048, 0.048, 0.048], { sides: 8, stacks: 6, color: RED });
-        m.addEllipsoid(hand, [0.04, 0.05, 0.035], { sides: 10, stacks: 7, color: BLACK });
+    // the body: pelvis to shoulders, leaning over the patient when kneeling
+    const pelvisY = kneel ? 0.62 : 0.95;
+    const lean = kneel ? 0.62 : 0.03;              // forward (z) per metre up
+    const at = (y: number): [number, number] => [pelvisY + y, (y) * lean];
+    m.addEllipsoid([0, pelvisY, 0], [0.18, 0.11, 0.13], { sides: 14, stacks: 8, color: RED });
+    m.addLoft([0, 0.15, 0.32, 0.45, 0.52, 0.57].map((y, k) => ({
+        y: at(y)[0], z: at(y)[1],
+        w: [0.18, 0.168, 0.19, 0.205, 0.19, 0.09][k], d: [0.135, 0.128, 0.132, 0.12, 0.1, 0.08][k]
+    })), { sides: 20, steps: 3, color: (along, angle) => {
+        if (along > 0.4 && along < 0.47) return REFLECT;
+        if (along > 0.8 && Math.sin(angle) < 0.2) return BLACK;           // the black shoulders
+        if (Math.abs(Math.cos(angle)) < 0.05 && Math.sin(angle) > 0) return DARK_RED;   // the zip
+        return RED;
+    } });
+    // the harness: chest straps and the ring at the chest
+    const chest: Joint = [0, at(0.3)[0], at(0.3)[1] + 0.135];
+    for (const sd of [-1, 1]) {
+        m.addBeam([0.1 * sd, pelvisY - 0.02, 0.13], [0.03 * sd, chest[1], chest[2]], 0.02, [26, 26, 28], 6);
+        m.addBeam([0.03 * sd, chest[1], chest[2]], [0.13 * sd, at(0.53)[0], at(0.53)[1] + 0.05], 0.02, [26, 26, 28], 6);
     }
-    // (the strop up from the chest ring to the hook)
-    m.addBeam([0, 1.22, 0.15], [0, HANG, 0], 0.018, ORANGE, 6);
+    m.addEllipsoid(chest, [0.035, 0.035, 0.02], { sides: 8, stacks: 5, color: STEEL });
+    // the medical pack on the back
+    const back: Joint = [0, at(0.3)[0], at(0.3)[1] - 0.2];
+    m.addRoundedBox(back, [0.3, 0.4, 0.14], 0.5, PACK);
+    m.addRoundedBox([back[0], back[1] + 0.06, back[2] - 0.075], [0.18, 0.04, 0.02], 0.4, REFLECT);
+    m.addRoundedBox([back[0], back[1] - 0.06, back[2] - 0.075], [0.07, 0.07, 0.02], 0.3, WHITE);   // the white cross
+    // neck, head, the white helmet and its visor
+    const neck: Joint = [0, at(0.57)[0] + 0.03, at(0.57)[1] + 0.01];
+    const head: Joint = kneel ? [0, neck[1] + 0.1, neck[2] + 0.1] : [0, neck[1] + 0.13, neck[2] + 0.01];
+    m.addBeam(neck, [head[0], head[1] - 0.08, head[2] - 0.01], 0.05, SKIN, 10);
+    m.addEllipsoid(head, [0.082, 0.104, 0.096], { sides: 14, stacks: 8, color: SKIN });
+    m.addEllipsoid([0, head[1] - 0.07, head[2] + 0.05], [0.058, 0.045, 0.048], { sides: 10, stacks: 6, color: SKIN });
+    m.addEllipsoid([0, head[1] + 0.035, head[2] - 0.008], [0.118, 0.115, 0.128], { sides: 18, stacks: 10, to: Math.PI * 0.6, color: WHITE });
+    m.addRoundedBox([0, head[1] + 0.14, head[2] - 0.01], [0.05, 0.02, 0.14], 0.5, [210, 212, 214]);      // a ridge on top
+    m.addSurface(1, 12, (r, c) => {
+        const a = (-64 + 128 * c / 12) * Math.PI / 180;
+        return [Math.sin(a) * 0.118, head[1] - 0.04 + r * 0.075, head[2] + Math.cos(a) * 0.124];
+    }, { facing: [0, 0, 1], color: () => VISOR });
+    // arms
+    const shoulderY = at(0.5)[0], shoulderZ = at(0.5)[1];
+    const arms: { elbow: Joint; hand: Joint }[] = kneel ? [
+        { elbow: [0.26, shoulderY - 0.24, shoulderZ + 0.2], hand: [0.14, 0.34, shoulderZ + 0.38] },
+        { elbow: [-0.26, shoulderY - 0.26, shoulderZ + 0.16], hand: [-0.16, 0.3, shoulderZ + 0.34] }
+    ] : [
+        { elbow: [0.24, shoulderY - 0.18, 0.14], hand: [0.04, chest[1] + 0.04, chest[2] + 0.05] },             // left on the strop
+        { elbow: [-0.24, shoulderY + 0.22, 0.05], hand: [-0.03, HANG - 0.1, 0.02] }                             // right up on the cable
+    ];
+    arms.forEach((A, k) => {
+        const sd = k === 0 ? 1 : -1;
+        const shoulder: Joint = [0.2 * sd, shoulderY, shoulderZ];
+        const wrist: Joint = [A.hand[0] + (A.elbow[0] - A.hand[0]) * 0.12, A.hand[1] + (A.elbow[1] - A.hand[1]) * 0.12, A.hand[2] + (A.elbow[2] - A.hand[2]) * 0.12];
+        limb(m, shoulder, A.elbow, [0.058, 0.05], RED, 1.06);
+        limb(m, A.elbow, wrist, [0.05, 0.042], RED, 1.03);
+        m.addEllipsoid(shoulder, [0.064, 0.064, 0.064], { sides: 10, stacks: 7, color: BLACK });
+        m.addEllipsoid(A.elbow, [0.05, 0.05, 0.05], { sides: 8, stacks: 6, color: RED });
+        m.addEllipsoid(A.hand, [0.045, 0.055, 0.04], { sides: 10, stacks: 7, color: GLOVE });
+    });
+    // (on the cable: the strop from the chest ring up to the hook)
+    if (!kneel) m.addBeam(chest, [0, HANG, 0], 0.018, ORANGE, 6);
     return m;
 }
 
@@ -665,6 +760,13 @@ function buildBag(): MeshBuilder {
     for (const u of [-0.55, 0, 0.5]) m.addRoundedBox([0, 0.28, u], [0.6, 0.03, 0.06], 0.4, BLACK);
     m.addEllipsoid([0, 0.24, 0.78], [0.12, 0.12, 0.13], { sides: 12, stacks: 7, color: [40, 90, 190] });
     m.addEllipsoid([0, 0.27, 0.86], [0.08, 0.06, 0.04], { sides: 10, stacks: 5, color: SKIN });
+    return m;
+}
+
+// The bag's four slings, up to the ring the hook goes into (only while it hangs)
+function buildSlings(): MeshBuilder {
+    const m = new MeshBuilder();
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) m.addBeam([0.27 * sx, 0.26, 0.8 * sz], [0, 1.4, 0], 0.012, [40, 40, 40], 4);
+    m.addEllipsoid([0, 1.4, 0], [0.04, 0.04, 0.015], { sides: 8, stacks: 4, color: STEEL });
     return m;
 }
