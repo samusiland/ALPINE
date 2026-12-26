@@ -1,5 +1,6 @@
 import * as pc from 'playcanvas';
-import { coach, type Attribute } from './skierRating';
+import { coach, hasTrainer, bookTraining, type Attribute } from './skierRating';
+import { showTrick } from './hud';
 import { openSpin } from './rewardSpins';
 import { career, careerPageHtml, hubPageHtml, signSponsor, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
 import { passHtml } from './liftPass';
@@ -13,7 +14,7 @@ import { buyKit } from './avalanche';
 import { orderDish, restaurantPageHtml, restaurantsSummaryHtml } from './restaurants';
 import { jobsPageHtml, quitJob, takeJob } from './jobs';
 import { sun } from './engine';
-import { clearKeys } from './input';
+import { clearKeys, onPadNav, type PadNav } from './input';
 import { settings, saveSettings } from './settings';
 import type { Outfit, RaceDifficulty, ShadowQuality, Weather } from './settings';
 import { applyWeather } from './weather';
@@ -655,6 +656,12 @@ export function initMenu(onRestart: () => void) {
     const menu = buildMenu();
     document.querySelector('#app')!.appendChild(menu);
     menuElement = menu;
+    // (with a controller: the stick moves round the menu, A presses)
+    onPadNav(n => {
+        if (!menuOpen) return false;
+        padNavigate(menu, n);
+        return true;
+    });
 
     // Buttons and swatches (one click handler for the whole menu)
     menu.addEventListener('click', event => {
@@ -750,9 +757,16 @@ export function initMenu(onRestart: () => void) {
         if (action === 'next-song') nextSong();
         if (action === 'coach') {
             const attr = target.closest<HTMLElement>('[data-attr]')?.dataset.attr as Attribute | undefined;
-            const problem = attr ? coach(attr) : '';
-            if (problem) window.alert(problem);
-            showPage(menu, 'career');
+            if (attr && hasTrainer()) {
+                // (a training session: off to the drill)
+                setMenuOpen(menu, false);
+                const problem = bookTraining(attr);
+                if (problem) showTrick(problem, 3);
+            } else {
+                const problem = attr ? coach(attr) : '';
+                if (problem) window.alert(problem);
+                showPage(menu, 'career');
+            }
         }
         if (action === 'spin') openSpin(() => showPage(menu, 'career'));
 
@@ -855,4 +869,95 @@ export function initMenu(onRestart: () => void) {
     if (status) status.innerHTML = `${worldName.toUpperCase()} &nbsp; • &nbsp; ALPINE`;
 
     applyAll();
+}
+
+// ---------- THE MENU WITH A CONTROLLER ----------
+// The stick (or the d-pad) moves a highlight from button to button, the
+// nearest one that way on screen; A presses it; B goes back (or closes
+// the menu); LB and RB switch tabs; on a slider, left and right move it.
+
+const PAD_TARGETS = 'button, input[type="range"], select, [data-action], .swatch, [data-option], [data-race]';
+let padFocus: HTMLElement | null = null;
+
+function padTargets(menu: HTMLDivElement): HTMLElement[] {
+    const all = [...menu.querySelectorAll<HTMLElement>(PAD_TARGETS)].filter(e => {
+        if ((e as HTMLButtonElement).disabled) return false;
+        const r = e.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2 || !e.offsetParent) return false;
+        return getComputedStyle(e).visibility !== 'hidden';
+    });
+    // (the button itself, not a box round several)
+    return all.filter(e => !all.some(o => o !== e && e.contains(o)));
+}
+
+function showPadFocus(e: HTMLElement | null) {
+    padFocus?.classList.remove('pad-focus');
+    padFocus = e;
+    if (!e) return;
+    e.classList.add('pad-focus');
+    e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function padNavigate(menu: HTMLDivElement, n: PadNav) {
+    const targets = padTargets(menu);
+    if (!targets.length) return;
+    if (!padFocus || !targets.includes(padFocus)) {
+        // (the first touch only shows where you are: SKI on the start
+        // screen, RESUME in the menu, else a selected tab or the first button)
+        const first = targets.find(t => t.classList.contains('hub-ski') || t.dataset.action === 'resume')
+            ?? targets.find(t => t.classList.contains('selected')) ?? targets[0];
+        if (n !== 'back') { showPadFocus(first); return; }
+    }
+    const focus = padFocus ?? targets[0];
+    if (n === 'select') {
+        if (focus instanceof HTMLInputElement) return;
+        focus.click();
+        // (the page may have changed under it)
+        requestAnimationFrame(() => { if (!focus.isConnected || !focus.offsetParent) showPadFocus(padTargets(menu)[0] ?? null); });
+        return;
+    }
+    if (n === 'back') {
+        const back = targets.find(t => t.dataset.action === 'back');
+        if (back) back.click();
+        else setMenuOpen(menu, false);
+        showPadFocus(null);
+        return;
+    }
+    if (n === 'prev' || n === 'next') {
+        const bar = (focus.closest('.menu-page') ?? menu).querySelector<HTMLElement>('.menu-tabs');
+        const tabs = bar ? [...bar.querySelectorAll<HTMLElement>('[data-tab]')].filter(t => t.offsetParent) : [];
+        if (!tabs.length) return;
+        const at = Math.max(0, tabs.findIndex(t => t.classList.contains('selected')));
+        const next = tabs[(at + (n === 'next' ? 1 : tabs.length - 1)) % tabs.length];
+        next.click();
+        showPadFocus(next);
+        return;
+    }
+    // a slider: left and right move it
+    if (focus instanceof HTMLInputElement && focus.type === 'range' && (n === 'left' || n === 'right')) {
+        const step = Number(focus.step) || 1;
+        const value = Math.max(Number(focus.min), Math.min(Number(focus.max), Number(focus.value) + (n === 'right' ? step : -step)));
+        focus.value = String(value);
+        focus.dispatchEvent(new Event('input', { bubbles: true }));
+        focus.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+    }
+    // the nearest button that way
+    const from = focus.getBoundingClientRect();
+    const fx = from.left + from.width / 2, fy = from.top + from.height / 2;
+    let best: HTMLElement | null = null, bestScore = Infinity;
+    for (const t of targets) {
+        if (t === focus) continue;
+        const r = t.getBoundingClientRect();
+        const tx = r.left + r.width / 2, ty = r.top + r.height / 2;
+        const dx = tx - fx, dy = ty - fy;
+        const along = n === 'right' ? dx : n === 'left' ? -dx : n === 'down' ? dy : -dy;
+        const across = n === 'left' || n === 'right' ? Math.abs(dy) : Math.abs(dx);
+        // (it has to be that way, past the edge of this one)
+        const edge = n === 'left' || n === 'right' ? from.width / 2 : from.height / 2;
+        if (along < Math.min(edge, 8)) continue;
+        const score = along + across * 2.5;
+        if (score < bestScore) { bestScore = score; best = t; }
+    }
+    if (best) showPadFocus(best);
 }

@@ -6,7 +6,8 @@ import { career, formatChf, registerRating, saveCareer, spend } from './career';
 // 50 (a decent holiday skier) to 99 (World Cup), and an OVERALL rating,
 // their average. You train an attribute by doing it (every skill in a
 // skill chain, skillChain.ts, gives experience to its attribute), or
-// by booking a coaching session at the ski school (CHF).
+// by booking a training session with a coach (CHF): a drill on the
+// mountain, graded A to D (resort/training.ts).
 //
 //   SPEED      a tighter tuck and a cleaner glide
 //   CARVING    sharper, faster carved turns that give more speed
@@ -14,9 +15,11 @@ import { career, formatChf, registerRating, saveCareer, spend } from './career';
 //   POWDER     floating through deep snow instead of wading
 //   TECHNIQUE  landings: more room for error before it goes wrong
 //
-// Each is a small, real difference (at 99 a few per cent, as between a
-// good skier and a racer on the same skis): the physics folds it in
-// with your gear (equipment.ts), the landings in tricks.ts.
+// Each makes a real difference you can feel (at 99: a tuck that cuts
+// through the air an eighth better, carves that give a quarter more
+// speed, a third easier powder, a quarter quicker spins, half as much
+// room again on landings): the physics folds it in with your gear
+// (equipment.ts), the landings in tricks.ts.
 // --------------------------------------------------
 
 export type Attribute = 'speed' | 'carving' | 'air' | 'powder' | 'technique';
@@ -64,22 +67,22 @@ function share(id: Attribute): number {
 // Multipliers for the physics (with the gear's: equipment.ts)
 export function ratingEffects(): { friction: number; turn: number; carve: number; tuckDrag: number; powder: number } {
     return {
-        friction: 1 - 0.03 * share('speed'),
-        tuckDrag: 1 - 0.06 * share('speed'),
-        turn: 1 + 0.06 * share('carving'),
-        carve: 1 + 0.12 * share('carving'),
-        powder: 1 - 0.18 * share('powder')
+        friction: 1 - 0.05 * share('speed'),
+        tuckDrag: 1 - 0.12 * share('speed'),
+        turn: 1 + 0.12 * share('carving'),
+        carve: 1 + 0.25 * share('carving'),
+        powder: 1 - 0.3 * share('powder')
     };
 }
 
 // How much faster you spin and flip (AIR)
 export function airRotation(): number {
-    return 1 + 0.12 * share('air');
+    return 1 + 0.25 * share('air');
 }
 
 // How much more a landing can be off before it's sketchy or a crash (TECHNIQUE)
 export function landingTolerance(): number {
-    return 1 + 0.3 * share('technique');
+    return 1 + 0.5 * share('technique');
 }
 
 // ---------- TRAINING ----------
@@ -138,10 +141,47 @@ export function trainFromSkill(name: string, points: number) {
     }
 }
 
-// The ski school's coach: a session is worth one point, it costs more
-// the better you already are
+// A session with a coach: it costs more the better you already are
 export function coachPrice(id: Attribute): number {
     return 120 + (attributeValue(id) - START) * 30;
+}
+
+// ---------- TRAINING SESSIONS (resort/training.ts) ----------
+
+export type Grade = 'A' | 'B' | 'C' | 'D';
+const GRADE_SHARE: Record<Grade, number> = { A: 1, B: 0.6, C: 0.3, D: 0.1 };
+
+let trainer: ((id: Attribute) => string) | null = null;
+// (the resort's drills: book one for an attribute, '' if it's on, else why not)
+export function setTrainer(book: (id: Attribute) => string) {
+    trainer = book;
+}
+export function hasTrainer(): boolean {
+    return !!trainer;
+}
+export function bookTraining(id: Attribute): string {
+    return trainer ? trainer(id) : coach(id);
+}
+
+// A drill run, graded: an A is worth about a point and a half at first,
+// less as you get better (down to half a point); a B, C or D a share of
+// that. Returns the rating before and after, and the points earned.
+export function trainSession(id: Attribute, grade: Grade): { before: number; after: number; points: number } {
+    const before = attributeValue(id);
+    if (before >= TOP) return { before, after: before, points: 0 };
+    const points = GRADE_SHARE[grade] * Math.max(0.5, 1.6 - (before - START) / 35);
+    const r = ratings()[id];
+    // (the experience for those points, from where you are now)
+    let xp = 0, left = points, v = r.value, have = r.xp;
+    while (left > 0 && v < TOP) {
+        const step = Math.min(left, 1 - have / need(v));
+        xp += step * need(v);
+        left -= step;
+        have = 0;
+        v++;
+    }
+    train(id, xp);
+    return { before, after: attributeValue(id), points };
 }
 
 export function coach(id: Attribute): string {
@@ -167,7 +207,7 @@ export function ratingHtml(): string {
             <div class="rating-name">${a.name}<span>${a.how}</span></div>
             <div class="rating-value ${colour}">${r.value}</div>
             <div class="rating-bar"><span style="width:${(r.value - 40) / 0.59}%"></span><i style="width:${progress}%"></i></div>
-            ${r.value < TOP ? `<button class="menu-button small" data-action="coach" data-attr="${a.id}">COACH · ${formatChf(coachPrice(a.id))}</button>` : '<div class="rating-max">MAX</div>'}
+            ${r.value < TOP ? `<button class="menu-button small" data-action="coach" data-attr="${a.id}">${trainer ? 'TRAIN' : 'COACH'} · ${formatChf(coachPrice(a.id))}</button>` : '<div class="rating-max">MAX</div>'}
         </div>`;
     }).join('');
     return `<div class="menu-section rating-section">
@@ -178,7 +218,7 @@ export function ratingHtml(): string {
             <div class="rating-mini">${ATTRIBUTES.map(a => `<div><b>${all[a.id].value}</b>${a.short}</div>`).join('')}</div>
         </div>
         ${rows}
-        <div class="career-help">You get better by skiing: every skill in a skill chain trains its attribute. A coach at the ski school is quicker, for a price. Better ratings ski a little better: a tighter tuck, sharper carves, quicker spins, floating in powder, softer landings.</div>
+        <div class="career-help">You get better by skiing: every skill in a skill chain trains its attribute. ${trainer ? 'TRAIN books a session with a coach: they set up a drill on the mountain near you (carving brushes, a speed tuck between timing lights, a slalom, the Gravity Park jump line, a powder line). Each run is graded A to D, and the better you ski it, the more you improve. Run it again as often as you like.' : 'A coach is quicker, for a price.'} Better ratings ski better: a tighter tuck, sharper carves that give more speed, quicker spins, floating in powder, softer landings.</div>
     </div>`;
 }
 

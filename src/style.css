@@ -2715,3 +2715,108 @@ body.podium-on #hud > *:not(.podium-card) { opacity: 0 !important; }
 .hoist-radar.steady { border-color: #3ad06a; }
 .hoist-radar.steady .hoist-dot { background: #3ad06a; box-shadow: 0 0 8px #3ad06a; }
 .hoist-label { position: absolute; left: 0; right: 0; bottom: -22px; text-align: center; font: 700 11px/1 Arial, Helvetica, sans-serif; letter-spacing: 1px; color: #fff; text-shadow: 0 1px 3px #000; }
+
+/* ---------- TRAINING SESSIONS (resort/training.ts) ---------- */
+.training-panel {
+    position: absolute;
+    bottom: 104px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: none;
+    padding: 9px 20px 10px;
+    text-align: center;
+    background: rgba(12, 20, 30, 0.62);
+    border-bottom: 3px solid #2f9e5b;
+    border-radius: 4px;
+    pointer-events: none;
+}
+.training-panel.open { display: block; }
+.training-title {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    color: #7fdca2;
+}
+.training-live {
+    margin-top: 4px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    line-height: 1.6;
+}
+
+.training-card {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: none;
+    width: 470px;
+    max-width: 86vw;
+    padding: 20px 26px 18px;
+    background: rgba(12, 20, 30, 0.88);
+    border-top: 4px solid #2f9e5b;
+    border-radius: 6px;
+    text-align: center;
+}
+.training-card.open { display: block; }
+.training-kind {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    color: #7fdca2;
+}
+.training-grade {
+    margin: 4px 0 6px;
+    font-size: 72px;
+    font-weight: 900;
+    line-height: 1;
+}
+.training-grade.grade-A { color: #f5c542; }
+.training-grade.grade-B { color: #7fdca2; }
+.training-grade.grade-C { color: #8fb8ff; }
+.training-grade.grade-D { color: #ff8a7a; }
+.training-lines {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    line-height: 1.8;
+}
+.training-tip {
+    margin-top: 10px;
+    font-size: 13px;
+    font-style: italic;
+    line-height: 1.5;
+    opacity: 0.9;
+}
+.training-gain {
+    margin-top: 12px;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #f5c542;
+}
+.training-gain b { font-size: 16px; }
+.training-buttons {
+    margin-top: 14px;
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+}
+.training-buttons span {
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 4px;
+    cursor: pointer;
+}
+.training-buttons span:hover { background: rgba(255, 255, 255, 0.24); }
+
+/* the controller's highlight in the menu (menu.ts) */
+.pad-focus {
+    outline: 3px solid #f5c542 !important;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px rgba(245, 197, 66, 0.25) !important;
+}

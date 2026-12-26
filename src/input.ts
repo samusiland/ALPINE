@@ -114,6 +114,32 @@ export function lookStick(): { x: number; y: number } {
     return look;
 }
 
+// ---------- THE CONTROLLER IN MENUS ----------
+// While a menu is up (menu.ts) the controller moves round it instead:
+// the stick or the d-pad moves, A presses, B goes back, LB / RB switch
+// tabs. A listener that takes a press (returns true) keeps it from
+// pressing its key in the game.
+export type PadNav = 'up' | 'down' | 'left' | 'right' | 'select' | 'back' | 'prev' | 'next';
+const NAV_BUTTONS: Record<number, PadNav> = { 0: 'select', 1: 'back', 4: 'prev', 5: 'next', 12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+const NAV_STICK = 0.6;              // the stick pushed this far moves once...
+const NAV_REPEAT_FIRST = 0.42;      // ...held, again after this long...
+const NAV_REPEAT = 0.14;            // ...and then this often
+const navListeners: ((nav: PadNav) => boolean)[] = [];
+const taken: Record<number, boolean> = {};
+let navStick: PadNav | null = null;
+let navWait = 0;
+let lastPoll = 0;
+
+export function onPadNav(listener: (nav: PadNav) => boolean) {
+    navListeners.push(listener);
+}
+
+function nav(n: PadNav): boolean {
+    let used = false;
+    for (const l of navListeners) if (l(n)) used = true;
+    return used;
+}
+
 // Is the controller what's being played with (its buttons shown on screen)?
 export function padInUse(): boolean {
     return usingPad;
@@ -172,8 +198,24 @@ function pollPad() {
         if (down) active = true;
         if (down !== !!held[+b]) {
             held[+b] = down;
+            // (in a menu: a move or a press there, not a key in the game)
+            if (down && NAV_BUTTONS[+b] && nav(NAV_BUTTONS[+b])) { taken[+b] = true; continue; }
+            if (!down && taken[+b]) { taken[+b] = false; continue; }
             press(key, down);
         }
+    }
+    // (the stick, in a menu: one move a push, repeating while held)
+    const now = performance.now() / 1000, dt = Math.min(0.1, now - lastPoll);
+    lastPoll = now;
+    const dir: PadNav | null = Math.max(Math.abs(x), Math.abs(y)) < NAV_STICK ? null
+        : Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : (y > 0 ? 'down' : 'up');
+    if (dir !== navStick) {
+        navStick = dir;
+        navWait = NAV_REPEAT_FIRST;
+        if (dir) nav(dir);
+    } else if (dir) {
+        navWait -= dt;
+        if (navWait <= 0) { navWait = NAV_REPEAT; nav(dir); }
     }
     if (active) setPadInUse(true);
 }
