@@ -11,6 +11,7 @@ import { ResortMap } from './resortMap.ts';
 import { bakeTerrainLight, gridSampler } from './terrainLight.ts';
 import { createRockTextures } from './rockTexture.ts';
 import { createVillage } from './resortVillage.ts';
+import type { WindowDetails } from './windowDetails.ts';
 import { loadVillage, type VillageData } from './villageData.ts';
 import { VillageStreets, StreetIndex, addChristmasSquare } from './villageStreets.ts';
 import { VillagePeople } from './villagePeople.ts';
@@ -96,6 +97,7 @@ export function createResortWorld(slug: string): World {
     let lifts: ResortLifts;
     let village: VillageData;
     let streets: VillageStreets;
+    let windowDetails: WindowDetails;
     let people: VillagePeople;
     let traffic: VillageTraffic;
     let races: ResortRaces;
@@ -240,8 +242,9 @@ export function createResortWorld(slug: string): World {
             onProgress('Building the village');
             await nextFrame();
             const streetList = village.streets.filter(s => nearHouses(ground, s.points));
-            const { middle, church } = createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z),
+            const { middle, church, windows } = createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z),
                 new StreetIndex(streetList), village.places);
+            windowDetails = windows;
             onProgress('Clearing the streets');
             await nextFrame();
             // (after the houses: lamps and lights go between them, not inside)
@@ -430,6 +433,7 @@ export function createResortWorld(slug: string): World {
             restaurants.update(racing || properties.atOwnDoor());
             climb.update(dt, racing);
             wildlife.update(dt, cameraEntity);
+            windowDetails.update(dt, cameraEntity.getPosition());
             tours.update(racing);
             border.update(dt);
             properties.update(dt, racing);

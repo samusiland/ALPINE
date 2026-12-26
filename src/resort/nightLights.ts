@@ -15,9 +15,9 @@ import { app } from '../engine';
 
 const LAMP_LIGHTS = 18;          // real lights at once
 const LAMP_REACH = 260;          // metres from the camera
-const LAMP_RANGE = 13;           // metres each lantern lights
+const LAMP_RANGE = 18;           // metres each lantern lights (onto the house walls too)
 const LAMP_COLOR = new pc.Color(1, 0.72, 0.42);
-const LAMP_INTENSITY = 0.55;
+const LAMP_INTENSITY = 0.95;
 
 const glowing: { material: pc.StandardMaterial; day: number; night: number }[] = [];
 let shown = -1;

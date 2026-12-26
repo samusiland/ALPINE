@@ -7,9 +7,10 @@ import { applyMountainLight } from './terrainMaterial.ts';
 import { insidePolygon } from './osm.ts';
 import { HOME_CUT_CHUNK } from './homeInterior.ts';
 import {
-    createFacadeTextures, createRailingTexture, createSignAtlas, FACADE_BAYS, MAX_SIGNS,
+    createFacadeTextures, createRailingTexture, createSignAtlas, FACADE_BAYS, MAX_SIGNS, WINDOW_LAYOUTS,
     type FacadeStyle, type SignAtlas, type SignLook
 } from './villageTextures.ts';
+import { WindowDetails } from './windowDetails.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Building, Point } from './types.ts';
@@ -280,8 +281,10 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
         };
     };
     const counts: Record<string, number> = {};
+    // (the windows' frames, sills and shutters in 3D, near the camera)
+    const windows = new WindowDetails(materials.get('plain')!);
     for (const plan of plans) {
-        if (addBuilding(meshFor(plan), plan, ground, streets, signs)) counts[plan.style] = (counts[plan.style] ?? 0) + 1;
+        if (addBuilding(meshFor(plan), plan, ground, streets, signs, windows)) counts[plan.style] = (counts[plan.style] ?? 0) + 1;
     }
 
     const root = new pc.Entity('Village');
@@ -300,10 +303,10 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
         }
     }
     console.log(`ALPINE: ${plans.length} buildings (${cleared} left out at lift stations), ${signed.length} signs: ` +
-        Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(', '));
+        Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(', ') + `; ${windows.count} windows built in 3D near you`);
     // (the biggest church: its bells ring the hours, worldSounds.ts)
     const church = plans.filter(p => p.style === 'church').sort((a, b) => b.size - a.size)[0];
-    return { middle, church: church ? { x: church.centre[0], z: church.centre[1] } : null };
+    return { middle, church: church ? { x: church.centre[0], z: church.centre[1] } : null, windows };
 }
 
 // ---------- STYLES ----------
@@ -332,7 +335,7 @@ function signLook(place: Place): SignLook {
 
 // ---------- ONE BUILDING ----------
 
-function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: ResortGround, streets: StreetIndex, signs: SignAtlas): boolean {
+function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: ResortGround, streets: StreetIndex, signs: SignAtlas, windows: WindowDetails): boolean {
     const { outline, style, size } = plan;
     const random = hashRandom(plan.centre[0], plan.centre[1]);
 
@@ -391,6 +394,37 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
                 [[ax, y0, az], [bx, y0, bz], [bx, y1, bz], [ax, y1, az]],
                 [[u0 / FACADE_BAYS, v(y0)], [u1 / FACADE_BAYS, v(y0)], [u1 / FACADE_BAYS, v(y1)], [u0 / FACADE_BAYS, v(y1)]],
                 color, out);
+            // the old chalets' corners: the logs cross and stick out, at
+            // both ends of the wall (outside corners only)
+            if ((facade === 'logs' || facade === 'barn') && length > 1) {
+                const tx = (bx - ax) / length, tz = (bz - az) / length;
+                const yb = y0 - floor, yt = y1 - floor;
+                const prev = outline[(i - 1 + outline.length) % outline.length], next = outline[(i + 2) % outline.length];
+                // (an outside corner: the walls turn the same way as the outline runs)
+                const turn = (p: Point, q: Point, r: Point) => (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]);
+                const odd = i % 2 === 1;
+                if (turn(prev, [ax, az], [bx, bz]) < 0) windows.add({ x: ax, z: az, y0: floor + yb, y1: floor + yt, tx, tz, nx: -tz, nz: tx, end: false, odd });
+                if (turn([ax, az], [bx, bz], next) < 0) windows.add({ x: bx, z: bz, y0: floor + yb, y1: floor + yt, tx, tz, nx: -tz, nz: tx, end: true, odd });
+            }
+            // the painted windows, built in 3D over the picture (windowDetails.ts)
+            const layouts = WINDOW_LAYOUTS[facade];
+            if (!layouts || storey !== STOREY || length < 1) return;
+            const tx = (bx - ax) / length, tz = (bz - az) / length;
+            const scale = bay / 3;
+            for (let n = Math.ceil(u0 - 0.5); n <= Math.floor(u1 - 0.5); n++) {
+                const layout = layouts[((n % FACADE_BAYS) + FACADE_BAYS) % FACADE_BAYS];
+                if (!layout) continue;
+                const d = (n + 0.5 - u0) * bay, w = layout.w * scale;
+                const reach = w / 2 + (layout.shutters ? w / 2 + 0.12 : 0.18);
+                if (d - reach < 0.15 || d + reach > length - 0.15) continue;      // (cut by the corner)
+                const x = ax + tx * d, z = az + tz * d;
+                const below = ground.landHeight(x, z);
+                for (let k = Math.floor((y0 - floor) / storey) - 1; k <= Math.ceil((y1 - floor) / storey); k++) {
+                    const y = floor + k * storey + layout.sill;
+                    if (y < y0 + 0.12 || y + layout.h > y1 - 0.12 || y < below + 0.35) continue;
+                    windows.add({ x, z, y, tx, tz, nx: -tz, nz: tx, w, h: layout.h, facade, layout });
+                }
+            }
         };
         if (style === 'stadel') {
             wall(floorY, wallTop, 'barn', tint);

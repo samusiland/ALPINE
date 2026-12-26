@@ -47,6 +47,10 @@ const REEL_IN = 3.2;                          // m/s it comes up
 const CABLE_MAX = 90;                         // metres of cable (as on a real hoist)
 const CUT_TIME = 9;                           // seconds of the scene on the ground
 const MAX_SWING = 32;                         // degrees the cable can swing from straight down
+const BAG_AHEAD = 0.5;                        // metres the bag hangs in front of the rescuer
+const BAG_BELOW = 1.25;                       // ...and below the hook
+// the bag's corners, where its slings are sewn on (in its own frame)
+const BAG_CORNERS: Vec3Tuple[] = [[-0.27, 0.24, -0.8], [0.27, 0.24, -0.8], [-0.27, 0.24, 0.8], [0.27, 0.24, 0.8]];
 const HANG = 1.95;                            // metres from the hook down to the rescuer's boots
 const GRAVITY = 9.81;
 const AT_BASE = 35;                           // metres from the pad: landed at the base
@@ -89,7 +93,8 @@ export class HeliRescue {
     private bumps = 0;
     private out = false;                // the rescuer out of the door, on the cable
     private readonly kneeling: pc.Entity;
-    private readonly slings: pc.Entity;
+    private readonly emptyBag: pc.Entity;
+    private readonly slings: pc.Entity[];
     // the wind: gusts that come and go, slowly turning
     private gustAngle = Math.random() * Math.PI * 2;
     private gustTime = Math.random() * 100;
@@ -118,10 +123,12 @@ export class HeliRescue {
         this.hook = entity('Hoist hook', buildHook());
         this.rescuer = entity('Rescuer', buildRescuer('hang'));
         this.kneeling = entity('Rescuer kneeling', buildRescuer('kneel'));
-        this.bag = entity('Rescue bag', buildBag());
-        this.slings = entity('Rescue bag slings', buildSlings());
-        this.bag.addChild(this.slings);
-        for (const e of [this.cable, this.hook, this.rescuer, this.kneeling, this.bag]) { app.root.addChild(e); e.enabled = false; }
+        this.bag = entity('Rescue bag', buildBag(true));
+        this.emptyBag = entity('Rescue bag (empty)', buildBag(false));
+        const sling = new MeshBuilder();
+        sling.addBeam([0, 0, 0], [0, -1, 0], 0.01, [36, 36, 38], 4);
+        this.slings = [0, 1, 2, 3].map(k => entity(`Rescue bag sling ${k}`, sling));
+        for (const e of [this.cable, this.hook, this.rescuer, this.kneeling, this.bag, this.emptyBag, ...this.slings]) { app.root.addChild(e); e.enabled = false; }
 
         this.radar = document.createElement('div');
         this.radar.className = 'hoist-radar';
@@ -365,8 +372,8 @@ export class HeliRescue {
                     this.phase = 'hoist';
                     this.kneeling.enabled = false;
                     // (both of them on the hook now: from where they stand)
-                    const g = this.ground.surfaceHeight(this.site.x, this.site.z);
-                    this.load.set(this.site.x, g + HANG, this.site.z);
+                    const stand = this.standSpot();
+                    this.load.set(stand.x, stand.y + HANG, stand.z);
                     this.loadVelocity.set(0, 0, 0);
                     this.length = Math.max(2, this.load.distance(hoist));
                     showTrick('HOOKED ON · TAKING THEM UP · KEEP IT STEADY', 3);
@@ -459,20 +466,21 @@ export class HeliRescue {
             v.set(v.x * 0.3, 0, v.z * 0.3);
             down = true;
         }
-        // what hangs on it
+        // what hangs on it: the rescuer, and the bag in front of them on
+        // its slings (empty going down, the patient in it coming up)
         const yaw = this.body.getEulerAngles().y;
         if (this.phase === 'lower' || this.phase === 'hoist') {
+            const spin = yaw + 90 + Math.sin(this.clock * 0.4) * 25;
             this.rescuer.enabled = true;
             this.rescuer.setPosition(p.x, p.y - HANG, p.z);
-            this.rescuer.setEulerAngles(0, yaw + 90 + Math.sin(this.clock * 0.4) * 25, 0);
-        }
-        if (this.phase === 'hoist') {
-            this.bag.enabled = true;
-            this.slings.enabled = true;
-            const r = (yaw + 90 + Math.sin(this.clock * 0.4) * 25) * Math.PI / 180;
-            // (the bag hangs beside the rescuer, level, on its slings)
-            this.bag.setPosition(p.x + Math.cos(r) * 0.55, p.y - HANG + 0.55, p.z - Math.sin(r) * 0.55);
-            this.bag.setEulerAngles(0, yaw + 90 + Math.sin(this.clock * 0.4) * 25 + 90, 0);
+            this.rescuer.setEulerAngles(0, spin, 0);
+            const bag = this.phase === 'hoist' ? this.bag : this.emptyBag;
+            (this.phase === 'hoist' ? this.emptyBag : this.bag).enabled = false;
+            const r = spin * Math.PI / 180;
+            bag.enabled = true;
+            bag.setPosition(p.x + Math.sin(r) * BAG_AHEAD, p.y - BAG_BELOW, p.z + Math.cos(r) * BAG_AHEAD);
+            bag.setEulerAngles(0, spin + 90, 0);
+            this.hangSlings(bag, p);
         }
         this.hook.enabled = true;
         this.hook.setPosition(p);
@@ -487,34 +495,33 @@ export class HeliRescue {
     private scene(hoist: pc.Vec3): string {
         const t = this.timer, g = this.ground;
         const h = this.site.heading * Math.PI / 180;
-        const gy = g.surfaceHeight(this.site.x, this.site.z);
-        // (beside them, on their uphill side, facing them)
-        const rx = this.site.x + Math.cos(h) * 0.95 - Math.sin(h) * 0.3, rz = this.site.z - Math.sin(h) * 0.95 - Math.cos(h) * 0.3;
+        const dx = Math.sin(h), dz = Math.cos(h);          // downhill
+        // the rescuer on the patient's uphill side, facing down at them:
+        // kneeling close, standing a little back (the bag then right in
+        // front of them, as it hangs on the hook)
         const kneel = t > 0.8 && t < 6.2;
+        const back = kneel ? 0.78 : BAG_AHEAD;
+        const rx = this.site.x - dx * back, rz = this.site.z - dz * back;
         this.kneeling.enabled = kneel;
         this.rescuer.enabled = !kneel;
-        const face = this.site.heading - 90;
-        if (kneel) {
-            this.kneeling.setPosition(rx, g.surfaceHeight(rx, rz), rz);
-            this.kneeling.setEulerAngles(0, face, 0);
-        } else {
-            this.rescuer.setPosition(rx, g.surfaceHeight(rx, rz), rz);
-            this.rescuer.setEulerAngles(0, face, 0);
-        }
-        // packed into the bag halfway through
+        const who = kneel ? this.kneeling : this.rescuer;
+        who.setPosition(rx, g.surfaceHeight(rx, rz), rz);
+        who.setEulerAngles(0, this.site.heading, 0);
+        // the bag: brought down empty, laid out just below the patient;
+        // halfway through they're in it, strapped up
         const packed = t > 3.6;
         if (this.casualty) this.casualty.root.enabled = !packed;
         if (packed && this.skis) { this.skis.destroy(); this.skis = null; }
         this.bag.enabled = packed;
-        if (packed) {
-            // (lying across the slope, tilted with it)
-            const steep = Math.atan((g.surfaceHeight(this.site.x - Math.sin(h) * 1.5, this.site.z - Math.cos(h) * 1.5) - g.surfaceHeight(this.site.x + Math.sin(h) * 1.5, this.site.z + Math.cos(h) * 1.5)) / 3) * 180 / Math.PI;
-            this.bag.setPosition(this.site.x, gy + 0.03, this.site.z);
-            this.bag.setEulerAngles(0, this.site.heading + 90, 0);
-            this.bag.rotateLocal(0, 0, steep);
-            this.slings.enabled = t > 7.6;
-        }
-        // the hook: up out of the way, then down to them
+        this.emptyBag.enabled = !packed;
+        const bag = packed ? this.bag : this.emptyBag;
+        const bx = packed ? this.site.x : this.site.x + dx * 0.75, bz = packed ? this.site.z : this.site.z + dz * 0.75;
+        // (lying across the slope, tilted with it)
+        const steep = Math.atan((g.surfaceHeight(bx - dx * 1.5, bz - dz * 1.5) - g.surfaceHeight(bx + dx * 1.5, bz + dz * 1.5)) / 3) * 180 / Math.PI;
+        bag.setPosition(bx, g.surfaceHeight(bx, bz) + 0.03, bz);
+        bag.setEulerAngles(0, this.site.heading + 90, 0);
+        bag.rotateLocal(0, 0, steep);
+        // the hook: unclipped and up out of the way, then down to them
         const down = Math.min(1, Math.max(0, (t - 6.2) / 2));
         const e = down * down * (3 - 2 * down);
         this.hook.enabled = t < 1 || t > 6.2;
@@ -522,29 +529,36 @@ export class HeliRescue {
         if (t < 1) this.load.lerp(this.load, top, Math.min(1, t));
         else this.load.lerp(top, new pc.Vec3(rx, g.surfaceHeight(rx, rz) + HANG, rz), e);
         this.hook.setPosition(this.load);
+        // (the slings clipped into the hook once it's down)
+        if (t > 7.6) this.hangSlings(bag, this.load);
+        else for (const sl of this.slings) sl.enabled = false;
         return t < 3.6 ? 'THE RESCUER IS LOOKING AFTER THE PATIENT…'
             : t < 6.2 ? 'INTO THE RESCUE BAG · STRAPPED IN…'
             : 'HOOK DOWN · HOOKING ON…';
     }
 
+    // Where the rescuer stands to hook on (and starts up the cable from)
+    standSpot(): pc.Vec3 {
+        const h = this.site.heading * Math.PI / 180;
+        const x = this.site.x - Math.sin(h) * BAG_AHEAD, z = this.site.z - Math.cos(h) * BAG_AHEAD;
+        return new pc.Vec3(x, this.ground.surfaceHeight(x, z), z);
+    }
+
+    // The four slings from the bag's corners straight up to the hook
+    private hangSlings(bag: pc.Entity, hook: pc.Vec3) {
+        const m = bag.getWorldTransform();
+        const corner = new pc.Vec3();
+        BAG_CORNERS.forEach((c, k) => {
+            m.transformPoint(new pc.Vec3(c[0], c[1], c[2]), corner);
+            this.slings[k].enabled = true;
+            beamBetween(this.slings[k], hook, corner);
+        });
+    }
+
     private drawCable(hoist: pc.Vec3) {
         const show = this.hook.enabled;
         this.cable.enabled = show;
-        if (!show) return;
-        const p = this.load;
-        const dir = new pc.Vec3(p.x - hoist.x, p.y - hoist.y, p.z - hoist.z);
-        const length = dir.length();
-        if (length < 0.05) { this.cable.enabled = false; return; }
-        dir.mulScalar(1 / length);
-        // (the cable mesh runs down -y: turned to point at the hook)
-        const down = new pc.Vec3(0, -1, 0);
-        const axis = new pc.Vec3().cross(down, dir);
-        const angle = Math.acos(Math.max(-1, Math.min(1, down.dot(dir)))) * 180 / Math.PI;
-        const q = new pc.Quat();
-        if (axis.length() > 1e-6) q.setFromAxisAngle(axis.normalize(), angle);
-        this.cable.setPosition(hoist);
-        this.cable.setRotation(q);
-        this.cable.setLocalScale(1, length, 1);
+        if (show) beamBetween(this.cable, hoist, this.load);
     }
 
     private updateRadar(ahead: number, right: number, steady: boolean, show: boolean, off: number) {
@@ -630,7 +644,7 @@ export class HeliRescue {
     }
 
     private hide() {
-        for (const e of [this.cable, this.hook, this.rescuer, this.kneeling, this.bag]) e.enabled = false;
+        for (const e of [this.cable, this.hook, this.rescuer, this.kneeling, this.bag, this.emptyBag, ...this.slings]) e.enabled = false;
     }
 }
 
@@ -768,22 +782,44 @@ function buildRescuer(pose: 'hang' | 'kneel'): MeshBuilder {
     return m;
 }
 
-// The patient, wrapped up in the orange rescue bag on a stretcher, four
-// slings up to a ring (lying along z, the head at +z)
-function buildBag(): MeshBuilder {
+// The rescue bag on its stretcher (lying along z, the head end at +z):
+// full, the patient strapped in, only their helmeted face showing; or
+// empty, as the rescuer brings it down, flat and open
+function buildBag(full: boolean): MeshBuilder {
     const m = new MeshBuilder();
-    m.addRoundedBox([0, 0.14, 0], [0.56, 0.26, 1.9], 0.55, ORANGE);
-    m.addRoundedBox([0, 0.26, -0.05], [0.4, 0.06, 1.5], 0.6, [200, 66, 20]);
-    for (const u of [-0.55, 0, 0.5]) m.addRoundedBox([0, 0.28, u], [0.6, 0.03, 0.06], 0.4, BLACK);
-    m.addEllipsoid([0, 0.24, 0.78], [0.12, 0.12, 0.13], { sides: 12, stacks: 7, color: [40, 90, 190] });
-    m.addEllipsoid([0, 0.27, 0.86], [0.08, 0.06, 0.04], { sides: 10, stacks: 5, color: SKIN });
+    // (the stretcher's frame under it, and its rails)
+    m.addRoundedBox([0, 0.03, 0], [0.6, 0.05, 1.96], 0.4, [70, 74, 80]);
+    for (const sd of [-1, 1]) m.addBeam([0.29 * sd, 0.07, -0.95], [0.29 * sd, 0.07, 0.95], 0.018, STEEL, 6);
+    if (full) {
+        m.addRoundedBox([0, 0.15, 0], [0.54, 0.22, 1.86], 0.6, ORANGE);
+        m.addRoundedBox([0, 0.25, -0.06], [0.4, 0.05, 1.4], 0.6, [204, 72, 22]);
+        for (const u of [-0.55, -0.05, 0.42]) m.addRoundedBox([0, 0.265, u], [0.58, 0.025, 0.06], 0.4, BLACK);
+        m.addEllipsoid([0, 0.22, 0.76], [0.13, 0.12, 0.14], { sides: 14, stacks: 8, color: [40, 90, 190] });
+        m.addEllipsoid([0, 0.25, 0.85], [0.085, 0.06, 0.045], { sides: 10, stacks: 5, color: SKIN });
+        m.addRoundedBox([0, 0.27, 0.875], [0.15, 0.035, 0.02], 0.5, [24, 26, 30]);
+    } else {
+        // (open, the sides folded down, straps hanging loose)
+        m.addRoundedBox([0, 0.08, 0], [0.56, 0.07, 1.86], 0.5, ORANGE);
+        for (const sd of [-1, 1]) m.addRoundedBox([0.25 * sd, 0.12, 0], [0.06, 0.06, 1.8], 0.5, [204, 72, 22]);
+        for (const u of [-0.55, -0.05, 0.42]) m.addRoundedBox([0.18, 0.12, u], [0.24, 0.02, 0.05], 0.4, BLACK);
+    }
+    // (the sling loops at the corners)
+    for (const c of BAG_CORNERS) m.addEllipsoid(c, [0.025, 0.025, 0.025], { sides: 6, stacks: 4, color: STEEL });
     return m;
 }
 
-// The bag's four slings, up to the ring the hook goes into (only while it hangs)
-function buildSlings(): MeshBuilder {
-    const m = new MeshBuilder();
-    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) m.addBeam([0.27 * sx, 0.26, 0.8 * sz], [0, 1.4, 0], 0.012, [40, 40, 40], 4);
-    m.addEllipsoid([0, 1.4, 0], [0.04, 0.04, 0.015], { sides: 8, stacks: 4, color: STEEL });
-    return m;
+// A thin beam (its mesh runs from 0 down to -1 along y) from one point to another
+function beamBetween(e: pc.Entity, from: pc.Vec3, to: pc.Vec3) {
+    const dir = new pc.Vec3(to.x - from.x, to.y - from.y, to.z - from.z);
+    const length = dir.length();
+    if (length < 0.02) { e.enabled = false; return; }
+    dir.mulScalar(1 / length);
+    const down = new pc.Vec3(0, -1, 0);
+    const axis = new pc.Vec3().cross(down, dir);
+    const q = new pc.Quat();
+    if (axis.length() > 1e-6) q.setFromAxisAngle(axis.normalize(), Math.acos(Math.max(-1, Math.min(1, down.dot(dir)))) * 180 / Math.PI);
+    else if (dir.y > 0) q.setFromAxisAngle(pc.Vec3.RIGHT, 180);
+    e.setPosition(from);
+    e.setRotation(q);
+    e.setLocalScale(1, length, 1);
 }

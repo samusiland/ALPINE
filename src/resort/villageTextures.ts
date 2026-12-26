@@ -24,6 +24,18 @@ const TILE = 256;                     // pixels per bay (and per storey)
 
 export type FacadeStyle = 'logs' | 'boards' | 'plaster' | 'stone' | 'shop' | 'barn' | 'church';
 
+// Where each picture's windows are, bay by bay (as painted below), so
+// the village can build their frames, sills and shutters in 3D over
+// them (windowDetails.ts). Metres: `w` across (for a 3 m bay), `sill`
+// and `h` up from the floor of the storey.
+export interface WindowLayout { sill: number; w: number; h: number; shutters?: boolean; box?: boolean }
+export const WINDOW_LAYOUTS: Partial<Record<FacadeStyle, (WindowLayout | null)[]>> = {
+    logs: [{ sill: 0.85, w: 0.66, h: 1.0, box: true }, { sill: 0.85, w: 0.66, h: 1.0 }, null, { sill: 0.85, w: 0.66, h: 1.0, box: true }],
+    boards: [{ sill: 0.8, w: 1.1, h: 1.35 }, { sill: 0.8, w: 1.1, h: 1.35 }, { sill: 0.8, w: 1.1, h: 1.35, box: true }, { sill: 0.9, w: 0.7, h: 1.1 }],
+    plaster: [{ sill: 0.85, w: 0.8, h: 1.35, shutters: true, box: true }, { sill: 0.7, w: 0.85, h: 1.55, shutters: true }, { sill: 0.85, w: 0.8, h: 1.35, shutters: true }, { sill: 0.75, w: 1.25, h: 1.45 }],
+    stone: [{ sill: 1.0, w: 0.55, h: 0.8 }, null, { sill: 1.0, w: 0.55, h: 0.8 }, { sill: 1.0, w: 0.55, h: 0.8 }]
+};
+
 export interface FacadeTextures {
     diffuse: Record<FacadeStyle, pc.Texture>;
     normal: Record<FacadeStyle, pc.Texture>;      // the wall's relief (stones, logs, deep windows)

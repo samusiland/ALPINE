@@ -949,15 +949,22 @@ export function updateSkierModel(
     slideStance = approach(slideStance, player.sliding >= 0 ? player.slideStance : 0, 12, dt);
     player.carvingLean += (targetLean - player.carvingLean) * Math.min(1, dt * 5);
 
+    // Riding switch (backwards, after a 180 or 540): the body faces the
+    // other way from where it's going. The slope and the lean must be
+    // worked out the way the SKIS point, or the tips (uphill) dig into the
+    // snow and the body leans out of the turn
+    const facingHeading = player.heading + player.landedRotation;
+    const lean = Math.cos(player.landedRotation * Math.PI / 180) < 0 ? -player.carvingLean : player.carvingLean;
+
     // Follow the slope of the snow (front of the skis lower going downhill)
-    const headingRadians = player.heading * Math.PI / 180;
+    const headingRadians = facingHeading * Math.PI / 180;
     const slope = slopeAlong(player.x, player.z, Math.sin(headingRadians), Math.cos(headingRadians));
     const targetPitch = player.riding ? 0 : onSnow ? -Math.atan(slope) * 180 / Math.PI : slopePitch * 0.98;
     slopePitch += (targetPitch - slopePitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
 
     // (under the wing the body swings out with the bank)
     flyRoll = approach(flyRoll, player.gliding ? -player.glideBank * 0.9 : 0, 4, dt);
-    const roll = onSnow ? player.carvingLean * (1 - crash) + fallen.roll + crashSide * tumbleRoll : flyRoll;
+    const roll = onSnow ? lean * (1 - crash) + fallen.roll + crashSide * tumbleRoll : flyRoll;
 
     yawRotation.setFromEulerAngles(0, player.heading + player.landedRotation + player.airRotation + slideStance + fallen.spin, 0);
     pitchRotation.setFromEulerAngles(slopePitch, 0, 0);
@@ -993,7 +1000,7 @@ export function updateSkierModel(
     // travel, or one end digs in. So: turn the skis flat, then tilt them
     // to the slope along the skis, then tip them onto their edges around
     // their own length.
-    const skiRadians = (player.heading + hockeyTwist) * Math.PI / 180;
+    const skiRadians = (facingHeading + hockeyTwist) * Math.PI / 180;
     const skiSlope = slopeAlong(player.x, player.z, Math.sin(skiRadians), Math.cos(skiRadians));
     // (floating in powder the tips plane up out of the snow)
     const tipsUp = 6 * powder * powderFloat;
@@ -1001,7 +1008,7 @@ export function updateSkierModel(
     skiPitch += (targetSkiPitch - skiPitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
 
     // Angulation: skis tip further onto their edges than the upper body
-    const legRoll = onSnow ? player.carvingLean * 0.35 : 0;
+    const legRoll = onSnow ? lean * 0.35 : 0;
     const edgeAngle = roll + legRoll;
     legTwist.setFromEulerAngles(0, hockeyTwist, 0);
     legPitch.setFromEulerAngles(skiPitch, 0, 0);
@@ -1037,7 +1044,7 @@ export function updateSkierModel(
 
     // 2. Leaning tips the body; move each foot up or down so both skis
     //    stay on the snow (the inside foot comes up, the outside goes down)
-    const edgeRoll = onSnow ? (player.carvingLean + legRoll) * (1 - crash) : 0;
+    const edgeRoll = onSnow ? (lean + legRoll) * (1 - crash) : 0;
     const edgeTan = Math.tan(Math.max(-50, Math.min(50, edgeRoll)) * Math.PI / 180);
     const footLift = legs.map(leg => -leg.side * FOOT_SPACING * edgeTan);
 
@@ -1116,7 +1123,7 @@ export function updateSkierModel(
     upperTwist = approach(upperTwist, twistTarget, 4, dt);
 
     upperBody.setLocalPosition(0, hipY, hipZ);
-    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist + walkTwist, onSnow ? -player.carvingLean * 0.55 : 0);
+    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist + walkTwist, onSnow ? -lean * 0.55 : 0);
 
     // Gentle breathing movement when standing still
     idleTime += dt;
@@ -1157,7 +1164,7 @@ export function updateSkierModel(
         // In a turn the inside hand leads: a little further forward and
         // up, the outside hand stays back and low
         if (onSnow && grabAmount < 0.5) {
-            const inside = Math.max(-1, Math.min(1, -player.carvingLean / 25 * arm.side));
+            const inside = Math.max(-1, Math.min(1, -lean / 25 * arm.side));
             armForward += 7 * inside;
             armOut += 3 * inside;
         }
