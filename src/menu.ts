@@ -14,7 +14,8 @@ import { buyKit } from './avalanche';
 import { orderDish, restaurantPageHtml, restaurantsSummaryHtml } from './restaurants';
 import { jobsPageHtml, quitJob, takeJob } from './jobs';
 import { sun } from './engine';
-import { clearKeys, onPadNav, type PadNav } from './input';
+import { clearKeys, onPadNav, padInUse, type PadNav } from './input';
+import { controlsHtml } from './controlsGuide';
 import { settings, saveSettings } from './settings';
 import type { Outfit, RaceDifficulty, ShadowQuality, Weather } from './settings';
 import { applyWeather } from './weather';
@@ -296,6 +297,7 @@ function buildMenu(): HTMLDivElement {
                 <button data-action="tab" data-tab="racing">RACING</button>
                 <button data-action="tab" data-tab="game">GAME</button>
                 <button data-action="tab" data-tab="sound">SOUND</button>
+                <button data-action="tab" data-tab="controls">CONTROLS</button>
             </div>
 
             <div class="tab-panel" data-tab="racing">
@@ -419,6 +421,17 @@ function buildMenu(): HTMLDivElement {
             </div>
             </div>
 
+            <div class="tab-panel" data-tab="controls">
+            <div class="menu-section">
+                <div class="menu-heading">CONTROLS</div>
+                <div class="segmented controls-switch">
+                    <button data-action="controls-view" data-view="keys">KEYBOARD</button>
+                    <button data-action="controls-view" data-view="pad">CONTROLLER</button>
+                </div>
+                <div class="controls-guide"></div>
+            </div>
+            </div>
+
             <div class="menu-footer">ESC &nbsp; RESUME</div>
             <div class="menu-credits">Map data © OpenStreetMap contributors · Heights: swissALTI3D © swisstopo, Copernicus DEM © ESA</div>
           </div>
@@ -510,6 +523,15 @@ function buildMenu(): HTMLDivElement {
 }
 
 // Highlights the currently chosen options and shows current values
+// The CONTROLS tab: the keyboard or the controller (the one you're
+// playing with when the menu opens; the switch shows the other)
+let controlsView: 'keys' | 'pad' = 'keys';
+function showControlsGuide(menu: HTMLDivElement) {
+    const guide = menu.querySelector<HTMLElement>('.controls-guide');
+    if (guide) guide.innerHTML = controlsHtml(controlsView);
+    menu.querySelectorAll<HTMLElement>('[data-action="controls-view"]').forEach(b => b.classList.toggle('selected', b.dataset.view === controlsView));
+}
+
 function refreshMenu(menu: HTMLDivElement) {
     menu.querySelectorAll<HTMLButtonElement>('[data-choice="raceDifficulty"] button').forEach(button => {
         button.classList.toggle('selected', button.dataset.option === settings.raceDifficulty);
@@ -647,7 +669,11 @@ function setMenuOpen(menu: HTMLDivElement, open: boolean) {
     // Forget any keys held down, so the skier doesn't keep turning after closing
     clearKeys();
 
-    if (open) refreshMenu(menu);
+    if (open) {
+        controlsView = padInUse() ? 'pad' : 'keys';
+        refreshMenu(menu);
+        showControlsGuide(menu);
+    }
 }
 
 export function initMenu(onRestart: () => void) {
@@ -755,6 +781,10 @@ export function initMenu(onRestart: () => void) {
             if (id) goToRace(id);
         }
         if (action === 'next-song') nextSong();
+        if (action === 'controls-view') {
+            controlsView = target.closest<HTMLElement>('[data-view]')?.dataset.view === 'pad' ? 'pad' : 'keys';
+            showControlsGuide(menu);
+        }
         if (action === 'coach') {
             const attr = target.closest<HTMLElement>('[data-attr]')?.dataset.attr as Attribute | undefined;
             if (attr && hasTrainer()) {

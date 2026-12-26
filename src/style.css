@@ -2820,3 +2820,83 @@ body.podium-on #hud > *:not(.podium-card) { opacity: 0 !important; }
     outline-offset: 2px;
     box-shadow: 0 0 0 6px rgba(245, 197, 66, 0.25) !important;
 }
+
+/* ---------- THE CONTROLS TAB (controlsGuide.ts) ---------- */
+.controls-switch { margin: 4px 0 14px; }
+.kb {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px;
+    background: rgba(0, 0, 0, 0.28);
+    border-radius: 8px;
+}
+.kb-row { display: flex; gap: 4px; }
+.kb-key {
+    min-width: 0;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: rgba(255, 255, 255, 0.35);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom-width: 3px;
+    border-radius: 5px;
+}
+.kb-gap { visibility: hidden; }
+.kb-ski { color: #fff; background: #2a64c8; border-color: #1b4592; }
+.kb-mountain { color: #fff; background: #2f9e5b; border-color: #1f6d3e; }
+.kb-game { color: #10161d; background: #f5c542; border-color: #b78f20; }
+.kb-ski-text { color: #7fa9ff; }
+.kb-mountain-text { color: #7fdca2; }
+.kb-game-text { color: #f5c542; }
+.kb-note {
+    margin: 10px 0 4px;
+    font-size: 11px;
+    line-height: 1.5;
+    opacity: 0.7;
+}
+.kb-groups { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.kb-group-name {
+    margin-bottom: 4px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 2.5px;
+}
+.kb-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 3px 0;
+    font-size: 12px;
+}
+.kb-cap {
+    flex: none;
+    min-width: 46px;
+    padding: 3px 6px;
+    text-align: center;
+    font-size: 10px;
+    font-weight: 800;
+    border-radius: 4px;
+    border-bottom: 2px solid rgba(0, 0, 0, 0.3);
+}
+
+.pad-drawing { width: 100%; height: auto; display: block; }
+.pad-body { fill: #2b3542; stroke: #56657a; stroke-width: 2; }
+.pad-trigger { fill: #3a4656; stroke: #56657a; stroke-width: 1.5; }
+.pad-bumper { fill: #44526a; stroke: #56657a; stroke-width: 1.5; }
+.pad-well { fill: #1b222b; }
+.pad-stick { fill: #4a5869; stroke: #6c7d93; stroke-width: 2; }
+.pad-dpad { fill: #1f2731; stroke: #6c7d93; stroke-width: 1.5; }
+.pad-small { fill: #1f2731; stroke: #6c7d93; stroke-width: 1.2; }
+.pad-face { stroke: rgba(0, 0, 0, 0.35); stroke-width: 1.5; }
+.pad-a { fill: #3aa655; } .pad-b { fill: #d8403a; } .pad-x { fill: #3a6fd8; } .pad-y { fill: #e0b23a; }
+.pad-letter { fill: #fff; font-size: 10px; font-weight: 900; text-anchor: middle; }
+.pad-line { fill: none; stroke: rgba(245, 197, 66, 0.65); stroke-width: 1; }
+.pad-dot { fill: #f5c542; }
+.pad-key { fill: #f5c542; font-size: 13px; font-weight: 900; letter-spacing: 1px; }
+.pad-what { fill: #fff; font-size: 12.5px; font-weight: 700; letter-spacing: 0.3px; }
