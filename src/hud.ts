@@ -198,6 +198,7 @@ const ALWAYS: Control[] = [
     ['H', 'YOUR HELICOPTER'],
     ['P', 'PHOTO MODE'],
     ['L', 'REPLAY (THE LAST 40 SECONDS)'],
+    ['C', 'HELMET CAM · DRAG: LOOK AROUND'],
     ['R', 'RESTART RUN'],
     ['ESC', 'MENU']
 ];
@@ -350,10 +351,11 @@ const PAD_LABELS: Record<string, string> = {
     'W / S': 'LEFT STICK ↑ ↓', 'A D / ← →': 'LEFT STICK', 'A D': 'LEFT STICK',
     'SPACE': 'A', 'SHIFT': 'X', 'E': 'RB', 'Q / E': 'LB / RB', 'F': 'Y',
     'G': 'D-PAD ↑', 'V': 'D-PAD ↓', 'H': 'D-PAD ←', 'P': 'D-PAD →',
-    'M': 'VIEW', 'ESC': 'MENU', 'R': 'L3', 'L': 'R3', 'ENTER': 'B'
+    'M': 'VIEW', 'ESC': 'MENU', 'R': 'L3', 'C': 'R3', 'ENTER': 'B'
 };
 
 function padControl(key: string, what: string): [string, string] {
+    if (key === 'C') return ['R3', 'HELMET CAM · RIGHT STICK: LOOK AROUND'];
     if (key === 'IN THE AIR:') return [key, 'STICK SPIN · RT FRONTFLIP · LT BACKFLIP · X GRAB'];
     return [PAD_LABELS[key] ?? key, what];
 }

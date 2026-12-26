@@ -1371,6 +1371,12 @@ export function harnessPoint(side: number, out: pc.Vec3): pc.Vec3 {
     return pelvis.getWorldTransform().transformPoint(harnessLocal, out);
 }
 
+// Where the eyes are (behind the goggles), in the world: the helmet cam (camera.ts)
+const eyeLocal = new pc.Vec3(0, 0.14, 0.085);
+export function eyePoint(out: pc.Vec3): pc.Vec3 {
+    return neck.getWorldTransform().transformPoint(eyeLocal, out);
+}
+
 // The hip joint (the harness hangs on it)
 export function pelvisJoint(): pc.Entity {
     return pelvis;

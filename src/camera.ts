@@ -1,9 +1,12 @@
 import * as pc from 'playcanvas';
-import { cameraEntity } from './engine';
+import { app, cameraEntity } from './engine';
 import { player } from './player';
-import { skier } from './skier';
+import { skier, eyePoint } from './skier';
 import { surfaceHeight, liftUpSide } from './world/ground';
-import { settings } from './settings';
+import { settings, saveSettings } from './settings';
+import { lookStick } from './input';
+import { isReplay } from './replay';
+import { showTrick } from './hud';
 
 // --------------------------------------------------
 // THIRD-PERSON CHASE CAMERA
@@ -14,6 +17,11 @@ import { settings } from './settings';
 // - Doesn't spin with aerial tricks (it follows the travel direction)
 // - When the menu is open, swings round to show the skier from the front
 // - On the chairlift, watches from beside the chair
+// - C: the HELMET CAM, the view from your own eyes (skiing, walking,
+//   on a sled; the chase camera comes back on lifts, flying, in a crash)
+// - Drag the mouse (or the controller's right stick) to look around:
+//   the camera swings round you (or your head turns, in the helmet cam),
+//   and eases back behind you a moment after you let go
 // --------------------------------------------------
 
 const BASE_DISTANCE = 7.5;      // metres behind the skier
@@ -62,6 +70,77 @@ let heliAmount = 0;             // 0 = chase view, 1 = well back, to see the who
 let climbAmount = 0;            // 0 = chase view, 1 = low behind you, looking up the ridge at you and your guide
 let snapNextFrame = true;
 
+// ---------- LOOKING AROUND ----------
+const LOOK_DRAG = 0.3;          // degrees per pixel the mouse is dragged
+const LOOK_STICK = 150;         // degrees a second, the right stick pushed all the way
+const LOOK_WAIT = 1.0;          // let go this long, and the view swings back behind you...
+const LOOK_RETURN = 2.2;        // ...this quickly
+const ORBIT_LOW = -14, ORBIT_HIGH = 55;     // degrees the chase camera can go down or up from its usual height
+const HEAD_TURN = 120, HEAD_DOWN = 55, HEAD_UP = 45;    // how far your head turns in the helmet cam
+let lookYaw = 0;                // + to the left (degrees)
+let lookPitch = 0;              // + looking down (degrees)
+let lookIdle = 99;              // seconds since you last looked around
+let dragging = false;
+let dragX = 0, dragY = 0;
+
+{
+    const canvas = app.graphicsDevice.canvas as HTMLCanvasElement;
+    canvas.addEventListener('pointerdown', event => {
+        if (event.button !== 0 && event.button !== 2) return;
+        dragging = true;
+        dragX = event.clientX; dragY = event.clientY;
+    });
+    window.addEventListener('pointermove', event => {
+        if (!dragging) return;
+        lookYaw -= (event.clientX - dragX) * LOOK_DRAG;
+        lookPitch += (event.clientY - dragY) * LOOK_DRAG * 0.7;
+        dragX = event.clientX; dragY = event.clientY;
+        lookIdle = 0;
+    });
+    window.addEventListener('pointerup', () => { dragging = false; });
+    window.addEventListener('blur', () => { dragging = false; });
+    // (dragging with the right button: no menu popping up)
+    canvas.addEventListener('contextmenu', event => event.preventDefault());
+}
+
+// ---------- THE HELMET CAM ----------
+const HELMET_TILT = 13;         // degrees below the slope ahead it looks (the snow in front of your skis in view)
+const HELMET_FOV = 74;
+const HELMET_SPEED_FOV = 8;
+const HELMET_LEAN = 0.3;        // how much of your lean into a turn tips the view
+let helmetAmount = 0;           // 0 = chase camera, 1 = helmet cam
+let helmetYaw = 0;
+let helmetSlope = 0;            // the slope ahead, smoothed (degrees)
+let helmetRoll = 0;
+let menuWasOpen = false;
+const eye = new pc.Vec3();
+const helmetTarget = new pc.Vec3();
+const upVector = new pc.Vec3();
+
+// Turn the helmet cam on or off (C; the right stick pressed)
+export function toggleHelmetCam() {
+    settings.helmetCam = !settings.helmetCam;
+    saveSettings();
+    showTrick(settings.helmetCam ? 'HELMET CAM' : 'CHASE CAM', 1.2);
+}
+
+window.addEventListener('keydown', event => {
+    if (event.repeat || event.key.toLowerCase() !== 'c' || menuWasOpen || isReplay()) return;
+    // (the ski jump asks "C: COMPETITION" at the bottom of the hill: that C is its)
+    for (const hint of document.querySelectorAll<HTMLElement>('.race-hint')) {
+        if (hint.offsetParent && hint.textContent?.includes('C:')) return;
+    }
+    toggleHelmetCam();
+});
+
+// The helmet cam is for skiing, walking and sledding: on a lift, in the
+// air under a wing or in the wingsuit, in a crash, the chase camera
+function helmetAllowed(): boolean {
+    return !player.riding && !player.inHeli && !player.inTaxi && !player.wingsuit && !player.gliding
+        && !player.climbing && !player.indoors && !player.rocketFlight && player.crashTimer <= 0
+        && player.towed < 0 && !player.onCarpet;
+}
+
 const chasePosition = new pc.Vec3();
 const chaseTarget = new pc.Vec3();
 const showcasePosition = new pc.Vec3();
@@ -98,6 +177,22 @@ export function initCamera() {
 export function updateCamera(dt: number, menuOpen: boolean) {
     const feet = skier.getPosition();
     const bodyY = feet.y + BODY_HEIGHT;
+    menuWasOpen = menuOpen;
+
+    // ---------- LOOKING AROUND ----------
+    const stick = lookStick();
+    if ((stick.x || stick.y) && !menuOpen) {
+        lookYaw -= stick.x * LOOK_STICK * dt;
+        lookPitch += stick.y * LOOK_STICK * 0.6 * dt;
+        lookIdle = 0;
+    } else if (!dragging) lookIdle += dt;
+    if (lookIdle > LOOK_WAIT || menuOpen) {
+        lookYaw = approach(lookYaw, 0, LOOK_RETURN, dt);
+        lookPitch = approach(lookPitch, 0, LOOK_RETURN, dt);
+    }
+    const inHelmet = settings.helmetCam && helmetAllowed();
+    lookYaw = inHelmet ? Math.max(-HEAD_TURN, Math.min(HEAD_TURN, lookYaw)) : ((lookYaw + 540) % 360) - 180;
+    lookPitch = inHelmet ? Math.max(-HEAD_UP, Math.min(HEAD_DOWN, lookPitch)) : Math.max(ORBIT_LOW, Math.min(ORBIT_HIGH, lookPitch));
 
     if (snapNextFrame) {
         yaw = player.heading;
@@ -147,11 +242,16 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly + 4 * suit - 3.3 * foot + 15 * heli + 3.5 * climb) * settings.cameraDistance;
     const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly + 1.0 * suit - 1.1 * foot + 3.5 * heli + 1.3 * climb) * settings.cameraDistance;
 
-    const x = player.x - forwardX * distance;
-    const z = player.z - forwardZ * distance;
+    // (looking around: the camera swings round the skier, and up or down)
+    const viewRadians = (yaw + lookYaw) * Math.PI / 180;
+    const reach = Math.hypot(distance, height);
+    const elevation = Math.max(3, Math.min(75, Math.atan2(height, distance) * 180 / Math.PI + lookPitch)) * Math.PI / 180;
+    const across = reach * Math.cos(elevation), up = reach * Math.sin(elevation);
+    const x = player.x - Math.sin(viewRadians) * across;
+    const z = player.z - Math.cos(viewRadians) * across;
 
     // Stay above the snow behind the skier (it's uphill, so it can be high)
-    const wantedY = Math.max(focusY + height, surfaceHeight(x, z) + MIN_CLEARANCE);
+    const wantedY = Math.max(focusY + up, surfaceHeight(x, z) + MIN_CLEARANCE);
     if (dt === 0) cameraY = wantedY;
     else if (flying) cameraY = wantedY + (cameraY - lastWantedY) * Math.exp(-HEIGHT_SMOOTHING * dt);
     else cameraY = approach(cameraY, wantedY, HEIGHT_SMOOTHING, dt);
@@ -159,10 +259,12 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     cameraY = Math.max(cameraY, surfaceHeight(x, z) + MIN_CLEARANCE);
 
     chasePosition.set(x, cameraY, z);
+    // (looking around, it looks at the skier, not ahead down the slope)
+    const ahead = LOOK_AHEAD * (1 - 0.5 * foot) * (1 - Math.min(1, (Math.abs(lookYaw) + Math.abs(lookPitch)) / 35));
     chaseTarget.set(
-        player.x + forwardX * LOOK_AHEAD * (1 - 0.5 * foot),
+        player.x + forwardX * ahead,
         focusY + 0.3 + 2.2 * fly + 0.4 * foot + 1.2 * heli + 0.7 * climb,
-        player.z + forwardZ * LOOK_AHEAD * (1 - 0.5 * foot)
+        player.z + forwardZ * ahead
     );
 
     // ---------- CHAIRLIFT VIEW ----------
@@ -179,12 +281,52 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         feet.z + outsideZ * 4.5 - travelZ * 4
     );
     rideTarget.set(feet.x + travelX * 5, feet.y + 0.9, feet.z + travelZ * 5);
+    // (looking around on the chair: the camera swings round you)
+    if (lookYaw !== 0) {
+        const c = Math.cos(lookYaw * Math.PI / 180), s = Math.sin(lookYaw * Math.PI / 180);
+        const ox = ridePosition.x - feet.x, oz = ridePosition.z - feet.z;
+        ridePosition.x = feet.x + ox * c + oz * s;
+        ridePosition.z = feet.z - ox * s + oz * c;
+        const tx = rideTarget.x - feet.x, tz = rideTarget.z - feet.z;
+        rideTarget.x = feet.x + (tx * c + tz * s) * (1 - Math.min(1, Math.abs(lookYaw) / 40));
+        rideTarget.z = feet.z + (-tx * s + tz * c) * (1 - Math.min(1, Math.abs(lookYaw) / 40));
+    }
 
     // (in a taxi: the chase view, behind it)
     rideAmount = approach(rideAmount, player.riding && !player.inTaxi ? 1 : 0, 2.5, dt === 0 ? 1 : dt);
     const rideBlend = easeInOut(rideAmount);
     chasePosition.lerp(chasePosition, ridePosition, rideBlend);
     chaseTarget.lerp(chaseTarget, rideTarget, rideBlend);
+
+    // ---------- HELMET CAM ----------
+    // From your eyes, behind the goggles (your own head is too close to
+    // the camera to be drawn): it bobs with your body over the bumps and
+    // tips a little as you lean into a turn. It looks the way your skis
+    // point (riding switch: back up the hill), not round with a spin in
+    // the air, and a little down the slope ahead
+    helmetAmount = approach(helmetAmount, inHelmet ? 1 : 0, 6, dt === 0 ? 1 : dt);
+    const helmet = easeInOut(helmetAmount);
+    if (helmet > 0.001) {
+        eyePoint(eye);
+        const facingYaw = player.heading + player.landedRotation;
+        if (helmetAmount < 0.02 || dt === 0) helmetYaw = facingYaw;
+        else helmetYaw += angleDifference(helmetYaw, facingYaw) * Math.min(1, 9 * dt);
+        const hy = helmetYaw * Math.PI / 180;
+        const hx = Math.sin(hy), hz = Math.cos(hy);
+        const here = surfaceHeight(eye.x, eye.z);
+        const slope = Math.atan2(surfaceHeight(eye.x + hx * 8, eye.z + hz * 8) - here, 8) * 180 / Math.PI;
+        helmetSlope = helmetAmount < 0.02 || dt === 0 ? slope : approach(helmetSlope, slope, 4, dt);
+        const lean = Math.cos(player.landedRotation * Math.PI / 180) < 0 ? -player.carvingLean : player.carvingLean;
+        helmetRoll = approach(helmetRoll, player.airborne ? 0 : lean * HELMET_LEAN, 6, dt === 0 ? 1 : dt);
+        const look = (helmetYaw + lookYaw) * Math.PI / 180;
+        const pitch = (helmetSlope - HELMET_TILT * (player.onFoot ? 0.5 : 1) - lookPitch) * Math.PI / 180;
+        helmetTarget.set(
+            eye.x + Math.sin(look) * Math.cos(pitch) * 10,
+            eye.y + Math.sin(pitch) * 10,
+            eye.z + Math.cos(look) * Math.cos(pitch) * 10);
+        chasePosition.lerp(chasePosition, eye, helmet);
+        chaseTarget.lerp(chaseTarget, helmetTarget, helmet);
+    }
 
     // ---------- MENU (SHOWCASE) VIEW ----------
     // In front of the skier, slightly to one side, looking at them
@@ -242,8 +384,14 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     finalTarget.lerp(chaseTarget, showcaseTarget, mix);
 
     cameraEntity.setPosition(finalPosition);
-    cameraEntity.lookAt(finalTarget);
+    // (the helmet cam tips with your lean: the up direction leans the same way)
+    const tip = helmet * (1 - mix) * helmetRoll * Math.PI / 180;
+    const hy = helmetYaw * Math.PI / 180;
+    upVector.set(-Math.cos(hy) * Math.sin(tip), Math.cos(tip), Math.sin(hy) * Math.sin(tip));
+    cameraEntity.lookAt(finalTarget, upVector);
 
     // Wider view at speed makes it feel faster
-    cameraEntity.camera!.fov = BASE_FOV + SPEED_FOV * speedAmount * (1 - mix) - 12 * mix;
+    const chaseFov = BASE_FOV + SPEED_FOV * speedAmount;
+    const helmetFov = HELMET_FOV + HELMET_SPEED_FOV * speedAmount;
+    cameraEntity.camera!.fov = (chaseFov + (helmetFov - chaseFov) * helmet) * (1 - mix) + (BASE_FOV - 12) * mix;
 }

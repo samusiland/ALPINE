@@ -44,6 +44,7 @@ export interface Settings {
     raceDifficulty: RaceDifficulty;
     racingLine: boolean;      // the blue line on the snow through a race's gates
     raceReplay: boolean;      // a TV replay of your run after the finish (see replay.ts)
+    helmetCam: boolean;       // the view from your helmet instead of the chase camera (C; camera.ts)
 }
 
 const STORAGE_KEY = 'alpine.settings.v1';
@@ -71,7 +72,8 @@ const DEFAULT_SETTINGS: Settings = {
     timeSpeed: 'normal',
     raceDifficulty: 'normal',
     racingLine: true,
-    raceReplay: true
+    raceReplay: true,
+    helmetCam: false
 };
 
 function loadSettings(): Settings {

@@ -92,7 +92,7 @@ const PAD_KEYS: Record<number, string> = {
     8: 'm',             // View / Share: the piste map
     9: 'Escape',        // Menu / Options: the menu
     10: 'r',            // pressing the left stick: restart the run
-    11: 'l',            // pressing the right stick: replay
+    11: 'c',            // pressing the right stick: the helmet cam (in a replay: the next camera)
     12: 'g',            // d-pad up: the speed-flying wing, the parachute
     13: 'v',            // d-pad down: the wingsuit
     14: 'h',            // d-pad left: your helicopter
@@ -103,10 +103,16 @@ const STICK_KEY = 0.5;          // pushed this far it counts as A / D
 const TRIGGER_ON = 0.35;
 
 const stick = { x: 0, y: 0 };
+const look = { x: 0, y: 0 };     // the right stick: look around (camera.ts)
 const held: Record<number, boolean> = {};
 let usingPad = false;
 let pressingForPad = false;
 const padListeners: ((inUse: boolean) => void)[] = [];
+
+// The right stick (looking around): -1..1 each way, 0 at rest
+export function lookStick(): { x: number; y: number } {
+    return look;
+}
 
 // Is the controller what's being played with (its buttons shown on screen)?
 export function padInUse(): boolean {
@@ -148,13 +154,17 @@ function pollPad() {
     if (!pad) for (const p of pads) if (p && p.connected) { pad = p; break; }
     if (!pad) {
         if (stick.x || stick.y) stick.x = stick.y = 0;
+        look.x = look.y = 0;
         for (const b of Object.keys(held)) if (held[+b]) { held[+b] = false; press(PAD_KEYS[+b], false); }
         return;
     }
     const x = pad.axes[0] ?? 0, y = pad.axes[1] ?? 0;
     stick.x = Math.abs(x) < DEAD_ZONE ? 0 : x;
     stick.y = Math.abs(y) < DEAD_ZONE ? 0 : y;
-    let active = stick.x !== 0 || stick.y !== 0;
+    const lx = pad.axes[2] ?? 0, ly = pad.axes[3] ?? 0;
+    look.x = Math.abs(lx) < DEAD_ZONE ? 0 : lx;
+    look.y = Math.abs(ly) < DEAD_ZONE ? 0 : ly;
+    let active = stick.x !== 0 || stick.y !== 0 || look.x !== 0 || look.y !== 0;
     for (const [b, key] of Object.entries(PAD_KEYS)) {
         const button = pad.buttons[+b];
         if (!button) continue;

@@ -881,6 +881,12 @@ body.piste-map-open .now-playing {
     align-items: flex-end;
     gap: 8px;
     pointer-events: none;
+    transition: top 0.3s ease-out;
+}
+
+/* a combo running (the skill chain box on the right): the rewards come below it, not over it */
+#hud:has(.skill-chain.shown) .career-toasts {
+    top: 290px;
 }
 
 .career-toast {
