@@ -268,7 +268,15 @@ export class HeliRescue {
 
     // Near enough the patient that the pin would be in the way
     get close(): boolean {
-        return this.hovering;
+        if (!this.hovering) return false;
+        const p = this.hoistPoint.getPosition();
+        return Math.hypot(p.x - this.site.x, p.z - this.site.z) < 150;
+    }
+
+    // The winch camera: only once the rescuer is on the cable (or the
+    // scene on the ground), never while you're still flying in
+    private get winchView(): boolean {
+        return this.phase === 'cutscene' || this.phase === 'hoist' || (this.phase === 'lower' && this.out);
     }
 
     // Every frame while you fly it. Gives the line of text to show
@@ -286,6 +294,7 @@ export class HeliRescue {
         const right = -dx * Math.cos(h) + dz * Math.sin(h);
         const steadyHere = off < WINDOW && speed < STEADY_SPEED && above > HOVER_LOW && above < HOVER_HIGH && !f.landed;
         const calls = (): string => {
+            if (off > 40) return `FLY BACK OVER THE PATIENT · ${Math.round(off)} M`;
             const parts: string[] = [];
             if (Math.abs(ahead) >= 1.5) parts.push(`${ahead > 0 ? 'FORWARD' : 'BACK'} ${Math.round(Math.abs(ahead))}`);
             if (Math.abs(right) >= 1.5) parts.push(`${right > 0 ? 'RIGHT' : 'LEFT'} ${Math.round(Math.abs(right))}`);
@@ -294,7 +303,7 @@ export class HeliRescue {
             if (speed >= STEADY_SPEED && !parts.length) parts.push('TOO FAST, HOLD IT');
             return parts.length ? parts.join(' · ') : 'STEADY… STEADY';
         };
-        this.updateRadar(ahead, right, steadyHere, this.hovering);
+        this.updateRadar(ahead, right, steadyHere, this.hovering, off);
         let hint = '';
 
         switch (this.phase) {
@@ -312,10 +321,18 @@ export class HeliRescue {
                 break;
             }
             case 'lower': {
+                // (flown right away: back to flying there, the pin again)
+                if (off > 400) {
+                    this.phase = 'toSite';
+                    this.out = false;
+                    this.hide();
+                    showTrick('HOIST OPERATOR: WE\'VE LEFT THE PATIENT BEHIND! FLY BACK', 3);
+                    break;
+                }
                 // the rescuer waits in the door until you first hold it
                 // steady, then goes down on the cable while you keep it so
                 if (!this.out) {
-                    hint = `HOIST OPERATOR: ${calls()} · HOLD IT STEADY OVER THE PATIENT AND THE RESCUER GOES OUT`;
+                    hint = `HOIST OPERATOR: ${calls()}${off > 40 ? '' : ' · HOLD IT STEADY OVER THE PATIENT AND THE RESCUER GOES OUT'}`;
                     if (steadyHere) {
                         this.out = true;
                         this.length = 1.5;
@@ -530,8 +547,8 @@ export class HeliRescue {
         this.cable.setLocalScale(1, length, 1);
     }
 
-    private updateRadar(ahead: number, right: number, steady: boolean, show: boolean) {
-        this.radar.classList.toggle('show', show && this.phase !== 'cutscene');
+    private updateRadar(ahead: number, right: number, steady: boolean, show: boolean, off: number) {
+        this.radar.classList.toggle('show', show && this.phase !== 'cutscene' && off < 40);
         if (!show) return;
         // (10 m to the ring's edge)
         const k = Math.min(1, Math.hypot(ahead, right) / 10) / (Math.hypot(ahead, right) / 10 || 1);
@@ -547,7 +564,7 @@ export class HeliRescue {
         const now = performance.now();
         const dt = Math.min(0.1, (now - this.viewTime) / 1000);
         this.viewTime = now;
-        const want = this.hovering ? 1 : 0;
+        const want = this.winchView ? 1 : 0;
         this.doorView += Math.sign(want - this.doorView) * Math.min(Math.abs(want - this.doorView), dt / 1.5);
         if (this.doorView <= 0) return false;
         const hoist = this.hoistPoint.getPosition();
