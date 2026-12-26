@@ -2,7 +2,7 @@ import './style.css';
 import { app, sun } from './engine';
 import { createWeather } from './weather';
 import { createPostEffects, cameraFrame } from './postEffects';
-import { showSpeed, showPiste, showAltitude, showControls, showSnow, showTrick } from './hud';
+import { showSpeed, showPiste, showAltitude, showControls, showSnow, showTrick, updateControlsFade } from './hud';
 import { updateGlider } from './glider';
 import { updateRocket } from './rocket';
 import { updateYardSale } from './yardSale';
@@ -185,6 +185,8 @@ app.on('update', (dt: number) => {
     const onRide = player.riding || player.onCarpet || player.towed >= 0;
     showSpeed(player.speed, !onRide);
     showControls(onRide ? 'ride' : player.wingsuit ? 'suit' : player.gliding ? 'fly' : player.climbing ? 'climb' : player.skinning ? 'tour' : player.sledding ? 'sled' : player.onFoot ? 'walk' : 'ski');
+    // (the keys fade out while you're under way: on a ride you're always under way)
+    updateControlsFade(dt, onRide || player.airborne || player.speed > 1.5);
     // (under the wing, in a taxi or indoors you aren't on a piste, whatever is below)
     const place = player.wingsuit ? `Wingsuit · ${Math.round(player.heightAboveGround)} m above the ground` : player.gliding ? 'Gliding' : player.inHeli ? 'Helicopter' : player.inTaxi ? 'Taxi' : world.placeAt?.(player.x, player.z) ?? '';
     const piste = player.gliding || player.wingsuit || player.inTaxi || player.indoors ? null : pisteAt(player.x, player.z);

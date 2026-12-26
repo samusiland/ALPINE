@@ -1,11 +1,18 @@
 // --------------------------------------------------
-// KEYBOARD CONTROLS
+// KEYBOARD AND CONTROLLER CONTROLS
+// The keyboard, or a game controller (Xbox, PlayStation and the like:
+// any pad the browser knows the standard layout of). The controller's
+// buttons press the same keys as the keyboard (so every part of the game
+// that listens for a key works with it too); its left stick also steers
+// by as much as it's pushed: a little for a gentle turn, all the way for
+// a hard carve.
 // --------------------------------------------------
 
 const keys: Record<string, boolean> = {};
 
 window.addEventListener('keydown', (event) => {
     keys[event.key.toLowerCase()] = true;
+    if (!pressingForPad) setPadInUse(false);
 
     // Stop arrow keys and space from scrolling the page
     if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(event.key.toLowerCase())) {
@@ -41,14 +48,21 @@ export interface PlayerInput {
     rocket: boolean;        // light the rocket on your back (B)
     slideLeft: boolean;     // the helicopter sideways (Q, E)
     slideRight: boolean;
+    steer: number | null;   // the controller's stick: +1 hard left .. -1 hard right (null: not in use, go by the keys)
 }
 
 export function readInput(): PlayerInput {
+    // (the stick: pushed far enough it counts as the keys too, for walking,
+    // flying the helicopter, flips; forwards and back only when pushed
+    // mostly that way, so a hard turn doesn't brake)
+    const sx = stick.x, sy = stick.y;
+    const upDown = Math.abs(sy) > 0.6 && Math.abs(sy) > Math.abs(sx) * 1.3;
     return {
-        left: !!(keys['a'] || keys['arrowleft']),
-        right: !!(keys['d'] || keys['arrowright']),
-        accelerate: !!(keys['w'] || keys['arrowup']),
-        brake: !!(keys['s'] || keys['arrowdown']),
+        left: !!(keys['a'] || keys['arrowleft']) || sx < -STICK_KEY,
+        right: !!(keys['d'] || keys['arrowright']) || sx > STICK_KEY,
+        accelerate: !!(keys['w'] || keys['arrowup']) || (upDown && sy < 0),
+        brake: !!(keys['s'] || keys['arrowdown']) || (upDown && sy > 0),
+        steer: stickSteer(),
         jump: !!keys[' '],
         reset: !!keys['r'],
         board: !!keys['e'],
@@ -62,3 +76,97 @@ export function readInput(): PlayerInput {
         slideRight: !!keys['e']
     };
 }
+
+// ---------- THE CONTROLLER ----------
+
+// Which key each button presses (the standard layout's button numbers)
+const PAD_KEYS: Record<number, string> = {
+    0: ' ',             // A / cross: jump (hold to load) · climb in the helicopter
+    1: 'Enter',         // B / circle: start a race, skip, OK
+    2: 'Shift',         // X / square: grab in the air · run · down in the helicopter
+    3: 'f',             // Y / triangle: skis off and on
+    4: 'q',             // LB: the helicopter sideways
+    5: 'e',             // RB: get on a lift, get in, skip · the helicopter sideways
+    6: 's',             // LT: brake (in the air: backflip)
+    7: 'w',             // RT: tuck, push (in the air: frontflip)
+    8: 'm',             // View / Share: the piste map
+    9: 'Escape',        // Menu / Options: the menu
+    10: 'r',            // pressing the left stick: restart the run
+    11: 'l',            // pressing the right stick: replay
+    12: 'g',            // d-pad up: the speed-flying wing, the parachute
+    13: 'v',            // d-pad down: the wingsuit
+    14: 'h',            // d-pad left: your helicopter
+    15: 'p'             // d-pad right: photo mode
+};
+const DEAD_ZONE = 0.14;         // (a resting stick is never quite at 0)
+const STICK_KEY = 0.5;          // pushed this far it counts as A / D
+const TRIGGER_ON = 0.35;
+
+const stick = { x: 0, y: 0 };
+const held: Record<number, boolean> = {};
+let usingPad = false;
+let pressingForPad = false;
+const padListeners: ((inUse: boolean) => void)[] = [];
+
+// Is the controller what's being played with (its buttons shown on screen)?
+export function padInUse(): boolean {
+    return usingPad;
+}
+
+// Told when the controller takes over from the keys, or the keys from it
+export function onPadChange(listener: (inUse: boolean) => void) {
+    padListeners.push(listener);
+}
+
+// The stick's steering: none inside the dead zone, then gentle near the
+// middle and full at the edge (squared: fine control for small turns)
+function stickSteer(): number | null {
+    const x = stick.x;
+    if (Math.abs(x) < DEAD_ZONE) return Math.abs(stick.y) > DEAD_ZONE ? 0 : null;
+    const t = (Math.abs(x) - DEAD_ZONE) / (1 - DEAD_ZONE);
+    return -Math.sign(x) * Math.min(1, t * (0.45 + 0.55 * t));
+}
+
+function press(key: string, down: boolean) {
+    pressingForPad = true;
+    window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { key, bubbles: true, cancelable: true }));
+    pressingForPad = false;
+}
+
+function setPadInUse(on: boolean) {
+    if (on === usingPad) return;
+    usingPad = on;
+    for (const l of padListeners) l(on);
+}
+
+// Every frame (even with the menu open): read the controller
+function pollPad() {
+    requestAnimationFrame(pollPad);
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let pad: Gamepad | null = null;
+    for (const p of pads) if (p && p.connected && p.mapping === 'standard') { pad = p; break; }
+    if (!pad) for (const p of pads) if (p && p.connected) { pad = p; break; }
+    if (!pad) {
+        if (stick.x || stick.y) stick.x = stick.y = 0;
+        for (const b of Object.keys(held)) if (held[+b]) { held[+b] = false; press(PAD_KEYS[+b], false); }
+        return;
+    }
+    const x = pad.axes[0] ?? 0, y = pad.axes[1] ?? 0;
+    stick.x = Math.abs(x) < DEAD_ZONE ? 0 : x;
+    stick.y = Math.abs(y) < DEAD_ZONE ? 0 : y;
+    let active = stick.x !== 0 || stick.y !== 0;
+    for (const [b, key] of Object.entries(PAD_KEYS)) {
+        const button = pad.buttons[+b];
+        if (!button) continue;
+        const down = +b === 6 || +b === 7 ? button.value > TRIGGER_ON || (button.pressed && button.value === 0) : button.pressed;
+        if (down) active = true;
+        if (down !== !!held[+b]) {
+            held[+b] = down;
+            press(key, down);
+        }
+    }
+    if (active) setPadInUse(true);
+}
+
+window.addEventListener('gamepaddisconnected', () => setPadInUse(false));
+requestAnimationFrame(pollPad);

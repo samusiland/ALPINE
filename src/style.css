@@ -163,6 +163,13 @@ body {
     line-height: 2;
     letter-spacing: 1px;
     text-shadow: 0 2px 8px #263b50;
+    transition: opacity 0.5s ease-out;
+}
+
+/* under way: the keys fade out (hud.ts); stop and they come back */
+.instructions.controls-hidden {
+    opacity: 0;
+    transition: opacity 1.5s ease-in;
 }
 
 .controls-title {
@@ -1902,7 +1909,7 @@ body.piste-map-open .now-playing {
 /* a message from a rival (resort/rivalStory.ts) */
 .rival-card {
     position: absolute;
-    top: 120px;
+    top: 150px;
     left: 50%;
     width: 440px;
     max-width: 80vw;

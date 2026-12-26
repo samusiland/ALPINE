@@ -4,6 +4,8 @@
 // logo, speedometer, controls, trick name and score.
 // --------------------------------------------------
 
+import { padInUse, onPadChange } from './input';
+
 const appElement = document.querySelector<HTMLDivElement>('#app');
 
 if (!appElement) {
@@ -137,6 +139,11 @@ export function showTrick(text: string, seconds: number = 2.5) {
     trickClearTimer = window.setTimeout(() => {
         trickDisplay.textContent = '';
     }, seconds * 1000);
+}
+
+// Is a message up in the middle of the screen? (others wait for it: rivalStory.ts)
+export function bannerShowing(): boolean {
+    return !!trickDisplay.textContent;
 }
 
 const hintDisplay = document.querySelector<HTMLDivElement>('#hint')!;
@@ -305,9 +312,13 @@ export function setRideControls(kind: RideKind, name = '') {
 
 // Every frame: skiing, flying under the wing, or carried by a ride?
 export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'climb' | 'tour' | 'sled') {
-    const key = mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode;
+    const pad = padInUse();
+    const key = (mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode) + (pad ? ' pad' : '');
     if (key === shownControls) return;
+    const sameMode = shownControls.replace(' pad', '') === key.replace(' pad', '');
     shownControls = key;
+    // (something new to do: the keys come back for a while)
+    if (!sameMode) controlsShownFor = 0;
     const list = mode === 'ride' ? [...RIDE_CONTROLS[rideKind], ...ALWAYS]
         : mode === 'fly' ? [...FLY_CONTROLS, ...ALWAYS]
         : mode === 'suit' ? [...SUIT_CONTROLS, ...ALWAYS]
@@ -323,9 +334,54 @@ export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'c
         : mode === 'climb' ? '<div class="controls-title">THE HÖRNLI RIDGE</div>'
         : mode === 'tour' ? '<div class="controls-title">SKI TOURING</div>'
         : mode === 'sled' ? '<div class="controls-title">ON THE SLED</div>' : '';
-    controlsDisplay.innerHTML = title + list.map(([k, what]) => `${k} &nbsp; ${what}`).join('<br>');
+    controlsDisplay.innerHTML = title + list.map(([k, what]) => pad ? padControl(k, what) : [k, what])
+        .map(([k, what]) => `${k} &nbsp; ${what}`).join('<br>');
     // a short fade so the change is noticed, not a jump
     controlsDisplay.classList.remove('controls-change');
     void controlsDisplay.offsetWidth;
     controlsDisplay.classList.add('controls-change');
 }
+
+// ---------- THE CONTROLS, WITH A CONTROLLER ----------
+// Playing with a controller, the list shows its buttons (input.ts says
+// which button presses which key). Keys with no button stay as they are.
+const PAD_LABELS: Record<string, string> = {
+    'W / ↑': 'RT', 'S / ↓': 'LT', 'W': 'RT', 'S': 'LT',
+    'W / S': 'LEFT STICK ↑ ↓', 'A D / ← →': 'LEFT STICK', 'A D': 'LEFT STICK',
+    'SPACE': 'A', 'SHIFT': 'X', 'E': 'RB', 'Q / E': 'LB / RB', 'F': 'Y',
+    'G': 'D-PAD ↑', 'V': 'D-PAD ↓', 'H': 'D-PAD ←', 'P': 'D-PAD →',
+    'M': 'VIEW', 'ESC': 'MENU', 'R': 'L3', 'L': 'R3', 'ENTER': 'B'
+};
+
+function padControl(key: string, what: string): [string, string] {
+    if (key === 'IN THE AIR:') return [key, 'STICK SPIN · RT FRONTFLIP · LT BACKFLIP · X GRAB'];
+    return [PAD_LABELS[key] ?? key, what];
+}
+
+// ---------- THE CONTROLS FADE AWAY WHILE YOU SKI ----------
+// Shown when there's something new to do (skis on, on a lift, in the
+// air under a wing...), they fade out once you're under way, and come
+// back whenever you stop for a moment
+const CONTROLS_SHOW = 8;            // seconds on screen once you're moving
+const CONTROLS_BACK = 1.2;          // stopped this long: they come back
+let controlsShownFor = 0;
+let stillFor = 0;
+let controlsHidden = false;
+
+export function updateControlsFade(dt: number, moving: boolean) {
+    controlsShownFor += dt;
+    const wasStill = stillFor >= CONTROLS_BACK;
+    stillFor = moving ? 0 : stillFor + dt;
+    const still = stillFor >= CONTROLS_BACK;
+    // (going again after a stop: a few more seconds of them)
+    if (wasStill && !still) controlsShownFor = Math.min(controlsShownFor, CONTROLS_SHOW - 4);
+    const hide = !still && controlsShownFor > CONTROLS_SHOW;
+    if (hide !== controlsHidden) {
+        controlsHidden = hide;
+        controlsDisplay.classList.toggle('controls-hidden', hide);
+    }
+}
+
+// A controller takes over (or the keys again): the list changes, and is shown
+onPadChange(() => { controlsShownFor = 0; });
+window.addEventListener('gamepadconnected', () => showTrick('CONTROLLER CONNECTED · THE LEFT STICK STEERS', 3));

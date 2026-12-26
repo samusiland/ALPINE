@@ -727,11 +727,13 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
     }
 
     // Pole plant: tap the inside pole forward at the start of each turn
-    if (steering !== 0 && steering !== lastSteering && player.speed > 4 && !player.airborne) {
+    // (a turn starting, or switching sides: the stick and a held key change
+    // the steering every moment, but only a new turn plants a pole)
+    if (Math.abs(steering) > 0.2 && Math.sign(steering) !== Math.sign(lastSteering) && player.speed > 4 && !player.airborne) {
         poleplantTimer = 0.4;
         poleplantSide = steering > 0 ? 1 : -1;   // turning left: plant the left pole
     }
-    lastSteering = steering;
+    if (Math.abs(steering) > 0.2 || steering === 0) lastSteering = steering;
     poleplantTimer = Math.max(0, poleplantTimer - dt);
 
     return pose;

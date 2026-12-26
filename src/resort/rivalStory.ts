@@ -1,3 +1,4 @@
+import { bannerShowing } from '../hud';
 import { career, levelOf, saveCareer, registerRivals } from '../career';
 
 // --------------------------------------------------
@@ -172,7 +173,8 @@ export function updateStory(dt: number, racing: boolean) {
         }
         return;
     }
-    if (racing || !queue.length) return;
+    // (not over a message in the middle of the screen: it waits its turn)
+    if (racing || !queue.length || bannerShowing()) return;
     const m = queue.shift()!;
     el.innerHTML = `<div class="rival-card-kind">${m.kind}</div><div class="rival-card-name">${m.rival.name.toUpperCase()} · ${m.rival.nation}</div><div class="rival-card-text">“${m.text}”</div>`;
     el.classList.add('open');

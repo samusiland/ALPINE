@@ -929,6 +929,38 @@ class AirRotation {
 }
 const spin = { yaw: new AirRotation(180, 150), flip: new AirRotation(360, 170), reset() { this.yaw.reset(); this.flip.reset(); } };
 
+// ---------- TURNING ----------
+// The controller's stick turns as much as it's pushed. A key builds the
+// turn up while it's held, the way you roll your knees over onto the
+// edges: a tap gives a gentle turn, holding it the full carve; let go and
+// the turn eases off. In the air a turn key spins you, all or nothing.
+const KEY_TURN_START = 0.4;         // a tap
+const KEY_TURN_BUILD = 1.7;         // ...then up to the full turn in about a third of a second
+const KEY_TURN_RELEASE = 6;         // let go: straight again in about a sixth of a second
+const AIR_SPIN_STICK = 0.35;        // the stick pushed this far spins you in the air
+let keySteer = 0;
+
+function steeringFrom(input: PlayerInput, dt: number): number {
+    if (player.airborne) {
+        keySteer = 0;
+        if (input.steer !== null) return Math.abs(input.steer) > AIR_SPIN_STICK ? Math.sign(input.steer) : 0;
+        return (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    }
+    if (input.steer !== null) {
+        keySteer = input.steer;
+        return input.steer;
+    }
+    const want = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+    if (want === 0) {
+        keySteer -= Math.sign(keySteer) * Math.min(Math.abs(keySteer), KEY_TURN_RELEASE * dt);
+    } else {
+        // (a new turn, or the other way: start from a gentle one)
+        if (Math.sign(keySteer) !== want) keySteer = want * KEY_TURN_START;
+        keySteer = want * Math.min(1, Math.max(KEY_TURN_START, Math.abs(keySteer)) + KEY_TURN_BUILD * dt);
+    }
+    return keySteer;
+}
+
 function settleRotation(angle: number, unit: number, maxRate: number, dt: number): number {
     const target = Math.round(angle / unit) * unit;
     const error = target - angle;
@@ -1374,15 +1406,13 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         return frame;
     }
 
-    if (!crashed) {
-        if (input.left) frame.steering += 1;
-        if (input.right) frame.steering -= 1;
-    }
+    if (!crashed) frame.steering = steeringFrom(input, dt);
+    else keySteer = 0;
 
     // In the air W and S flip; on the snow they tuck/push and brake
     frame.braking = input.brake && !crashed && !player.airborne;
     frame.hockeyStopping =
-        frame.braking && player.speed > 2 && frame.steering !== 0;
+        frame.braking && player.speed > 2 && Math.abs(frame.steering) > 0.15;
     player.tucking = input.accelerate && !crashed && !player.airborne;
     // A flip key only counts if it was pressed in the air: W or S still
     // held from the snow (tucking, pushing through powder, braking) must
