@@ -9,6 +9,7 @@ import { toLocal } from './geo.ts';
 import { LAKES } from './photoSpots.ts';
 import type { ResortGround } from './resortGround.ts';
 import { makeFish, type FishKind } from './fishModels.ts';
+import { loadFishLog, saveFishLog } from '../fishingLog';
 
 // --------------------------------------------------
 // ICE FISHING
@@ -29,7 +30,8 @@ import { makeFish, type FishKind } from './fishModels.ts';
 // a trout under 24 cm goes back in the hole. Fish bite best in the low
 // light of morning and evening. Lakes above 2,800 m have no fish at
 // all. Your biggest of each kind is kept (and the first of each kind
-// is worth some reputation). The catch lies on the ice beside the hole
+// is worth some reputation; the career page's FISHING tab shows the log:
+// fishingLog.ts). The catch lies on the ice beside the hole
 // for a moment (resort/fishModels.ts).
 // --------------------------------------------------
 
@@ -59,7 +61,6 @@ const IN_LAKE: Record<string, Partial<Record<FishKind, number>>> = {
 };
 const NO_FISH_ABOVE = 2800;      // metres: lakes higher than this have none
 
-const SAVE_KEY = 'alpine-fishing';
 const IN_FROM_SHORE = 3;         // metres in from the shore, at least (the ice is thin at the edge)
 const DRILL_TIME = 4;            // seconds to drill through
 const BITE_WINDOW = 1.6;         // seconds to strike when it bites
@@ -68,16 +69,6 @@ const HOLE_AHEAD = 1.0;          // the hole, this far in front of you
 const ROD_LENGTH = 0.7;
 
 type Stage = 'off' | 'drill' | 'wait' | 'bite' | 'fight';
-
-interface Log { caught: number; best: Record<string, number> }
-
-function loadLog(): Log {
-    try {
-        const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as Log | null;
-        if (saved && typeof saved.caught === 'number' && saved.best) return saved;
-    } catch { /* (a broken save: start a new log) */ }
-    return { caught: 0, best: {} };
-}
 
 function material(r: number, g: number, b: number, gloss = 0.3): pc.StandardMaterial {
     const m = new pc.StandardMaterial();
@@ -104,7 +95,7 @@ export class IceFishing {
     private stage: Stage = 'off';
     private hint = '';
     private wasPressed = false;
-    private log = loadLog();
+    private log = loadFishLog();
 
     // where you're fishing
     private spotX = 0;
@@ -397,7 +388,8 @@ export class IceFishing {
         if (best === undefined) note = ' · YOUR FIRST';
         else if (cm > best) note = ` · NEW BEST (WAS ${best} CM)`;
         if (best === undefined || cm > best) this.log.best[name] = cm;
-        try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.log)); } catch { /* (full: just not kept) */ }
+        this.log.count = { ...this.log.count, [name]: (this.log.count?.[name] ?? 0) + 1 };
+        saveFishLog(this.log);
         const undersize = fish.length < fish.kind.legal;
         const keep = undersize ? ` · UNDER ${fish.kind.legal} CM: BACK IN THE HOLE` : fish.kind.kind === 'minnow' ? ' · BACK IT GOES' : '';
         showTrick(`${name.toUpperCase()} · ${cm} CM · ${weight}${note}${keep}`, 4.5);

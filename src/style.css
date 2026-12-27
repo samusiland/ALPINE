@@ -2471,6 +2471,11 @@ body.hub-scenery #hud {
 .photo-card b { display: block; font-size: 11px; letter-spacing: 0.5px; margin-bottom: 2px; }
 .photo-card span { color: rgba(255, 255, 255, 0.5); line-height: 1.35; }
 .photo-card.got { border-color: rgba(111, 224, 143, 0.35); }
+/* the fishing log's cards (fishingLog.ts): a wider card, the fish on a dark icy ground */
+.fish-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.fish-card img { aspect-ratio: 8 / 3; object-fit: contain; background: linear-gradient(180deg, rgba(120, 160, 200, 0.1), rgba(120, 160, 200, 0.03)); }
+.fish-card b i { font-weight: normal; font-size: 9px; color: rgba(255, 255, 255, 0.4); letter-spacing: 0; }
+.fish-card em { font-style: normal; color: rgba(255, 255, 255, 0.8); letter-spacing: 0.5px; }
 
 /* ---------- TABS (the main page, the career page) ---------- */
 .menu-tabs {

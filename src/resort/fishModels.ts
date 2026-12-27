@@ -34,7 +34,7 @@ function seeded(seed: number) {
 
 // The side of the fish as a picture: across = tail (0) to head (1),
 // down = back (0) to belly (1); both sides of the body get it
-function paintSkin(kind: FishKind): HTMLCanvasElement {
+export function paintSkin(kind: FishKind): HTMLCanvasElement {
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
     const g = canvas.getContext('2d')!;
@@ -109,7 +109,7 @@ function paintSkin(kind: FishKind): HTMLCanvasElement {
     return canvas;
 }
 
-const FIN_COLOURS: Record<FishKind, [number, number, number]> = {
+export const FIN_COLOURS: Record<FishKind, [number, number, number]> = {
     rainbow: [0.55, 0.52, 0.42],
     brook: [0.85, 0.4, 0.18],
     brown: [0.62, 0.5, 0.3],
@@ -117,7 +117,7 @@ const FIN_COLOURS: Record<FishKind, [number, number, number]> = {
 };
 
 // The body's depth (half the height) along it: 0 the tail, 1 the snout
-function depth(t: number): number {
+export function depth(t: number): number {
     if (t < 0.58) return 0.1 * (0.22 + 0.78 * Math.pow(Math.sin(Math.PI / 2 * t / 0.58), 1.3));
     return 0.1 * Math.pow(Math.cos(Math.PI / 2 * (t - 0.58) / 0.42), 0.85);   // (a pointed snout)
 }

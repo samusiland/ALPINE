@@ -371,7 +371,7 @@ export function notify(title: string, detail: string) {
 
 // Your skier rating and reward spins (skierRating.ts, rewardSpins.ts)
 // (`tab`: the career page's tab it goes on)
-export type CareerTab = 'overview' | 'goals' | 'races' | 'sponsors' | 'life';
+export type CareerTab = 'overview' | 'goals' | 'races' | 'sponsors' | 'life' | 'fishing';
 const ratingSections: { html: () => string; tab: CareerTab }[] = [];
 export function registerRating(html: () => string, tab: CareerTab = 'overview') {
     ratingSections.push({ html, tab });
@@ -594,7 +594,8 @@ export function careerPageHtml(life = ''): string {
         ['goals', 'GOALS', ''],
         ['races', 'RACES', rows.length ? `${won}/${rows.length}` : ''],
         ['sponsors', 'SPONSORS', ''],
-        ['life', 'GEAR & HOMES', '']
+        ['life', 'GEAR & HOMES', ''],
+        ['fishing', 'FISHING', '']
     ];
     const panels: Record<CareerTab, string> = {
         overview: `
@@ -620,7 +621,8 @@ export function careerPageHtml(life = ''): string {
         goals: sections('goals') + challengesHtml(),
         races: seasonHtml() + racesHtml(),
         sponsors: sponsors.html() || '<div class="menu-section"><div class="career-help">No sponsors yet: win races and climb the levels, and offers come in.</div></div>',
-        life: life + sections('life')
+        life: life + sections('life'),
+        fishing: sections('fishing')      // (fishingLog.ts)
     };
     return `
         <div class="career-card compact">
