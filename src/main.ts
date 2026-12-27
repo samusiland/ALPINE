@@ -10,6 +10,7 @@ import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { updateSkillChain } from './skillChain';
 import { updateFirstSteps } from './firstSteps';
+import { applyGraphics, updateGraphics } from './graphicsQuality';
 import { updateDaily } from './dailyChallenges';
 import { offPisteAmount } from './world/heightfield';
 import { rideName } from './hud';
@@ -52,6 +53,7 @@ const world: World = resortName === 'classic'
 
 createWeather();     // sky, sunlight, haze and falling snow
 createPostEffects();
+applyGraphics();         // (AUTO, HIGH, BALANCED or FAST: graphicsQuality.ts)
 try {
     await world.build(showLoading);
 } catch (error) {
@@ -153,6 +155,8 @@ app.on('update', (dt: number) => {
     const input = readInput();
 
     // The lifts run first: they move the player while they ride them
+    // AUTO graphics: a step down when the frame rate drops (graphicsQuality.ts)
+    safely('the graphics quality', () => updateGraphics(dt));
     safely('the world (before you)', () => world.beforePlayer(dt, input));
     let frame: PlayerFrame = { steering: 0, braking: false, hockeyStopping: false, landedThisFrame: false, resetThisFrame: false };
     safely('the skier', () => { frame = updatePlayer(dt, input); });

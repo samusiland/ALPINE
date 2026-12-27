@@ -153,7 +153,7 @@ export function createResortWorld(slug: string): World {
             ground = new ResortGround(resort);
             // (new to skiing: a gentle first run, then the usual start)
             ground.beginner = () => firstSteps() < 2;
-            if (slug === 'zermatt') addStepNote(2, 'R NOW STARTS YOUR RUNS AT THE GORNERGRAT, 3,089 M');
+            if (slug === 'zermatt') addStepNote(2, 'R NOW RESTARTS AT GORNERGRAT');
             initBorder(resort.origin);
             villageName = resort.name.split(/\s[–-]\s/)[0];
             ground.register();

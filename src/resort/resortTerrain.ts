@@ -16,23 +16,27 @@ import type { RockTextures } from './rockTexture.ts';
 //     every 160 m
 //   - a square close to the camera is replaced by 4 smaller ones
 //     (half the size, twice the detail), and so on...
-//   - ...down to 80 m squares with a point every 2.5 m right
+//   - ...down to 160 m squares with a point every 2.5 m right
 //     around the skier
-//   - (on a mogul run two steps further, to 20 m squares with a point
+//   - (on a mogul run two steps further, to 40 m squares with a point
 //     every 62 cm: moguls are only ~5 m apart, see moguls.ts)
 //
-// Every square has 33 x 33 points, so near or far each costs the same.
+// Every square has 65 x 65 points, so near or far each costs the same.
+// (It was 33 x 33: the same detail, but four times as many squares,
+// and every square drawn is a draw call: up to ~550 a frame for the
+// ground alone. Squares twice as big, split at half the distance in
+// their own sizes, keep each detail out to the same metres.)
 // Squares are (re)built as the camera moves, a few per frame. Where a
 // small square meets a big one, a little "skirt" hangs down from the
 // edges so no cracks show between them.
 // --------------------------------------------------
 
-const POINTS = 33;                  // points along each side of a square
+const POINTS = 65;                  // points along each side of a square
 const ROOT_SIZE = 5120;             // biggest squares (metres)
-const LEAF_SIZE = DRAWN_SPACING * (POINTS - 1);   // smallest squares: 80 m (2.5 m between points)
-const SPLIT_DISTANCE = 2.6;         // split a square when the camera is closer than this x its size
+const LEAF_SIZE = DRAWN_SPACING * (POINTS - 1);   // smallest squares: 160 m (2.5 m between points)
+const SPLIT_DISTANCE = 1.3;         // split a square when the camera is closer than this x its size
 const BUILD_BUDGET_MS = 5;          // time per frame spent building squares
-const KEEP_UNUSED = 400;            // extra built squares kept for when the camera comes back
+const KEEP_UNUSED = 100;            // extra built squares kept for when the camera comes back (each 4x the old ones)
 const UNUSED_FRAMES = 120;          // a square must be unused this many frames before it is thrown away
 
 interface TerrainNode {

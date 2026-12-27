@@ -30,8 +30,8 @@ export function firstSteps(): FirstSteps {
 // to it (the resort: where your runs start from now on)
 const NEW_AT_STEP: Record<FirstSteps, string> = {
     0: '',
-    1: 'NEW CONTROLS: SPACE JUMP · E LIFTS · M PISTE MAP · R RESTART',
-    2: 'ALL THE CONTROLS ARE ON SCREEN NOW (AND IN THE MENU)'
+    1: 'NEW · SPACE JUMP · E LIFTS · M MAP · R RESTART',
+    2: 'ALL CONTROLS UNLOCKED'
 };
 const notes: Partial<Record<FirstSteps, string>> = {};
 export function addStepNote(step: FirstSteps, note: string) {
@@ -65,7 +65,7 @@ export function updateFirstSteps(dt: number, state: { skiing: boolean; onPiste: 
         say('OFF THE PISTE · TURN BACK TO THE MARKED RUN (A / D)');
         offTipIn = TIP_EVERY;
     } else if (state.kmh > FAST_KMH && fastTipIn <= 0 && firstSteps() === 0) {
-        say('GETTING FAST? HOLD S TO BRAKE · TURNING ACROSS THE SLOPE SLOWS YOU TOO');
+        say('GETTING FAST? HOLD S TO BRAKE');
         fastTipIn = TIP_EVERY;
     }
 }

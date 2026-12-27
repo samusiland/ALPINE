@@ -128,6 +128,9 @@ body {
     top: 80px;
     left: 50%;
     transform: translateX(-50%);
+    /* (a long message wraps in the middle, clear of the clock and speed on the right) */
+    width: max-content;
+    max-width: min(760px, 56vw);
     font-size: 28px;
     font-weight: bold;
     text-align: center;

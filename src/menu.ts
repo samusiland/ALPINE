@@ -20,7 +20,8 @@ import { sun } from './engine';
 import { clearKeys, onPadNav, padInUse, type PadNav } from './input';
 import { controlsHtml } from './controlsGuide';
 import { settings, saveSettings } from './settings';
-import type { Outfit, RaceDifficulty, ShadowQuality, Weather } from './settings';
+import type { GraphicsQuality, Outfit, RaceDifficulty, ShadowQuality, Weather } from './settings';
+import { applyGraphics, graphicsLevelName } from './graphicsQuality';
 import { applyWeather } from './weather';
 import { forecast, weatherName, freshSnow } from './weatherCycle';
 import { dangerLabel } from './avalanche';
@@ -244,6 +245,7 @@ function applyOutfit() {
 
 function applyShadows() {
     sun.light!.shadowResolution = SHADOW_RESOLUTION[settings.shadowQuality];
+    applyGraphics();
 }
 
 function applyControlsVisibility() {
@@ -383,6 +385,16 @@ function buildMenu(): HTMLDivElement {
                     <div class="menu-label">Other skiers</div>
                     <input type="range" min="0" max="6" step="1" data-setting="npcs">
                     <div class="menu-value" data-value="npcs"></div>
+                </div>
+
+                <div class="menu-row">
+                    <div class="menu-label">Graphics <span class="menu-value graphics-now"></span></div>
+                    <div class="segmented" data-choice="graphics">
+                        <button data-option="auto">AUTO</button>
+                        <button data-option="high">HIGH</button>
+                        <button data-option="balanced">BALANCED</button>
+                        <button data-option="fast">FAST</button>
+                    </div>
                 </div>
 
                 <div class="menu-row">
@@ -616,6 +628,12 @@ function refreshMenu(menu: HTMLDivElement) {
     musicSlider.value = String(settings.musicVolume);
     menu.querySelector('[data-value="musicVolume"]')!.textContent = settings.musicVolume > 0 ? `${Math.round(settings.musicVolume * 100)}%` : 'OFF';
 
+    menu.querySelectorAll<HTMLButtonElement>('[data-choice="graphics"] button').forEach(button => {
+        button.classList.toggle('selected', button.dataset.option === settings.graphics);
+    });
+    // (on AUTO: which step it's on now)
+    const now = menu.querySelector<HTMLSpanElement>('.graphics-now');
+    if (now) now.textContent = settings.graphics === 'auto' ? `· NOW ${graphicsLevelName()}` : '';
     menu.querySelectorAll<HTMLButtonElement>('[data-choice="shadowQuality"] button').forEach(button => {
         button.classList.toggle('selected', button.dataset.option === settings.shadowQuality);
     });
@@ -879,6 +897,10 @@ export function initMenu(onRestart: () => void) {
         const choice = (target.parentElement as HTMLElement | null)?.dataset.choice;
         if (choice === 'shadowQuality') {
             settings.shadowQuality = target.dataset.option as ShadowQuality;
+            settingsChanged(menu);
+        }
+        if (choice === 'graphics') {
+            settings.graphics = target.dataset.option as GraphicsQuality;
             settingsChanged(menu);
         }
         if (choice === 'raceDifficulty') {

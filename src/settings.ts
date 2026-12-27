@@ -22,6 +22,8 @@ export interface HeliPaint {
 }
 
 export type ShadowQuality = 'low' | 'medium' | 'high';
+// AUTO: steps down when the frame rate drops, back up when there's room (graphicsQuality.ts)
+export type GraphicsQuality = 'auto' | 'high' | 'balanced' | 'fast';
 
 export type Weather = 'clear' | 'cloudy' | 'snowing' | 'blizzard';
 
@@ -36,6 +38,7 @@ export interface Settings {
     maxSpeedKmh: number;
     cameraDistance: number;   // 1 = normal, 0.7 = close, 1.5 = far
     shadowQuality: ShadowQuality;
+    graphics: GraphicsQuality;
     showControls: boolean;
     volume: number;           // sound volume, 0 = off, 1 = full
     musicVolume: number;      // background music volume, 0 = off, 1 = full
@@ -65,6 +68,7 @@ const DEFAULT_SETTINGS: Settings = {
     maxSpeedKmh: 140,
     cameraDistance: 1,
     shadowQuality: 'medium',
+    graphics: 'auto',
     showControls: true,
     volume: 0.8,
     musicVolume: 0.5,
@@ -90,6 +94,7 @@ function loadSettings(): Settings {
             settings.maxSpeedKmh = saved.maxSpeedKmh ?? settings.maxSpeedKmh;
             settings.cameraDistance = saved.cameraDistance ?? settings.cameraDistance;
             settings.shadowQuality = saved.shadowQuality ?? settings.shadowQuality;
+            settings.graphics = saved.graphics ?? settings.graphics;
             settings.showControls = saved.showControls ?? settings.showControls;
             settings.volume = saved.volume ?? settings.volume;
             settings.musicVolume = saved.musicVolume ?? settings.musicVolume;

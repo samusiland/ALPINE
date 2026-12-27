@@ -1306,7 +1306,11 @@ export class ResortGround {
         const home = this.home?.();
         if (home) return home;
         const easy = BEGINNER_SPOTS[this.resort.slug];
-        if (easy && this.beginner?.()) return this.skiSpotNear(easy[0], easy[1]);
+        if (easy && this.beginner?.()) {
+            // (facing along the run, not just the way it goes right here)
+            const spot = this.skiSpotNear(easy.at[0], easy.at[1]);
+            return { ...spot, heading: Math.atan2(easy.aim[0] - spot.x, easy.aim[1] - spot.z) * 180 / Math.PI };
+        }
         const chosen = START_SPOTS[this.resort.slug];
         if (chosen) return this.skiSpotNear(chosen[0], chosen[1]);
         const lifts = this.resort.lifts.filter(l => !l.underground && l.type !== 'goods' && l.points.length > 1);
@@ -1510,10 +1514,12 @@ const START_SPOTS: Record<string, Point> = {
 // ...and for someone new to it, somewhere gentle. Zermatt: Easy Run 6 at
 // Sunnegga (2,288 m), the resort's real beginners' run: wide, about 12 %
 // on average and 24 % at its steepest (the Gornergrat's 36 starts at
-// about 18 % and 29 %), with meadows rather than rocks beside it. 80 m
-// below the funicular, clear of its station.
-const BEGINNER_SPOTS: Record<string, Point> = {
-    zermatt: [3667, -5890]
+// about 18 % and 29 %), with meadows rather than rocks beside it.
+// About 230 m down it, past its first hairpin (from the very top, holding
+// W takes you off it within 40 m), facing along its longest straight
+// stretch: holding W alone keeps you on it for 300 m and more.
+const BEGINNER_SPOTS: Record<string, { at: Point; aim: Point }> = {
+    zermatt: { at: [3695, -5814], aim: [3464, -5677] }
 };
 
 // Metres of space wanted between you and any building when placed somewhere
