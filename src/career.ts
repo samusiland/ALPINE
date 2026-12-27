@@ -56,7 +56,7 @@ export interface CareerSave {
     version: 1;
     chf: number;
     reputation: number;
-    pistes: string[];               // discovered (by name)
+    pistes: string[];               // discovered (by name; with no name, '#' and its map id)
     lifts: string[];
     stats: {
         metres: number;             // skied (not riding lifts)
@@ -85,6 +85,7 @@ export interface CareerSave {
     rating?: Record<string, { value: number; xp: number }>;      // your attributes (see skierRating.ts)
     photos?: Record<string, string>;                           // the photo book: subject → date taken (photoBook.ts)
     homes?: Record<string, import('./homeStyle').HomeLook>;     // how each home is done up (see homeStyle.ts)
+    skiDesigns?: Record<string, import('./skiDesign').SkiDesign>;   // your own design for each pair of skis (see skiDesign.ts)
     spins?: number;                                            // reward spins waiting (see rewardSpins.ts)
     daily?: { date: string; progress: Record<string, number>; done: string[]; metresAtStart: number; bonus: boolean };   // today's challenges (see dailyChallenges.ts)   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
@@ -424,7 +425,7 @@ let saveTimer = 0;
 let lastPiste = '';
 let lastLift = '';
 
-export function updateCareer(dt: number, state: { skiing: boolean; speed: number; piste: string; lift: string }) {
+export function updateCareer(dt: number, state: { skiing: boolean; speed: number; piste: string; pisteKey: string; lift: string }) {
     if (state.skiing) {
         const metres = state.speed * dt;
         career.stats.metres += metres;
@@ -449,11 +450,17 @@ export function updateCareer(dt: number, state: { skiing: boolean; speed: number
         }
     }
     // discoveries
-    if (state.piste && state.piste !== lastPiste && !career.pistes.includes(state.piste)) {
-        career.pistes.push(state.piste);
-        earn(25, 40, `NEW PISTE: ${state.piste.toUpperCase()}`);
+    const key = state.pisteKey;
+    if (key && key !== lastPiste && !career.pistes.includes(key)) {
+        career.pistes.push(key);
+        // (older saves kept every unnamed piste as "Piste" or "Ski route":
+        // the one paid for then is taken to be this one, not paid again)
+        const old = key.startsWith('#') ? career.pistes.indexOf(state.piste === 'Ski route' ? 'Ski route' : 'Piste') : -1;
+        if (old >= 0) career.pistes.splice(old, 1);
+        else earn(25, 40, `NEW PISTE: ${state.piste.toUpperCase()}`);
+        dirty = true;
     }
-    lastPiste = state.piste;
+    lastPiste = key;
     if (state.lift && state.lift !== lastLift && !career.lifts.includes(state.lift)) {
         career.lifts.push(state.lift);
         earn(15, 25, `NEW LIFT: ${state.lift.toUpperCase()}`);

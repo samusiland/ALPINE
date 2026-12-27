@@ -59,8 +59,9 @@ function menuText(text: string): string {
 // Every bit of text keeps what it said with the keys, so it can go back
 const original = new WeakMap<Text, { keys: string; shown: string }>();
 // (these already show the right thing: the controls list draws the
-// buttons itself, and the controls page shows the keyboard on purpose)
-const LEAVE = '#controls, .controls-guide, script, style, textarea, input, [data-keys]';
+// buttons itself, the controls page shows the keyboard on purpose, and
+// the HUD's units: the M in M ALTITUDE is metres, not the map key)
+const LEAVE = '#controls, .controls-guide, .speed-unit, script, style, textarea, input, [data-keys]';
 
 function fix(node: Text, pad: boolean) {
     const was = original.get(node);

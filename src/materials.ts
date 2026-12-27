@@ -137,9 +137,13 @@ coatedFinish(helmetMaterial, 0.5, 0.7);
 metalFinish(goggleMaterial, 0.96, 0.85);    // mirrored lens: reflects the sky
 metalFinish(poleMaterial, 0.78);            // aluminium
 
-// Skis: vertex colours add the dark base, edges and top-sheet stripes
+// Skis: vertex colours add the dark base and edges; the top sheet's
+// design is a picture (skiDesign.ts sets it)
 skiMaterial.diffuseVertexColor = true;
 coatedFinish(skiMaterial, 0.55, 1);
+// (the skis carried on your shoulder: just the design's main colour)
+export const carriedSkiMaterial = makeMaterial(new pc.Color(0.95, 0.72, 0.08), 60);
+coatedFinish(carriedSkiMaterial, 0.55, 1);
 
 // Skier details that don't change with the outfit
 export const detailMaterial = makeMaterial(new pc.Color(0.06, 0.06, 0.07), 25);   // goggle frame, strap, grips

@@ -4,6 +4,7 @@ import { playTrickChime } from './audio';
 import { worldId } from './world/ground';
 import { chainSkill } from './skillChain';
 import { landingTolerance } from './skierRating';
+import { gear } from './equipment';
 import { dailyTrick } from './dailyChallenges';
 
 // --------------------------------------------------
@@ -149,7 +150,7 @@ export function judgeLanding(trick: AirTrick, impact: number): LandingQuality {
     const flipError = Math.abs(flip - flipTurns * 360);
 
     let quality: LandingQuality = 'clean';
-    const k = landingTolerance();      // (your TECHNIQUE rating: skierRating.ts)
+    const k = landingTolerance() * gear.landing;      // (your TECHNIQUE rating: skierRating.ts; park skis forgive more)
 
     if (spinError > CRASH_SPIN_ERROR * k || flipError > CRASH_FLIP_ERROR * k) {
         quality = 'crash';

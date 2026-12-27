@@ -37,6 +37,7 @@ import { SledRuns, addSledPistes } from './sledRuns.ts';
 import { GlacierPalace } from './glacierPalace.ts';
 import { IgluDorf } from './igluDorf.ts';
 import { setPhotoBlocked } from '../photoMode';
+import { firstSteps, addStepNote, setCoachQuiet } from '../firstSteps';
 import { Crevasses } from './crevasses.ts';
 import { ResortSkiJump } from './skiJump.ts';
 import { NightSky } from './nightSky.ts';
@@ -77,6 +78,8 @@ import { setPhotoSubjects } from '../photoBook';
 import { photoSubjects } from './photoSpots.ts';
 import * as pc from 'playcanvas';
 import { setYardSaleBlocked } from '../yardSale';
+import { setSkiSwapCheck } from '../equipment';
+import { player } from '../player';
 
 // --------------------------------------------------
 // A REAL SKI RESORT
@@ -148,6 +151,9 @@ export function createResortWorld(slug: string): World {
             // (and the real sled runs: narrow packed tracks)
             addSledPistes(resort.slug, resort.origin, resort.pistes);
             ground = new ResortGround(resort);
+            // (new to skiing: a gentle first run, then the usual start)
+            ground.beginner = () => firstSteps() < 2;
+            if (slug === 'zermatt') addStepNote(2, 'R NOW STARTS YOUR RUNS AT THE GORNERGRAT, 3,089 M');
             initBorder(resort.origin);
             villageName = resort.name.split(/\s[–-]\s/)[0];
             ground.register();
@@ -273,6 +279,11 @@ export function createResortWorld(slug: string): World {
             challenges = new Challenges(ground, parks.kickerSpots);
             skiJump?.build(macro);
             setYardSaleBlocked(() => races.active || !!mogulContest?.active || !!slopestyle?.active || training.active);
+            setCoachQuiet(() => races.active || !!mogulContest?.active || !!slopestyle?.active || training.active);
+            // (changing skis in the ski room: not mid-race, mid-air or on a lift)
+            setSkiSwapCheck(() => races.active || mogulContest?.active || slopestyle?.active || training.active ? 'NOT DURING A RACE'
+                : player.riding || player.inHeli || player.inTaxi ? 'NOT ON THE WAY UP'
+                : player.airborne || player.speed > 1.5 ? 'STOP FIRST' : null);
             training.setBusy(() => races.active || !!mogulContest?.active || !!slopestyle?.active || jobs.busy || rescue.active);
             shops = new ResortShops(village.places);
             properties = new ResortProperties(ground, macro, streets.index, village.places, middle);

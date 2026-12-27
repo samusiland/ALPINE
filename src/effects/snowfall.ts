@@ -150,6 +150,8 @@ const up = new pc.Vec3();
 let covered = false;
 // ...nor indoors (your home, an igloo: player.ts says when)
 let indoors = false;
+// ...nor in the ski room (skiRoom.ts)
+let away = false;
 let hidden = false;
 export function setSnowfallHidden(hide: boolean) {
     covered = hide;
@@ -159,8 +161,12 @@ export function setSnowfallIndoors(inside: boolean) {
     indoors = inside;
     showOrHide();
 }
+export function setSnowfallAway(on: boolean) {
+    away = on;
+    showOrHide();
+}
 function showOrHide() {
-    hidden = covered || indoors;
+    hidden = covered || indoors || away;
     if (entity) entity.enabled = !hidden && look.flakes > 0;
 }
 

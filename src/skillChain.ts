@@ -1,4 +1,4 @@
-import { player } from './player';
+import { player, onRestartRun } from './player';
 import { career, earn, saveCareer } from './career';
 import { findTreeCollision, type TreeTrunk } from './world/obstacles';
 import { trainFromSkill } from './skierRating';
@@ -176,6 +176,15 @@ function end(banked: boolean) {
     speedTime = powderTime = 0;
     carveHeld = 0;
 }
+
+// Starting the run again (R or RESTART RUN) drops the chain: nothing
+// paid, and a jump you were in the middle of doesn't count as landed
+// (or R just before a crash would save the chain)
+onRestartRun(() => {
+    if (lines.length) end(false);
+    airTime = 0;
+    wasAir = false;
+});
 
 function draw() {
     const el = ensurePanel();

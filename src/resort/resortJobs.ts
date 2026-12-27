@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { player } from '../player';
-import { isMenuOpen, openJobs } from '../menu';
+import { isMenuOpen, openJobs, closeJobs } from '../menu';
 import { showTrick } from '../hud';
 import { career, earn, levelOf } from '../career';
 import { registerJobs, type JobOffer } from '../jobs';
@@ -183,7 +183,10 @@ export class ResortJobs {
             quit: () => this.end('JOB GIVEN UP')
         });
         window.addEventListener('keydown', event => {
-            if (event.key.toLowerCase() === 'j' && !event.repeat && !isMenuOpen()) this.open = true;
+            if (event.key.toLowerCase() === 'j' && !event.repeat) {
+                // (J opens the job board, and J again closes it)
+                if (!closeJobs() && !isMenuOpen()) this.open = true;
+            }
             if (event.key === 'Enter' && !event.repeat && !isMenuOpen()) this.enter = true;
         });
         this.akja = new Akja(ground, handPoint);

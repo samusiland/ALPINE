@@ -8,7 +8,12 @@ import { avalancheHtml } from './avalanche';
 // on rental gear; better gear really does ski better:
 //
 //   SKIS    glide (less snow friction), grip (how fast you can turn) and
-//           how much speed a clean carved turn gives you
+//           how much speed a clean carved turn gives you; and each kind
+//           is good at its own thing: powder skis float in deep snow,
+//           park skis spin faster and forgive a landing, touring skis
+//           walk uphill quicker on skins. You keep every pair you get,
+//           in your ski room (skiRoom.ts), each in your own design
+//           (skiDesign.ts)
 //   BOOTS   stiffer boots: the skis answer quicker (turning, carving)
 //   SUIT    a tight race suit: less air resistance, above all in a tuck
 //   POLES   lighter poles: a stronger push out of the start and on flats
@@ -27,6 +32,25 @@ export interface Effects {
     uprightDrag: number;    // air resistance standing up
     push: number;           // pushing with the poles
     powder: number;         // how much deep snow holds you back (your POWDER rating)
+    air: number;            // how fast you spin and flip in the air
+    landing: number;        // how far off a landing can be before it's sketchy or a crash
+    climb: number;          // walking uphill on climbing skins
+}
+
+// A pair of skis: its size and the design it comes in from the factory
+export interface SkiSpec {
+    kind: string;           // what sort of ski it is
+    length: number;         // m
+    waist: number;          // mm, under the boot
+    base: string;           // the top sheet's colour
+    accent: string;         // the pattern's colour
+    pattern: string;        // see skiDesign.ts PATTERNS
+}
+
+// Skis you can't buy: you're given them for something you've done
+export interface Unlock {
+    short: string;          // on the shop and the ski room's list
+    test: () => boolean;
 }
 
 export interface Item {
@@ -38,19 +62,41 @@ export interface Item {
     price: number;          // CHF (0: the rental gear you start with)
     level: number;          // career level needed to buy it (sponsors' gear)
     effects: Partial<Effects>;
-    skiColor?: string;      // the skis' top sheet
+    ski?: SkiSpec;          // (skis only)
+    unlock?: Unlock;
 }
+
+const racesWon = () => Object.values(career.races).filter(r => r.place === 1).length;
 
 export interface Wax { id: string; name: string; description: string; price: number; friction: number; km: number }
 
 // (the makers are invented)
 export const ITEMS: Item[] = [
     // ---- skis ----
-    { id: 'skis-rental', slot: 'skis', name: 'Rental skis', maker: 'Ski hire', description: 'Soft, forgiving, a bit slow. They do the job.', price: 0, level: 1, effects: {} },
-    { id: 'skis-allround', slot: 'skis', name: 'Allround 80', maker: 'Weisshorn', description: 'All-mountain skis: a better base and steel edges that hold on hard snow.', price: 450, level: 1, effects: { friction: 0.96, turn: 1.04, carve: 1.1 }, skiColor: '#2f6fe8' },
-    { id: 'skis-carve', slot: 'skis', name: 'Carve Pro 72', maker: 'Weisshorn', description: 'A narrow piste carver with a deep sidecut: tight, fast turns that give you speed.', price: 1200, level: 2, effects: { friction: 0.94, turn: 1.12, carve: 1.35 }, skiColor: '#e0352a' },
-    { id: 'skis-gs', slot: 'skis', name: 'GS Race 188', maker: 'Hörnli Racing', description: 'Long-radius race skis for giant slalom: stable at speed, sintered race base.', price: 2800, level: 4, effects: { friction: 0.9, turn: 1.08, carve: 1.5 }, skiColor: '#f2b814' },
-    { id: 'skis-speed', slot: 'skis', name: 'Speed 215', maker: 'Hörnli Racing', description: 'Downhill skis: very long, very fast, very hard to turn. For Super-G and downhill.', price: 4800, level: 6, effects: { friction: 0.85, turn: 0.95, carve: 1.15, tuckDrag: 0.97 }, skiColor: '#151515' },
+    { id: 'skis-rental', slot: 'skis', name: 'Rental skis', maker: 'Ski hire', description: 'Soft, forgiving, a bit slow. They do the job.', price: 0, level: 1, effects: {},
+        ski: { kind: 'Rental', length: 1.6, waist: 76, base: '#c9ced6', accent: '#d43a2a', pattern: 'tip' } },
+    { id: 'skis-allround', slot: 'skis', name: 'Allround 80', maker: 'Weisshorn', description: 'All-mountain skis: a better base and steel edges that hold on hard snow.', price: 450, level: 1, effects: { friction: 0.96, turn: 1.04, carve: 1.1 },
+        ski: { kind: 'All-mountain', length: 1.7, waist: 80, base: '#2f6fe8', accent: '#f2f2f2', pattern: 'stripe' } },
+    { id: 'skis-carve', slot: 'skis', name: 'Carve Pro 72', maker: 'Weisshorn', description: 'A narrow piste carver with a deep sidecut: tight, fast turns that give you speed.', price: 1200, level: 2, effects: { friction: 0.94, turn: 1.12, carve: 1.35 },
+        ski: { kind: 'Piste carver', length: 1.65, waist: 72, base: '#e0352a', accent: '#141414', pattern: 'chevron' } },
+    { id: 'skis-freeride', slot: 'skis', name: 'Freeride 108', maker: 'Weisshorn', description: 'Fat freeride skis with a rockered tip: they float on top of deep snow, but feel lazy and slow on a hard piste.', price: 1300, level: 2, effects: { powder: 0.55, friction: 0.97, turn: 0.95, carve: 0.92 },
+        ski: { kind: 'Powder', length: 1.84, waist: 108, base: '#1f8a7a', accent: '#f2c014', pattern: 'tip' } },
+    { id: 'skis-twin', slot: 'skis', name: 'Park Twin 90', maker: 'Furi', description: 'Soft twin-tips for the park: you spin faster, land switch, and get away with a sketchy landing. Not made for carving.', price: 950, level: 2, effects: { air: 1.2, landing: 1.3, friction: 0.98, carve: 0.92 },
+        ski: { kind: 'Park', length: 1.75, waist: 90, base: '#8a2fb8', accent: '#2fbf6a', pattern: 'chevron' } },
+    { id: 'skis-tour', slot: 'skis', name: 'Tour 86', maker: 'Riffel', description: 'Light touring skis: on climbing skins you walk uphill a third faster, and they still ski well off the piste.', price: 1100, level: 2, effects: { climb: 1.35, powder: 0.85, friction: 0.98, turn: 1.02 },
+        ski: { kind: 'Touring', length: 1.72, waist: 86, base: '#f07c1e', accent: '#141414', pattern: 'stripe' } },
+    { id: 'skis-sl', slot: 'skis', name: 'Slalom SL 165', maker: 'Hörnli Racing', description: 'World Cup slalom skis, a 13 m radius: quick as anything from gate to gate, nervous when it runs fast.', price: 2200, level: 3, effects: { friction: 0.92, turn: 1.24, carve: 1.38 },
+        ski: { kind: 'Slalom race', length: 1.65, waist: 66, base: '#f2f2f2', accent: '#d91f0f', pattern: 'split' } },
+    { id: 'skis-gs', slot: 'skis', name: 'GS Race 188', maker: 'Hörnli Racing', description: 'Long-radius race skis for giant slalom: stable at speed, sintered race base.', price: 2800, level: 4, effects: { friction: 0.9, turn: 1.08, carve: 1.5 },
+        ski: { kind: 'Giant slalom race', length: 1.88, waist: 68, base: '#f2b814', accent: '#141414', pattern: 'twin' } },
+    { id: 'skis-speed', slot: 'skis', name: 'Speed 215', maker: 'Hörnli Racing', description: 'Downhill skis: very long, very fast, very hard to turn. For Super-G and downhill.', price: 4800, level: 6, effects: { friction: 0.85, turn: 0.95, carve: 1.15, tuckDrag: 0.97 },
+        ski: { kind: 'Downhill race', length: 2.15, waist: 66, base: '#151515', accent: '#f2b814', pattern: 'fade' } },
+    { id: 'skis-champion', slot: 'skis', name: 'Champion GS', maker: 'Hörnli Racing', description: 'Gold-edition giant slalom skis, made only for skiers who win five races at Zermatt. The best race skis there are.', price: 0, level: 1, effects: { friction: 0.88, turn: 1.1, carve: 1.55 },
+        ski: { kind: 'Trophy', length: 1.88, waist: 68, base: '#c9a227', accent: '#141414', pattern: 'fade' },
+        unlock: { short: 'WIN 5 RACES', test: () => racesWon() >= 5 } },
+    { id: 'skis-hickory', slot: 'skis', name: 'Hickory 1935', maker: 'Zermatt guides', description: 'Solid hickory skis like Zermatt\'s first ski teachers had, steel edges screwed on: the mountain guides\' present for climbing the Matterhorn. Slow, but what a feeling.', price: 0, level: 1, effects: { friction: 1.05, turn: 0.9, carve: 0.85 },
+        ski: { kind: 'Vintage', length: 2.0, waist: 75, base: '#9a6434', accent: '#3a2416', pattern: 'wood' },
+        unlock: { short: 'CLIMB THE MATTERHORN', test: () => (career.matterhorn ?? 0) >= 1 } },
     // ---- boots ----
     { id: 'boots-rental', slot: 'boots', name: 'Rental boots', maker: 'Ski hire', description: 'Soft and roomy. Comfortable, but the skis answer late.', price: 0, level: 1, effects: {} },
     { id: 'boots-sport', slot: 'boots', name: 'Sport 100', maker: 'Monte Rosa', description: 'Your own fitted boots: a firmer flex, a quicker edge.', price: 300, level: 1, effects: { turn: 1.05, carve: 1.05 } },
@@ -79,9 +125,11 @@ export const SLOTS: { slot: Slot; label: string }[] = [
 
 // ---------- WHAT YOU OWN AND WEAR ----------
 
-function owns(id: string): boolean {
+export function owns(id: string): boolean {
     const item = ITEMS.find(i => i.id === id);
-    return !!item && (item.price === 0 || career.owned.equipment.includes(id));
+    if (!item) return false;
+    if (item.unlock) return item.unlock.test();
+    return item.price === 0 || career.owned.equipment.includes(id);
 }
 
 export function equippedItem(slot: Slot): Item {
@@ -90,10 +138,10 @@ export function equippedItem(slot: Slot): Item {
 }
 
 // The multipliers the physics uses (worked out again when gear changes)
-export const gear: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1 };
+export const gear: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1, air: 1, landing: 1, climb: 1 };
 
 export function refreshGear() {
-    const total: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1 };
+    const total: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1, air: 1, landing: 1, climb: 1 };
     for (const { slot } of SLOTS) {
         const effects = equippedItem(slot).effects;
         for (const key of Object.keys(effects) as (keyof Effects)[]) total[key] *= effects[key]!;
@@ -118,6 +166,7 @@ export function buyItem(id: string): ShopResult {
     const item = ITEMS.find(i => i.id === id);
     if (!item) return { ok: false, message: 'Not sold here.' };
     if (owns(id)) return { ok: false, message: 'You already own it.' };
+    if (item.unlock) return { ok: false, message: `Not for sale: ${item.unlock.short.toLowerCase()} to get them.` };
     if (levelOf(career.reputation).level < item.level) return { ok: false, message: `Reach level ${item.level} first.` };
     if (!spend(item.price)) return { ok: false, message: `Not enough money: it costs ${formatChf(item.price)}.` };
     career.owned.equipment.push(id);
@@ -131,6 +180,29 @@ export function equipItem(id: string) {
     career.equipped[item.slot] = id;
     refreshGear();
     saveCareer();
+    if (item.slot === 'skis') for (const listener of skiListeners) listener();
+}
+
+// The skis you're on changed (or their design): skiDesign.ts paints them
+const skiListeners: (() => void)[] = [];
+export function onSkisChanged(listener: () => void) {
+    skiListeners.push(listener);
+}
+
+// ---------- CHANGING SKIS ----------
+// From the ski room, anywhere, as long as you've stopped (not in a race,
+// in the air or on a lift: resortGame.ts says when not)
+let swapProblem: () => string | null = () => null;
+export function setSkiSwapCheck(check: () => string | null) {
+    swapProblem = check;
+}
+export function skiSwapProblem(): string | null {
+    return swapProblem();
+}
+
+// Every pair of skis, in the order the ski room's rack holds them
+export function allSkis(): Item[] {
+    return ITEMS.filter(i => i.slot === 'skis');
 }
 
 export function buyWax(id: string): ShopResult {
@@ -157,8 +229,13 @@ function effectLabels(effects: Partial<Effects>): string[] {
     if (effects.tuckDrag) labels.push(`TUCK AERO ${percent(effects.tuckDrag, 'lower')}`);
     if (effects.uprightDrag) labels.push(`AERO ${percent(effects.uprightDrag, 'lower')}`);
     if (effects.push) labels.push(`PUSH ${percent(effects.push, 'higher')}`);
+    if (effects.powder) labels.push(`POWDER ${percent(effects.powder, 'lower')}`);
+    if (effects.air) labels.push(`SPINS ${percent(effects.air, 'higher')}`);
+    if (effects.landing) labels.push(`LANDINGS ${percent(effects.landing, 'higher')}`);
+    if (effects.climb) labels.push(`UPHILL ${percent(effects.climb, 'higher')}`);
     return labels;
 }
+export { effectLabels };
 
 function escape(text: string): string {
     return text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -171,11 +248,13 @@ export function shopPageHtml(shopName: string, message = ''): string {
         const worn = equippedItem(slot).id;
         const rows = ITEMS.filter(i => i.slot === slot).map(item => {
             const have = owns(item.id);
-            const locked = !have && level < item.level;
+            const locked = !have && (level < item.level || !!item.unlock);
             const button = item.id === worn
                 ? '<span class="shop-worn">WEARING</span>'
                 : have
                     ? `<button class="shop-button" data-action="equip" data-item="${item.id}">WEAR</button>`
+                    : item.unlock
+                        ? `<span class="shop-locked">${item.unlock.short}</span>`
                     : locked
                         ? `<span class="shop-locked">LEVEL ${item.level}</span>`
                         : `<button class="shop-button buy${career.chf < item.price ? ' poor' : ''}" data-action="buy" data-item="${item.id}">${formatChf(item.price)}</button>`;

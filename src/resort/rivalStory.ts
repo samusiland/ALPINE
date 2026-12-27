@@ -1,5 +1,6 @@
 import { bannerShowing } from '../hud';
 import { career, levelOf, saveCareer, registerRivals } from '../career';
+import { firstSteps } from '../firstSteps';
 
 // --------------------------------------------------
 // YOUR RIVALS
@@ -157,7 +158,8 @@ export function updateStory(dt: number, racing: boolean) {
     const story = save();
     const level = levelOf(career.reputation).level;
     const r = rivalOfLevel(level);
-    if (r && !story.met.includes(r.id) && !racing) {
+    // (not in your first minutes on skis: firstSteps.ts)
+    if (r && !story.met.includes(r.id) && !racing && firstSteps() >= 1) {
         story.met.push(r.id);
         saveCareer();
         say(r, r.intro, 'NEW RIVAL');

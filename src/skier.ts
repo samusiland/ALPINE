@@ -15,6 +15,7 @@ import {
     helmetMaterial,
     goggleMaterial,
     skiMaterial,
+    carriedSkiMaterial,
     gloveMaterial,
     poleMaterial,
     detailMaterial,
@@ -137,6 +138,12 @@ const arms: Arm[] = [];
 // ---------- SKI ----------
 // A real ski shape: wide at the tip and tail, narrow under the boot
 // ("sidecut"), the tip curving up ("rocker"), a dark base and steel edges.
+// The top sheet is white here: its design (colours, pattern, name) is a
+// picture printed on it (skiDesign.ts), laid flat from tail to tip.
+// This one is 1.70 m long and 75 mm under the boot; each pair is this
+// shape stretched to its own length and width (setSkiShape below).
+export const SKI_MODEL_LENGTH = 1.705;
+export const SKI_MODEL_WAIST = 75;
 
 export function buildSki(builder: MeshBuilder) {
     //   z (forward), half-width, half-thickness, height of the base above the snow
@@ -158,15 +165,12 @@ export function buildSki(builder: MeshBuilder) {
     builder.addLoft(
         profile.map(([z, w, d, base]) => ({ z, y: base + d, w, d })),
         {
-            axis: 'z', sides: 24, steps: 3, power: 0.18,
-            color: (along, angle): RGB => {
+            axis: 'z', sides: 24, steps: 3, power: 0.18, flatUv: true,
+            color: (_along, angle): RGB => {
                 const up = Math.sin(angle);
-                const across = Math.abs(Math.cos(angle));
                 if (up < -0.35) return [28, 28, 32];          // base
                 if (up < 0.35) return [70, 72, 76];           // steel edge and sidewall
-                if (across < 0.22) return [150, 150, 150];    // darker centre stripe
-                if (along > 0.86) return [45, 45, 48];        // dark tip
-                return [255, 255, 255];                       // top sheet (ski colour)
+                return [255, 255, 255];                       // top sheet (its design)
             }
         }
     );
@@ -1339,7 +1343,7 @@ function buildCarriedSkis(): pc.Entity {
     holder.setLocalPosition(-SHOULDER_WIDTH - 0.03, SHOULDER_HEIGHT + 0.08, -0.05);
     holder.setLocalEulerAngles(24, 0, -8);
     spine.addChild(holder);
-    shape(holder, 'Carried Ski Planks', skiMaterial, b => {
+    shape(holder, 'Carried Ski Planks', carriedSkiMaterial, b => {
         for (const side of [-1, 1]) {
             b.addRoundedBox([side * 0.055, 0, 0], [0.095, 0.018, 1.62], 0.3);
             // the tips curl up (here: away from the shoulder)
@@ -1353,7 +1357,20 @@ function buildCarriedSkis(): pc.Entity {
         for (const side of [-1, 1]) b.addBeam([side * 0.03, -0.03, 0.55], [side * 0.03, -0.03, -0.62], 0.008);
     });
     holder.enabled = false;
+    holder.findByName('Carried Ski Planks')?.setLocalScale(Math.min(1.4, skiWaist / SKI_MODEL_WAIST), 1, skiLength / SKI_MODEL_LENGTH);
     return holder;
+}
+
+// ---------- EACH PAIR ITS OWN SIZE ----------
+// Downhill skis are 2.15 m long and narrow, powder skis short and fat:
+// the skis on your feet (and on your shoulder) take the pair's size
+let skiLength = SKI_MODEL_LENGTH, skiWaist = SKI_MODEL_WAIST;
+export function setSkiShape(length: number, waist: number) {
+    skiLength = length;
+    skiWaist = waist;
+    // (looked up afresh: this can run before the skier is built)
+    for (const part of skier.find(node => node.name === 'Ski') as pc.Entity[]) part.setLocalScale(waist / SKI_MODEL_WAIST, 1, length / SKI_MODEL_LENGTH);
+    carried?.findByName('Carried Ski Planks')?.setLocalScale(Math.min(1.4, waist / SKI_MODEL_WAIST), 1, length / SKI_MODEL_LENGTH);
 }
 
 // ---------- SPEED FLYING ----------

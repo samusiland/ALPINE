@@ -9,6 +9,7 @@ import { updateYardSale } from './yardSale';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { updateSkillChain } from './skillChain';
+import { updateFirstSteps } from './firstSteps';
 import { updateDaily } from './dailyChallenges';
 import { offPisteAmount } from './world/heightfield';
 import { rideName } from './hud';
@@ -16,12 +17,13 @@ import { pisteAt, noSnowAt } from './world/ground';
 import { snowHere } from './snowConditions';
 import type { World } from './worldModule';
 import { createSkier, updateSkierModel, updateSkierPosition, skier } from './skier';
-import { player, updatePlayer, resetPlayer, type PlayerFrame } from './player';
+import { player, updatePlayer, resetPlayer, restartRun, type PlayerFrame } from './player';
 import { readInput } from './input';
 import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
 import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
 import { initCamera, updateCamera, snapCamera } from './camera';
 import { initMenu, isMenuOpen, openHub } from './menu';
+import { applyEquippedSkis } from './skiDesign';
 import { updateAudio, audioLevels } from './audio';
 import { isPhotoMode, updatePhotoMode } from './photoMode';
 import { isReplay, onReplayRefused, recordReplay, updateReplay } from './replay';
@@ -60,11 +62,12 @@ resetPlayer();       // stand at the start of the loaded world
 createSnowSpray();
 createSkiTracks();
 createSkier();
+applyEquippedSkis();     // (your skis: their size and design, skiDesign.ts)
 initCamera();
 
 // Pause menu (ESC). Its RESTART button starts a fresh run.
 initMenu(() => {
-    resetPlayer();
+    restartRun();
     resetSkiTracks();
     snapCamera();
 });
@@ -199,6 +202,7 @@ app.on('update', (dt: number) => {
         skiing: onSnow && !onRide,
         speed: player.speed,
         piste: onSnow && piste ? piste.name : '',
+        pisteKey: onSnow && piste ? (piste.key ?? piste.name) : '',
         lift: onRide ? rideName() : ''
     });
     // Skill chains: speed, carves, air, near misses, powder (and tricks)
@@ -207,6 +211,12 @@ app.on('update', (dt: number) => {
         onPiste: !!piste,
         offPiste: piste ? 0 : offPisteAmount(player.x, player.z)
     });
+    // New to skiing: a word when you leave the piste or go fast (firstSteps.ts)
+    updateFirstSteps(dt, {
+        skiing: !onRide && !player.onFoot && !player.indoors && !player.sledding && !player.airborne && player.crashTimer <= 0,
+        onPiste: !!piste,
+        kmh: player.speed * 3.6
+    }, text => showTrick(text, 4));
     updateDaily(dt);
     safely('the replay', () => recordReplay(dt));
     showAltitude(player.y + world.altitudeOffset, dt);

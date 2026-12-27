@@ -19,6 +19,10 @@ import type { Difficulty } from './maps';
 export interface PisteInfo {
     name: string;
     difficulty: Difficulty;
+    // What the career remembers it by, once discovered: leave out to use
+    // the name (a piste with no name or number gets its map id, as many
+    // share a label like "Blue piste")
+    key?: string;
 }
 
 // A park rail/box, placed in the world (classic world only)

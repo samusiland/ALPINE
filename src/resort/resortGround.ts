@@ -148,7 +148,8 @@ export class ResortGround {
             if (piste.points.length < (piste.area ? 3 : 2)) continue;
             const info: PisteInfo = {
                 name: pisteLabel(piste),
-                difficulty: DIFFICULTY_TO_COLOUR[piste.difficulty]
+                difficulty: DIFFICULTY_TO_COLOUR[piste.difficulty],
+                key: piste.name || piste.ref ? undefined : `#${piste.id}`
             };
             const along = [0];
             for (let i = 1; i < piste.points.length; i++) {
@@ -1297,10 +1298,15 @@ export class ResortGround {
     // Your home (a property you bought): where the game starts, and where
     // "restart run" brings you back to (null: the resort's start)
     home: (() => { x: number; z: number; heading: number; onFoot?: boolean } | null) | null = null;
+    // Still new to skiing (firstSteps.ts)? Then a gentle first run, where
+    // the resort has one (BEGINNER_SPOTS)
+    beginner: (() => boolean) | null = null;
 
     startPoint(): { x: number; z: number; heading: number; onFoot?: boolean } {
         const home = this.home?.();
         if (home) return home;
+        const easy = BEGINNER_SPOTS[this.resort.slug];
+        if (easy && this.beginner?.()) return this.skiSpotNear(easy[0], easy[1]);
         const chosen = START_SPOTS[this.resort.slug];
         if (chosen) return this.skiSpotNear(chosen[0], chosen[1]);
         const lifts = this.resort.lifts.filter(l => !l.underground && l.type !== 'goods' && l.points.length > 1);
@@ -1482,12 +1488,17 @@ export function smoothStep(t: number): number {
     return t * t * (3 - 2 * t);
 }
 
-// "Stafelalp 52", "Kelle", "Piste 7"...
+// "Stafelalp 52", "Kelle", "Piste 7"... and with neither a name nor a
+// number on the map, what it is: "Blue piste", "Ski route"
+const UNNAMED: Record<Difficulty, string> = {
+    green: 'Green piste', blue: 'Blue piste', red: 'Red piste', black: 'Black piste',
+    park: 'Park run', route: 'Ski route', sled: 'Sled run'
+};
 function pisteLabel(piste: Piste): string {
     if (piste.name && piste.ref && !piste.name.includes(piste.ref)) return `${piste.name} ${piste.ref}`;
     if (piste.name) return piste.name;
     if (piste.ref) return `Piste ${piste.ref}`;
-    return piste.groomed ? 'Piste' : 'Ski route';
+    return piste.groomed ? UNNAMED[DIFFICULTY_TO_COLOUR[piste.difficulty]] : 'Ski route';
 }
 
 // Hand-picked places to begin, per resort (else: the top of a big lift).
@@ -1495,6 +1506,14 @@ function pisteLabel(piste: Piste): string {
 // towards Riffelberg with the Matterhorn straight ahead.
 const START_SPOTS: Record<string, Point> = {
     zermatt: [4653, -2177]
+};
+// ...and for someone new to it, somewhere gentle. Zermatt: Easy Run 6 at
+// Sunnegga (2,288 m), the resort's real beginners' run: wide, about 12 %
+// on average and 24 % at its steepest (the Gornergrat's 36 starts at
+// about 18 % and 29 %), with meadows rather than rocks beside it. 80 m
+// below the funicular, clear of its station.
+const BEGINNER_SPOTS: Record<string, Point> = {
+    zermatt: [3667, -5890]
 };
 
 // Metres of space wanted between you and any building when placed somewhere

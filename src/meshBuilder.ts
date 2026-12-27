@@ -318,7 +318,11 @@ export class MeshBuilder {
     addLoft(
         keys: LoftRing[],
         options: { axis?: 'y' | 'z'; sides?: number; steps?: number; power?: number; color?: (along: number, angle: number) => RGB;
-            open?: 'start' | 'end' | 'both' } = {}
+            open?: 'start' | 'end' | 'both';
+            // (texture laid flat, a picture printed on top as on a ski: across
+            // it from side to side, and down it from the last ring (the top of
+            // the picture) to the first)
+            flatUv?: boolean } = {}
     ) {
         const axis = options.axis ?? 'y';
         const sides = options.sides ?? 16;
@@ -368,7 +372,9 @@ export class MeshBuilder {
         }, {
             wrap: true,
             color: options.color ? (r, c) => options.color!(r / (rings.length - 1), (c / sides) * Math.PI * 2) : undefined,
-            uv: (r, c) => [(c / sides) * Math.PI * (rings[r].w + rings[r].d + 0.02), along[r]]
+            uv: options.flatUv
+                ? (r, c) => [0.5 - 0.5 * shape((c / sides) * Math.PI * 2)[0], 1 - along[r] / along[along.length - 1]]
+                : (r, c) => [(c / sides) * Math.PI * (rings[r].w + rings[r].d + 0.02), along[r]]
         });
     }
 

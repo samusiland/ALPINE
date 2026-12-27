@@ -2900,3 +2900,147 @@ body.podium-on #hud > *:not(.podium-card) { opacity: 0 !important; }
 .pad-dot { fill: #f5c542; }
 .pad-key { fill: #f5c542; font-size: 13px; font-weight: 900; letter-spacing: 1px; }
 .pad-what { fill: #fff; font-size: 12.5px; font-weight: 700; letter-spacing: 0.3px; }
+
+/* ---------- MY SKIS: the ski room's page (skiRoomPage.ts) ---------- */
+body.ski-room #hud {
+    opacity: 0;
+}
+.skis-button {
+    margin-top: 8px;
+}
+.skis-current {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+}
+.skis-current-chip,
+.skis-chip {
+    display: inline-block;
+    flex: none;
+    width: 46px;
+    height: 12px;
+    border-radius: 6px 3px 3px 6px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.skis-card {
+    margin: 18px 0 6px;
+    padding: 16px 18px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+}
+.skis-card-name {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+.skis-card-name small {
+    margin-left: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: rgba(255, 255, 255, 0.55);
+}
+.skis-card-kind {
+    margin: 4px 0 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: #f5bd35;
+}
+.skis-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+.skis-buttons > * {
+    flex: 1;
+    text-align: center;
+}
+.skis-design-label {
+    margin: 12px 0 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: rgba(255, 255, 255, 0.6);
+}
+.ski-swatches .swatch {
+    width: 26px;
+    height: 26px;
+}
+.skis-choices {
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.skis-choices button,
+.skis-choices button:first-child,
+.skis-choices button:last-child {
+    flex: 1 0 22%;
+    padding: 8px 4px;
+    font-size: 11px;
+    border-radius: 4px;
+}
+.skis-reset {
+    width: 100%;
+    margin-top: 14px;
+    font-size: 12px;
+}
+.skis-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    margin-bottom: 4px;
+    padding: 9px 12px;
+    font: inherit;
+    color: white;
+    text-align: left;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    cursor: pointer;
+}
+.skis-row:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+.skis-row.selected {
+    border-color: #f5bd35;
+    background: rgba(245, 189, 53, 0.1);
+}
+.skis-row.missing {
+    opacity: 0.55;
+}
+.skis-row.missing .skis-chip {
+    filter: grayscale(0.8);
+}
+.skis-row-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+}
+.skis-row-name {
+    font-size: 14px;
+    font-weight: 700;
+}
+.skis-row-kind {
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: rgba(255, 255, 255, 0.55);
+}
+.skis-state {
+    flex: none;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    color: rgba(255, 255, 255, 0.6);
+}
+.skis-state.on {
+    color: #4cd07d;
+}
+.skis-state.locked {
+    color: #f5bd35;
+}

@@ -5,7 +5,10 @@ import { openSpin } from './rewardSpins';
 import { career, careerPageHtml, hubPageHtml, signSponsor, formatChf, goToRace, levelOf, profile, profilePageHtml, resetCareer, setProfile, type Profile } from './career';
 import { passHtml } from './liftPass';
 import { flag } from './nations';
-import { buyItem, buyWax, equipItem, gearSummaryHtml, ITEMS, shopPageHtml } from './equipment';
+import { buyItem, buyWax, equipItem, equippedItem, gearSummaryHtml, ITEMS, shopPageHtml, skiSwapProblem } from './equipment';
+import { designOf, setDesign } from './skiDesign';
+import { skisPageHtml } from './skiRoomPage';
+import { openSkiRoom, closeSkiRoom, focusSki } from './skiRoom';
 import { buyProperty, goToProperty, makeHome, propertiesSummaryHtml, propertyPageHtml } from './properties';
 import { bookTaxi, taxiPageHtml } from './taxi';
 import { bookHeli, heliPageHtml, paintHeli } from './heli';
@@ -30,7 +33,6 @@ import {
     pantsMaterial,
     helmetMaterial,
     goggleMaterial,
-    skiMaterial,
     gloveMaterial,
     poleMaterial
 } from './materials';
@@ -69,11 +71,6 @@ const OUTFIT_OPTIONS: { key: keyof Outfit; label: string; colors: string[] }[] =
         colors: ['#0d598c', '#e08a12', '#8a2fb8', '#b8c0c8', '#1f8a4a', '#c21f5a']
     },
     {
-        key: 'skis',
-        label: 'Skis',
-        colors: ['#f2b814', '#d91f0f', '#f2f2f2', '#141414', '#1d4fbf', '#2fbf6a']
-    },
-    {
         key: 'gloves',
         label: 'Gloves',
         colors: ['#141414', '#f2f2f2', '#d91f0f', '#1d4fbf', '#f2c014', '#6b4a2f']
@@ -85,12 +82,12 @@ const OUTFIT_OPTIONS: { key: keyof Outfit; label: string; colors: string[] }[] =
     }
 ];
 
-const OUTFIT_MATERIALS: Record<keyof Outfit, pc.StandardMaterial> = {
+// (not the skis: each pair has its own design, in MY SKIS: skiDesign.ts)
+const OUTFIT_MATERIALS: Partial<Record<keyof Outfit, pc.StandardMaterial>> = {
     jacket: jacketMaterial,
     pants: pantsMaterial,
     helmet: helmetMaterial,
     goggles: goggleMaterial,
-    skis: skiMaterial,
     gloves: gloveMaterial,
     poles: poleMaterial
 };
@@ -200,6 +197,13 @@ export function openJobs() {
     showPage(menuElement, 'jobs');
 }
 
+// J again on the job board: it closes (as M closes the map)
+export function closeJobs(): boolean {
+    if (!menuElement || !menuOpen || menuPage !== 'jobs') return false;
+    setMenuOpen(menuElement, false);
+    return true;
+}
+
 // The heli-skiing page (H)
 export function openHeli() {
     if (!menuElement) return;
@@ -232,7 +236,7 @@ export function openShop(name: string) {
 
 function applyOutfit() {
     for (const key of Object.keys(OUTFIT_MATERIALS) as (keyof Outfit)[]) {
-        const material = OUTFIT_MATERIALS[key];
+        const material = OUTFIT_MATERIALS[key]!;
         material.diffuse = new pc.Color().fromString(settings.outfit[key]);
         material.update();
     }
@@ -290,6 +294,10 @@ function buildMenu(): HTMLDivElement {
             <button class="outfit-button" data-action="colours">
                 <span class="outfit-preview"></span>
                 <span class="outfit-edit">OUTFIT COLOURS &rsaquo;</span>
+            </button>
+            <button class="outfit-button skis-button" data-action="skis">
+                <span class="skis-current"></span>
+                <span class="outfit-edit">MY SKIS &rsaquo;</span>
             </button>
 
             <div class="menu-tabs" data-tabs="main">
@@ -507,6 +515,14 @@ function buildMenu(): HTMLDivElement {
             <div class="menu-footer">ESC &nbsp; BACK</div>
           </div>
 
+          <div class="menu-page" data-page="skis">
+            <button class="back-button" data-action="back">&lsaquo; BACK</button>
+            <div class="menu-title">MY SKIS<span>.</span></div>
+            <div class="menu-subtitle">YOUR SKI ROOM · PICK A PAIR · DESIGN IT</div>
+            <div class="skis-page"></div>
+            <div class="menu-footer">ESC &nbsp; BACK</div>
+          </div>
+
           <div class="menu-page" data-page="colours">
             <button class="back-button" data-action="back">&lsaquo; BACK</button>
             <div class="menu-title">OUTFIT<span>.</span></div>
@@ -569,7 +585,11 @@ function refreshMenu(menu: HTMLDivElement) {
         `<span class="outfit-dot" title="${option.label}" style="background:${settings.outfit[option.key]}"></span>`
     ).join('');
 
-    menu.querySelectorAll<HTMLDivElement>('.swatches').forEach(group => {
+    // (which skis you're on, beside MY SKIS)
+    const skis = equippedItem('skis');
+    menu.querySelector('.skis-current')!.innerHTML = `<span class="skis-current-chip" style="background:linear-gradient(90deg, ${designOf(skis.id).base} 65%, ${designOf(skis.id).accent} 65%)"></span>${skis.name.toUpperCase()}`;
+
+    menu.querySelectorAll<HTMLDivElement>('.swatches[data-outfit]').forEach(group => {
         const key = group.dataset.outfit as keyof Outfit;
         group.querySelectorAll<HTMLButtonElement>('.swatch').forEach(swatch => {
             swatch.classList.toggle('selected', swatch.dataset.color === settings.outfit[key]);
@@ -618,7 +638,12 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-type Page = 'hub' | 'main' | 'colours' | 'profile' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant';
+type Page = 'hub' | 'main' | 'colours' | 'profile' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant' | 'skis';
+
+// MY SKIS: the pair you're looking at in the ski room, and whether its
+// design is open
+let skiPick = '';
+let skiDesigning = false;
 let menuPage: Page = 'main';
 export function currentMenuPage(): string {
     return menuPage;
@@ -638,6 +663,11 @@ function showPage(menu: HTMLDivElement, page: Page, message = '') {
     if (page === 'taxi') menu.querySelector('.taxi-page')!.innerHTML = taxiPageHtml(message);
     if (page === 'heli') menu.querySelector('.heli-page')!.innerHTML = heliPageHtml(message);
     if (page === 'restaurant') menu.querySelector('.restaurant-page')!.innerHTML = restaurantPageHtml(message);
+    if (page === 'skis') {
+        skiPick ||= equippedItem('skis').id;
+        menu.querySelector('.skis-page')!.innerHTML = skisPageHtml(skiPick, skiDesigning, message);
+        openSkiRoom(skiPick);
+    } else closeSkiRoom();
     applyTabs(menu);
     menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
         element.classList.toggle('active', element.dataset.page === page);
@@ -689,6 +719,13 @@ export function initMenu(onRestart: () => void) {
         return true;
     });
 
+    // (MY SKIS: pointing at a pair in the list shows it in the rack)
+    menu.addEventListener('mouseover', event => {
+        if (menuPage !== 'skis') return;
+        const row = (event.target as HTMLElement).closest<HTMLElement>('[data-action="ski-pick"]');
+        focusSki(row?.dataset.item ?? skiPick);
+    });
+
     // Buttons and swatches (one click handler for the whole menu)
     menu.addEventListener('click', event => {
         const target = event.target as HTMLElement;
@@ -705,6 +742,39 @@ export function initMenu(onRestart: () => void) {
             if (panel.scrollTop > bar.offsetTop) panel.scrollTop = bar.offsetTop - 8;
         }
         if (action === 'colours') showPage(menu, 'colours');
+        if (action === 'skis') {
+            skiPick = equippedItem('skis').id;
+            skiDesigning = false;
+            showPage(menu, 'skis');
+        }
+        if (action === 'ski-pick') {
+            const id = target.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
+            if (id !== skiPick) skiDesigning = false;
+            skiPick = id;
+            showPage(menu, 'skis');
+        }
+        if (action === 'ski-equip') {
+            const problem = skiSwapProblem();
+            if (!problem) equipItem(skiPick);
+            const name = ITEMS.find(i => i.id === skiPick)?.name ?? '';
+            showPage(menu, 'skis', problem ?? `You're on the ${name} now.`);
+            refreshMenu(menu);
+        }
+        if (action === 'ski-design') {
+            skiDesigning = !skiDesigning;
+            showPage(menu, 'skis');
+        }
+        if (action === 'ski-colour' || action === 'ski-pattern' || action === 'ski-text') {
+            const part = action === 'ski-pattern' ? 'pattern' : action === 'ski-text' ? 'text' : (target.dataset.part as 'base' | 'accent');
+            setDesign(skiPick, part, (action === 'ski-colour' ? target.dataset.color : target.closest<HTMLElement>('[data-value]')?.dataset.value) ?? '');
+            showPage(menu, 'skis');
+            refreshMenu(menu);
+        }
+        if (action === 'ski-reset') {
+            setDesign(skiPick, 'reset');
+            showPage(menu, 'skis');
+            refreshMenu(menu);
+        }
         if (action === 'career') showPage(menu, 'career');
         if (action === 'profile') showPage(menu, 'profile');
         if (action === 'new-career' && window.confirm('Start a new career? Your money, level and discoveries will be lost.')) {
@@ -731,12 +801,7 @@ export function initMenu(onRestart: () => void) {
             if (action === 'buy') message = buyItem(itemId).message;
             if (action === 'wax') message = buyWax(itemId).message;
             if (action === 'equip') equipItem(itemId);
-            // (new skis come in their own colours)
-            const item = ITEMS.find(i => i.id === itemId);
-            if ((action === 'equip' || message.startsWith('Bought')) && item?.skiColor) {
-                settings.outfit.skis = item.skiColor;
-                settingsChanged(menu);
-            }
+            // (new skis come in their own design: skiDesign.ts paints them)
             showPage(menu, 'shop', message);
         }
         if (action === 'job-take') {
@@ -805,7 +870,7 @@ export function initMenu(onRestart: () => void) {
             setMenuOpen(menu, false);
         }
 
-        if (target.classList.contains('swatch')) {
+        if (target.classList.contains('swatch') && (target.parentElement as HTMLElement).dataset.outfit) {
             const key = (target.parentElement as HTMLElement).dataset.outfit as keyof Outfit;
             settings.outfit[key] = target.dataset.color!;
             settingsChanged(menu);
@@ -926,6 +991,17 @@ function showPadFocus(e: HTMLElement | null) {
     if (!e) return;
     e.classList.add('pad-focus');
     e.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // (in MY SKIS: the ski room's camera goes to the pair you're on)
+    if (e.dataset.action === 'ski-pick' && e.dataset.item) focusSki(e.dataset.item);
+    else if (menuPage === 'skis') focusSki(skiPick);
+}
+
+// A button like this one (same action, same item or colour) in a page drawn again
+function sameButton(menu: HTMLDivElement, old: HTMLElement): HTMLElement | null {
+    const d = old.dataset;
+    if (!d.action) return null;
+    return padTargets(menu).find(t => t.dataset.action === d.action && t.dataset.item === d.item && t.dataset.color === d.color
+        && t.dataset.value === d.value && t.dataset.part === d.part) ?? null;
 }
 
 function padNavigate(menu: HTMLDivElement, n: PadNav) {
@@ -943,7 +1019,8 @@ function padNavigate(menu: HTMLDivElement, n: PadNav) {
         if (focus instanceof HTMLInputElement) return;
         focus.click();
         // (the page may have changed under it)
-        requestAnimationFrame(() => { if (!focus.isConnected || !focus.offsetParent) showPadFocus(padTargets(menu)[0] ?? null); });
+        // (drawn again: the same button in the new page, if there is one)
+        requestAnimationFrame(() => { if (!focus.isConnected || !focus.offsetParent) showPadFocus(sameButton(menu, focus) ?? padTargets(menu)[0] ?? null); });
         return;
     }
     if (n === 'back') {

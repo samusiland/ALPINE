@@ -320,7 +320,7 @@ function walkStep(dt: number, input: PlayerInput) {
     const forward = (input.accelerate ? 1 : 0) - (input.brake ? 1 : 0);
     const skins = player.skinning;
     let target = skins
-        ? (forward > 0 ? (input.grab ? SKIN_PUSH : SKIN_SPEED) : forward < 0 ? -BACK_SPEED * 0.6 : 0)
+        ? (forward > 0 ? (input.grab ? SKIN_PUSH : SKIN_SPEED) * gear.climb : forward < 0 ? -BACK_SPEED * 0.6 : 0)
         : (forward > 0 ? (input.grab ? RUN_SPEED : WALK_SPEED) : forward < 0 ? -BACK_SPEED : 0);
     // wading through powder (not in the village: its lanes are trodden
     // down; on skis you stay on top of it, nearly)
@@ -403,6 +403,20 @@ export function placePlayer(x: number, z: number, heading: number, onFoot = fals
     player.z = z;
     player.y = surfaceHeight(x, z);
     player.heading = heading;
+}
+
+// You chose to start again (R, or RESTART RUN in the menu): told to those
+// that must not count what was going on (an unbanked skill chain is
+// dropped, not paid). Not when the run ends by itself past the finish.
+// (an event on the window, not a list here: the modules that listen load
+// before this one has finished loading)
+// (and the name written out in each: a constant wouldn't be ready either)
+export function onRestartRun(listener: () => void) {
+    window.addEventListener('alpine-restart-run', listener);
+}
+export function restartRun() {
+    window.dispatchEvent(new Event('alpine-restart-run'));
+    resetPlayer();
 }
 
 export function resetPlayer() {
@@ -1140,7 +1154,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             // open up to slow it, but never turn it back the other way.
             if (player.airTime <= dt) spin.reset();
             const windup = Math.min(1, player.airTime / SPIN_WINDUP);
-            const skill = airRotation();     // (your AIR rating: skierRating.ts)
+            const skill = airRotation() * gear.air;     // (your AIR rating: skierRating.ts; park skis spin faster)
             player.airRotation = spin.yaw.step(player.airRotation, steering, SPIN_RATE * windup * skill, player.airTime, dt);
             player.flipRotation = spin.flip.step(player.flipRotation, player.flipInput, FLIP_RATE * windup * skill, player.airTime, dt);
 
@@ -1267,7 +1281,8 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
 
     if (resetPressed || pastFinish) {
         if (!resetPressed) showTrick('END OF RUN');
-        resetPlayer();
+        if (resetPressed) restartRun();
+        else resetPlayer();
         frame.resetThisFrame = true;
     }
 

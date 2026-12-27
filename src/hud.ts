@@ -7,6 +7,7 @@
 import { padInUse, onPadChange } from './input';
 // (the keys named in messages become the controller's buttons)
 import './padText';
+import { firstSteps, newAtStep, type FirstSteps } from './firstSteps';
 
 const appElement = document.querySelector<HTMLDivElement>('#app');
 
@@ -297,6 +298,26 @@ const RIDE_NAMES: Record<RideKind, string> = {
 
 const controlsDisplay = document.querySelector<HTMLDivElement>('#controls')!;
 let rideKind: RideKind = 'lift';
+// A new player sees only what gets them going (firstSteps.ts), and the
+// rest as they ski more
+const FIRST_CONTROLS: Control[] = [
+    ['W / ↑', 'TUCK / PUSH'],
+    ['S / ↓', 'BRAKE'],
+    ['A D / ← →', 'TURN'],
+    ['ESC', 'MENU · ALL THE CONTROLS']
+];
+const GETTING_GOING: Control[] = [
+    ['W / ↑', 'TUCK / PUSH'],
+    ['S / ↓', 'BRAKE (+ TURN = HOCKEY STOP)'],
+    ['A D / ← →', 'TURN'],
+    ['SPACE', 'HOLD TO LOAD, RELEASE TO JUMP'],
+    ['E', 'GET ON A LIFT (AT ITS BOTTOM STATION)'],
+    ['M', 'PISTE MAP'],
+    ['R', 'RESTART RUN'],
+    ['ESC', 'MENU · ALL THE CONTROLS']
+];
+let shownStep: FirstSteps | -1 = -1;
+
 let rideTitle = '';
 let shownControls = '';
 
@@ -316,9 +337,16 @@ export function setRideControls(kind: RideKind, name = '') {
 // Every frame: skiing, flying under the wing, or carried by a ride?
 export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'climb' | 'tour' | 'sled') {
     const pad = padInUse();
-    const key = (mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode) + (pad ? ' pad' : '');
+    const step = firstSteps();
+    // (a step further: say what's new, and show the keys again; not when
+    // the game starts, where you are already wherever you are)
+    if (step !== shownStep) {
+        if (shownStep !== -1 && step > shownStep) showTrick(newAtStep(step), 6);
+        shownStep = step;
+    }
+    const key = (mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode) + (pad ? ' pad' : '') + ` ${step}`;
     if (key === shownControls) return;
-    const sameMode = shownControls.replace(' pad', '') === key.replace(' pad', '');
+    const sameMode = shownControls.replace(/ pad| \d$/g, '') === key.replace(/ pad| \d$/g, '') && shownControls.slice(-1) === key.slice(-1);
     shownControls = key;
     // (something new to do: the keys come back for a while)
     if (!sameMode) controlsShownFor = 0;
@@ -329,6 +357,8 @@ export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'c
         : mode === 'climb' ? CLIMB_CONTROLS
         : mode === 'tour' ? [...TOUR_CONTROLS, ...ALWAYS]
         : mode === 'sled' ? [...SLED_CONTROLS, ...ALWAYS]
+        : step === 0 ? FIRST_CONTROLS
+        : step === 1 ? GETTING_GOING
         : [...SKI_CONTROLS, ...ALWAYS];
     const title = mode === 'ride' ? `<div class="controls-title">${rideTitle || RIDE_NAMES[rideKind]}</div>`
         : mode === 'fly' ? '<div class="controls-title">SPEED FLYING</div>'

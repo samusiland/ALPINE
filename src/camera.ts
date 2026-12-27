@@ -49,11 +49,26 @@ export function setIndoorView(view: ((position: pc.Vec3, target: pc.Vec3) => boo
 // the skier. Called every frame (menuOpen says whether the menu is up);
 // fills in position and target and gives the field of view, or null
 // when it isn't showing.
+// (more than one: the career hub's tour, the ski room; each is asked every
+// frame, and the first that's showing gives the view)
 type SceneryView = (dt: number, menuOpen: boolean, position: pc.Vec3, target: pc.Vec3) => number | null;
-let menuScenery: SceneryView | null = null;
+const menuSceneries: SceneryView[] = [];
 let sceneryShowing = false;
-export function setMenuScenery(view: SceneryView | null) {
-    menuScenery = view;
+export function setMenuScenery(view: SceneryView) {
+    menuSceneries.push(view);
+}
+const sceneryPosition = new pc.Vec3(), sceneryTarget = new pc.Vec3();
+function askSceneries(dt: number, menuOpen: boolean): number | null {
+    let fov: number | null = null;
+    for (const view of menuSceneries) {
+        const asked = view(dt, menuOpen, sceneryPosition, sceneryTarget);
+        if (asked !== null && fov === null) {
+            fov = asked;
+            finalPosition.copy(sceneryPosition);
+            finalTarget.copy(sceneryTarget);
+        }
+    }
+    return fov;
 }
 
 let focusY = 0;                 // smoothed skier height
@@ -363,7 +378,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     if (indoorView && indoorView(chasePosition, chaseTarget)) mix = 0;
 
     // ---------- THE START SCREEN'S OWN VIEW ----------
-    const sceneryFov = menuScenery ? menuScenery(dt, menuOpen, finalPosition, finalTarget) : null;
+    const sceneryFov = askSceneries(dt, menuOpen);
     if (sceneryFov !== null) {
         sceneryShowing = true;
         cameraEntity.setPosition(finalPosition);
