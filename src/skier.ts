@@ -69,6 +69,10 @@ export const SLED_SEAT = 0.22;      // top of the seat above the snow
 const SLED_HIP_Y = SLED_SEAT + 0.1; // the hip joints above the seat
 const SLED_FOOT_Z = 0.74;           // the heels on the runners' curved fronts
 const SLED_FOOT_Y = 0.07;
+export const BUCKET_TOP = 0.36;     // ice fishing: sat on an upturned bucket (resort/iceFishing.ts)
+const FISH_HIP_Y = BUCKET_TOP + 0.1;
+const FISH_HIP_Z = -0.06;           // (the seat a little behind the feet' line)
+const FISH_FOOT_Z = 0.3;            // the boots out in front, flat on the ice
 
 // ---------- HELPERS ----------
 
@@ -489,6 +493,8 @@ let pushCycle = 0;
 let poleplantTimer = 0;
 let poleplantSide = 1;
 let lastSteering = 0;
+let reelTurn = 0;           // ice fishing: where the hand is round the reel's turn (0..1)
+const ROD_ANGLE = -58;     // ...the rod held out, its tip this far in front of straight down
 
 // ---------- TAKING THE SKIS OFF / PUTTING THEM ON ----------
 // Off: crouch, hands to the heel bindings, step out, pick the skis up,
@@ -624,6 +630,16 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         } else if (!player.airborne && tuckAmount > 0.3) {
             pose = { ankle: 30, thighBack: 72, spine: 72, armForward: -22, armOut: 8, elbow: 8, poleAngle: 0 };
         }
+    }
+
+    // Ice fishing: drilling the hole, bent over the auger's handle; then
+    // sat on the bucket, leaning towards the hole, the rod in the right
+    // hand (the legs and arms: updateSkierModel)
+    if (player.fishing) {
+        poleplantTimer = 0;
+        lastSteering = 0;
+        if (player.fishing === 'drill') return { ankle: 10, thighBack: 16, spine: 30, armForward: 52, armOut: 4, elbow: 46, poleAngle: 0 };
+        return { ankle: 12, thighBack: 92, spine: 26, armForward: 36, armOut: 8, elbow: 58, poleAngle: 0 };
     }
 
     // On a sled: sitting up, leaning back a little (more when braking),
@@ -1078,6 +1094,11 @@ export function updateSkierModel(
     // On a sled: sitting on the seat, legs out in front, the heels on
     // the runners' fronts; steering, the inside heel drags in the snow
     sledSteer = approach(sledSteer, player.sledding ? steering : 0, 6, dt);
+    if (player.fishing === 'sit') {
+        hipY = FISH_HIP_Y - bodyDrop;
+        hipZ = FISH_HIP_Z;
+        legs.forEach((_, i) => { footZ[i] = FISH_FOOT_Z; footLift[i] = 0; });
+    }
     if (player.sledding) {
         hipY = SLED_HIP_Y - bodyDrop;
         hipZ = 0;
@@ -1150,6 +1171,7 @@ export function updateSkierModel(
 
     // ---------- ARMS AND POLES ----------
     grabAmount = approach(grabAmount, player.grabbing ? 1 : 0, 14, dt);
+    reelTurn = (reelTurn + dt * 2.2 * player.fishReel) % 1;
 
     for (const arm of arms) {
         let armForward = current.armForward;
@@ -1256,6 +1278,22 @@ export function updateSkierModel(
             poleAngle = 0;
         }
 
+        // Ice fishing: drilling, both hands on the auger's handle; sat on
+        // the bucket, the right hand holds the rod out over the hole and
+        // the left turns the reel (in little circles, reeling in)
+        if (player.fishing === 'drill') {
+            armForward = 54; armOut = 2 - arm.side * 4; armSpread = 0; elbow = 44; poleAngle = 0;
+        } else if (player.fishing === 'sit') {
+            armSpread = 0;
+            if (arm.side < 0) {
+                armForward = 34; armOut = 6; elbow = 50; poleAngle = ROD_ANGLE;
+            } else {
+                const turn = reelTurn * Math.PI * 2;
+                const k = Math.min(1, player.fishReel * 3 + 0.25);
+                armForward = 40 + 8 * Math.sin(turn) * k; armOut = -6; elbow = 70 + 12 * Math.cos(turn) * k; poleAngle = 0;
+            }
+        }
+
         // Towing the akja: a hand on each handle, down by the hips and
         // a little behind, elbows nearly straight
         if (player.akja && !player.airborne) {
@@ -1294,10 +1332,25 @@ let onBack = false;            // skis strapped on the back (the wingsuit)
 function showGear() {
     skiParts ??= skier.find(node => SKI_PARTS.includes(node.name)) as pc.Entity[];
     poleParts ??= skier.find(node => POLE_PARTS.includes(node.name)) as pc.Entity[];
-    const skisOn = !inCabin && !walking && !onBack && !scattered;
+    const skisOn = !inCabin && !walking && !onBack && !scattered && !planted;
     for (const part of skiParts) part.enabled = skisOn;
     for (const part of poleParts) part.enabled = skisOn && !polesFlying;
-    if (carried) carried.enabled = (walking || onBack) && !inCabin && !scattered;
+    if (carried) carried.enabled = (walking || onBack) && !inCabin && !scattered && !planted;
+}
+
+// Ice fishing (resort/iceFishing.ts): skis and poles off, stuck upright
+// in the snow beside you (drawn there, not on you)
+let planted = false;
+export function plantGear(on: boolean) {
+    if (on === planted) return;
+    planted = on;
+    showGear();
+}
+
+// The joint the right pole hangs from (its tip down its -y): the ice rod
+// is held there instead
+export function rodJoint(): pc.Entity {
+    return arms.find(a => a.side < 0)!.pole;
 }
 
 // A yard sale (yardSale.ts): skis and poles torn off, lying on the slope

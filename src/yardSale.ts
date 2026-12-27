@@ -72,6 +72,13 @@ function meshes() {
     poleMesh.incRefCount();
 }
 
+// The loose ski and pole (shared: resort/iceFishing.ts sticks them
+// upright in the snow beside the hole)
+export function looseGear(): { ski: pc.Mesh; pole: pc.Mesh } {
+    meshes();
+    return { ski: skiMesh!, pole: poleMesh! };
+}
+
 function makeItem(name: string, mesh: pc.Mesh, material: pc.Material, side: number): Item {
     const entity = new pc.Entity(name);
     entity.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, material)], castShadows: true });

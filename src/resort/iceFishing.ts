@@ -1,6 +1,10 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { player } from '../player';
+import { rodJoint, plantGear, BUCKET_TOP } from '../skier';
+import { looseGear } from '../yardSale';
+import { skiMaterial, poleMaterial } from '../materials';
+import { MeshBuilder } from '../meshBuilder';
 import { showHint, showTrick } from '../hud';
 import { earn } from '../career';
 import { clockMinutes } from '../dayClock';
@@ -65,8 +69,10 @@ const IN_FROM_SHORE = 3;         // metres in from the shore, at least (the ice 
 const DRILL_TIME = 4;            // seconds to drill through
 const BITE_WINDOW = 1.6;         // seconds to strike when it bites
 const REEL_SPEED = 1.3;          // metres of line a second, reeling in
-const HOLE_AHEAD = 1.0;          // the hole, this far in front of you
-const ROD_LENGTH = 0.7;
+const HOLE_AHEAD = 0.95;         // the hole, this far in front of you (the rod's tip over it, sat on the bucket)
+const ROD_BELOW = 0.6;           // the rod: from the hand to the tip
+const ROD_ABOVE = 0.1;           // ...and the butt of the handle behind the hand
+const BUCKET_Z = -HOLE_AHEAD - 0.06;     // the bucket under you (skier.ts: FISH_HIP_Z)
 
 type Stage = 'off' | 'drill' | 'wait' | 'bite' | 'fight';
 
@@ -122,12 +128,16 @@ export class IceFishing {
     // what you see
     private readonly root = new pc.Entity('Ice fishing');
     private readonly auger = new pc.Entity('Ice auger');
-    private readonly rod = new pc.Entity('Ice rod');
+    private readonly rod = new pc.Entity('Ice rod');          // (held in the right hand: skier.ts rodJoint)
+    private readonly lineHolder = new pc.Entity('Fishing line');
     private readonly lineEntity: pc.Entity;
     private readonly hole: pc.Entity;
-    private readonly holeY = { value: 0 };
+    private readonly shavings: pc.Entity;
+    private readonly seated: pc.Entity[] = [];                 // the bucket, the skis and poles stuck in the snow
     private readonly tip = new pc.Vec3();
-    private readonly rodBase = new pc.Vec3();
+    private readonly holePoint = new pc.Vec3();
+    private reel = 0;
+    private reeling = false;
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -137,42 +147,61 @@ export class IceFishing {
         });
 
         const water = material(0.015, 0.04, 0.055, 0.95);
-        const slush = material(0.58, 0.63, 0.7, 0.45);
-        const chips = material(0.6, 0.66, 0.74, 0.2);
         const steel = material(0.55, 0.57, 0.6, 0.8);
         const black = material(0.05, 0.05, 0.06, 0.4);
         const red = material(0.7, 0.08, 0.06, 0.5);
+        const cork = material(0.55, 0.42, 0.28, 0.2);
         const lineMat = material(0.9, 0.9, 0.85, 0.2);
+        const bucketMat = material(0.86, 0.42, 0.1, 0.55);
 
-        // the hole: dark water in a ring of slush, the drilled ice heaped round it
+        // the hole: dark water, the drilled ice heaped round it
         this.hole = piece(this.root, 'cylinder', water, [0, 0.012, 0], [0.18, 0.01, 0.18]);
-        piece(this.root, 'cylinder', slush, [0, 0.003, 0], [0.3, 0.005, 0.3]);
-        // (the auger throws up a ring of shavings: low, flattened lumps and slivers)
-        for (let i = 0; i < 30; i++) {
-            const a = i * 2.4 + 0.3, r = 0.16 + (i % 5) * 0.035 + (i % 3) * 0.01;
-            const s = 0.012 + (i % 5) * 0.006;
-            const chip = piece(this.root, 'sphere', chips, [Math.sin(a) * r, s * 0.15, Math.cos(a) * r], [s * 1.6, s * 0.45, s]);
-            chip.setLocalEulerAngles(i * 7 % 20, i * 41, i * 11 % 15);
-        }
+        const shavingsMat = new pc.StandardMaterial();
+        shavingsMat.diffuseVertexColor = true;
+        shavingsMat.gloss = 0.35;
+        shavingsMat.update();
+        this.shavings = new pc.Entity('Ice shavings');
+        this.shavings.addComponent('render', { meshInstances: [new pc.MeshInstance(buildShavings().toMesh(app.graphicsDevice), shavingsMat)], castShadows: false, receiveShadows: true });
+        this.root.addChild(this.shavings);
 
-        // the hand auger (only while drilling): a steel shaft, a T handle
+        // the hand auger (only while drilling): a steel shaft and spiral
+        // blade, a T handle (leant back a little towards you, as you lean on it)
         piece(this.auger, 'cylinder', steel, [0, 0.55, 0], [0.035, 1.1, 0.035], true);
         piece(this.auger, 'cylinder', steel, [0, 1.1, 0], [0.025, 0.5, 0.025], true).setLocalEulerAngles(0, 0, 90);
         piece(this.auger, 'cylinder', red, [0, 0.1, 0], [0.13, 0.2, 0.13]);
         this.root.addChild(this.auger);
 
-        // the rod on its stand (pointing out over the hole) and its line
-        const grip = new pc.Entity();
-        this.rod.addChild(grip);
-        grip.setLocalEulerAngles(-90, 0, 0);       // (a cylinder stands up along y: laid along the rod's -z)
-        piece(grip, 'cylinder', black, [0, 0.08, 0], [0.028, 0.16, 0.028], true);
-        piece(grip, 'cylinder', black, [0, ROD_LENGTH / 2, 0], [0.01, ROD_LENGTH, 0.01], true);
-        piece(grip, 'cylinder', red, [0, ROD_LENGTH - 0.01, 0], [0.012, 0.02, 0.012]);
-        piece(grip, 'cylinder', steel, [0, 0.2, -0.03], [0.04, 0.03, 0.04]).setLocalEulerAngles(90, 0, 0);   // the reel
-        this.root.addChild(this.rod);
-        this.lineEntity = piece(this.root, 'cylinder', lineMat, [0, 0, 0], [0.003, 1, 0.003]);
-        const stand = piece(this.root, 'cylinder', black, [0, 0, 0], [0.012, 0.16, 0.012]);
-        stand.name = 'Rod stand';
+        // the ice rod, short and stiff: a cork handle in the hand, the reel
+        // under it, the blank out to a red tip (down the hand joint's -y)
+        piece(this.rod, 'cylinder', cork, [0, (ROD_ABOVE - 0.08) / 2, 0], [0.026, ROD_ABOVE + 0.08, 0.026], true);
+        piece(this.rod, 'cylinder', black, [0, -0.08 - (ROD_BELOW - 0.08) / 2, 0], [0.009, ROD_BELOW - 0.08, 0.009], true);
+        piece(this.rod, 'cylinder', red, [0, -ROD_BELOW + 0.012, 0], [0.011, 0.024, 0.011]);
+        const reel = piece(this.rod, 'cylinder', steel, [0, -0.11, 0.045], [0.05, 0.022, 0.05], true);
+        reel.setLocalEulerAngles(0, 0, 90);
+        piece(this.rod, 'cylinder', black, [0, -0.11, 0.02], [0.008, 0.04, 0.008]).setLocalEulerAngles(90, 0, 0);
+        this.rod.enabled = false;
+        // the line, from the rod's tip down into the hole
+        this.root.addChild(this.lineHolder);
+        this.lineEntity = piece(this.lineHolder, 'cylinder', lineMat, [0, 0, -0.5], [0.0025, 1, 0.0025]);
+        this.lineEntity.setLocalEulerAngles(-90, 0, 0);
+
+        // an upturned bucket to sit on, behind the hole
+        this.seated.push(piece(this.root, 'cylinder', bucketMat, [0, BUCKET_TOP / 2, BUCKET_Z], [0.29, BUCKET_TOP, 0.29], true));
+        this.seated.push(piece(this.root, 'cylinder', bucketMat, [0, 0.012, BUCKET_Z], [0.33, 0.024, 0.33], true));
+        // your skis and poles, stuck upright in the snow beside it
+        const gear = looseGear();
+        const stuck = (mesh: pc.Mesh, mat: pc.Material, x: number, y: number, z: number, lean: number, yaw: number) => {
+            const e = new pc.Entity('Stuck in the snow');
+            e.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, mat)], castShadows: true });
+            e.setLocalPosition(x, y, z);
+            e.setLocalEulerAngles(-90 + lean, yaw, 0);
+            this.root.addChild(e);
+            this.seated.push(e);
+        };
+        stuck(gear.ski, skiMaterial, 0.85, 0.68, BUCKET_Z - 0.35, 4, 80);
+        stuck(gear.ski, skiMaterial, 0.97, 0.68, BUCKET_Z - 0.3, 6, 100);
+        stuck(gear.pole, poleMaterial, 0.72, 0.47, BUCKET_Z - 0.05, 8, 20);
+        stuck(gear.pole, poleMaterial, 0.8, 0.47, BUCKET_Z + 0.08, 10, -15);
 
         this.root.enabled = false;
         app.root.addChild(this.root);
@@ -222,6 +251,7 @@ export class IceFishing {
 
         // While you fish you stand still: the keys are the fishing's
         const reeling = input.accelerate;
+        this.reeling = reeling;
         input.board = input.accelerate = input.brake = input.left = input.right = input.jump = false;
         input.feet = input.grab = input.glide = input.wingsuit = input.skins = input.rocket = false;
         input.steer = null;
@@ -239,8 +269,11 @@ export class IceFishing {
                 const done = Math.min(1, this.time / DRILL_TIME);
                 this.auger.enabled = true;
                 this.auger.setLocalPosition(0, 0.15 - done * 0.15, 0);
-                this.auger.setLocalEulerAngles(0, this.time * 400, 0);
+                // (leant back towards you; turning as you crank the handle round)
+                this.auger.setLocalEulerAngles(-22, this.time * 300, 0);
                 this.hole.setLocalScale(0.18 * done, 0.01, 0.18 * done);
+                const pile = Math.min(1, done * 1.3);
+                this.shavings.setLocalScale(0.35 + 0.65 * pile, Math.max(0.01, pile), 0.35 + 0.65 * pile);
                 this.setHint(`DRILLING THROUGH THE ICE · ${Math.round(this.ice * 100 * done)} CM`);
                 if (done >= 1) {
                     this.auger.enabled = false;
@@ -290,13 +323,17 @@ export class IceFishing {
         this.depth = 4 + Math.random() * 12;
         const h = player.heading * Math.PI / 180;
         const hx = player.x + Math.sin(h) * HOLE_AHEAD, hz = player.z + Math.cos(h) * HOLE_AHEAD;
-        this.holeY.value = this.ground.surfaceHeight(hx, hz);
-        this.root.setPosition(hx, this.holeY.value, hz);
+        this.root.setPosition(hx, this.ground.surfaceHeight(hx, hz), hz);
         this.root.setEulerAngles(0, player.heading, 0);
         this.root.enabled = true;
         this.showRod(false);
         this.auger.enabled = true;
         this.hole.setLocalScale(0.001, 0.01, 0.001);
+        this.shavings.setLocalScale(0.2, 0.01, 0.2);
+        // (skis and poles off and stuck in the snow; stood over the auger)
+        plantGear(true);
+        player.fishing = 'drill';
+        player.fishReel = 0;
         this.stage = 'drill';
         this.time = 0;
         player.speed = 0;
@@ -306,14 +343,24 @@ export class IceFishing {
         this.caught?.destroy();
         this.caught = null;
         this.stage = 'off';
+        this.showRod(false);
         this.root.enabled = false;
         this.setHint('');
+        plantGear(false);
+        player.fishing = '';
+        player.fishReel = 0;
     }
 
+    // The rod in your hand (and you sat on the bucket), or put away
     private showRod(on: boolean) {
+        if (on && this.rod.parent !== rodJoint()) {
+            this.rod.parent?.removeChild(this.rod);
+            rodJoint().addChild(this.rod);
+            this.rod.setLocalPosition(0, 0, 0);
+        }
         this.rod.enabled = on;
-        this.lineEntity.enabled = on;
-        this.root.findByName('Rod stand')!.enabled = on;
+        this.lineHolder.enabled = on;
+        if (on) player.fishing = 'sit';
     }
 
     // A fresh bait down: how long till a bite (fish bite best at dawn and dusk)
@@ -425,24 +472,79 @@ export class IceFishing {
         holder.children[0].setLocalEulerAngles(0, 0, 90 - Math.abs(bend) * 0.4);
     }
 
-    // The rod over the hole: its tip nods when a fish noses the bait,
-    // dips on a bite and bends with the line's pull
+    // The rod in your hand: its tip nods when a fish noses the bait, dips
+    // on a bite and bends down with the line's pull; the line runs from
+    // the tip down into the hole. Reeling, your left hand turns the reel
     private placeRod(dt: number) {
         if (!this.rod.enabled) return;
         this.twitch = Math.max(0, this.twitch - dt * (this.stage === 'wait' ? 2.5 : 0.5));
-        const nod = this.stage === 'wait' ? Math.sin(this.time * 18) * this.twitch * 0.04
-            : -this.twitch * (0.08 + 0.03 * Math.sin(this.time * 25));
-        // (in the hole's own frame: you're behind it, at -z; the rod reaches out from beside you)
-        const root = this.root;
-        root.getWorldTransform().transformPoint(new pc.Vec3(0.25, 0.14, -0.55), this.rodBase);
-        root.getWorldTransform().transformPoint(new pc.Vec3(0, 0.42 + nod, 0), this.tip);
-        this.rod.setPosition(this.rodBase);
-        this.rod.lookAt(this.tip);
-        // (the rod's length, not to the tip point: stretched along it)
-        const stand = root.findByName('Rod stand')!;
-        stand.setLocalPosition(0.25, 0.07, -0.55);
-        const top = this.tip.y, bottom = this.holeY.value + 0.01;
-        this.lineEntity.setPosition(this.tip.x, (top + bottom) / 2, this.tip.z);
-        this.lineEntity.setLocalScale(0.003, Math.max(0.01, top - bottom), 0.003);
+        const nod = this.stage === 'wait' ? Math.sin(this.time * 18) * this.twitch * 4
+            : this.twitch * (9 + 3 * Math.sin(this.time * 25));
+        // (a tip pulled down: the rod turned down about the hand)
+        this.rod.setLocalEulerAngles(-nod, 0, 0);
+        this.rod.getWorldTransform().transformPoint(new pc.Vec3(0, -ROD_BELOW, 0), this.tip);
+        this.root.getWorldTransform().transformPoint(new pc.Vec3(0, 0.01, 0), this.holePoint);
+        this.lineHolder.setPosition(this.tip);
+        this.lineHolder.lookAt(this.holePoint);
+        const length = Math.max(0.01, this.tip.distance(this.holePoint));
+        this.lineEntity.setLocalPosition(0, 0, -length / 2);
+        this.lineEntity.setLocalScale(0.0025, length, 0.0025);
+        this.reel = approach(this.reel, this.stage === 'fight' && this.reeling ? 1 : 0, dt * 6);
+        player.fishReel = this.reel;
     }
+}
+
+function approach(value: number, target: number, step: number): number {
+    return value < target ? Math.min(target, value + step) : Math.max(target, value - step);
+}
+
+// The drilled ice round the hole: a low, uneven heap (thrown out further
+// to one side, as the auger's blade throws it), wet grey-blue slush at
+// the hole's edge turning white further out, with loose angular chips
+// lying on it
+function buildShavings(): MeshBuilder {
+    const m = new MeshBuilder();
+    const R0 = 0.095, R1 = 0.55, ROWS = 16, COLUMNS = 96;
+    let seed = 7;
+    const random = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    // the pile is thrown more to one side, with a soft, slightly lumpy outline
+    const side = (a: number) => 0.62 + 0.38 * Math.cos(a - 0.7) + 0.06 * Math.sin(a * 3 + 1.3) + 0.03 * Math.sin(a * 7 + 0.4);
+    // small lumps that don't line up with the hole (no spokes)
+    const lumps = (x: number, z: number) =>
+        0.5 * Math.sin(x * 31 + z * 17) + 0.3 * Math.sin(-x * 23 + z * 41 + 1.1) + 0.2 * Math.sin(x * 57 - z * 33 + 2.3);
+    const heightAt = (t: number, a: number, x: number, z: number) =>
+        0.04 * side(a) * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.6)), 1.6) * (0.85 + 0.15 * lumps(x, z));
+    const point = (t: number, a: number): [number, number, number] => {
+        const radius = R0 + (R1 * side(a) - R0) * t;
+        const x = Math.cos(a) * radius, z = Math.sin(a) * radius;
+        return [x, heightAt(t, a, x, z) + 0.003, z];
+    };
+    m.addSurface(ROWS, COLUMNS, (r, c) => point(r / ROWS, (c / COLUMNS) * Math.PI * 2), {
+        wrap: true, facing: [0, 1, 0],
+        color: (r, c) => {
+            // wet, grey slush by the hole; dry, white shavings further out
+            const t = r / ROWS, wet = 1 - Math.min(1, t / 0.3);
+            const [x, , z] = point(t, (c / COLUMNS) * Math.PI * 2);
+            const v = 0.96 + 0.04 * lumps(x * 1.7, z * 1.7);
+            return [(214 - 95 * wet) * v, (220 - 88 * wet) * v, (230 - 80 * wet) * v];
+        }
+    });
+    // loose flakes of ice: small, thin, lying roughly flat, most of them near the hole
+    const chip = new MeshBuilder();
+    chip.addRoundedBox([0, 0, 0], [1, 1, 1], 0.2, [222, 228, 236]);
+    const wetChip = new MeshBuilder();
+    wetChip.addRoundedBox([0, 0, 0], [1, 1, 1], 0.2, [140, 152, 166]);
+    const at = new pc.Mat4(), q = new pc.Quat(), pos = new pc.Vec3(), size = new pc.Vec3();
+    for (let i = 0; i < 160; i++) {
+        const a = random() * Math.PI * 2, t = 0.05 + Math.pow(random(), 1.6) * 1.0;
+        const [x, y, z] = point(Math.min(1, t), a);
+        const out = t > 1 ? 1 + (t - 1) * 0.6 : 1;
+        pos.set(x * out, y + 0.002, z * out);
+        q.setFromEulerAngles(random() * 30 - 15, random() * 360, random() * 30 - 15);
+        const s = 0.004 + random() * 0.008;
+        size.set(s * (1 + random()), s * (0.15 + random() * 0.15), s * (0.7 + random()));
+        at.setTRS(pos, q, size);
+        m.append(t < 0.2 ? wetChip : chip, at);
+    }
+    return m;
 }

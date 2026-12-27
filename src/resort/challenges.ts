@@ -216,10 +216,12 @@ export class Challenges {
 
     // ---------- WHAT YOU SEE ----------
 
+    // (each one its own mesh, drawn only within 900 m: as one mesh for the
+    // whole map, all their posts and markers were drawn from everywhere)
     private build() {
-        const m = new MeshBuilder();
         const g = this.ground;
         for (const c of this.list) {
+            const m = new MeshBuilder();
             const sx = -c.dz, sz = c.dx;             // (across)
             for (const side of [-1, 1]) {
                 const x = c.x + sx * side * (c.half + 1), z = c.z + sz * side * (c.half + 1);
@@ -245,15 +247,15 @@ export class Challenges {
                 const x = c.x + sx * a, z = c.z + sz * a;
                 m.addRoundedBox([x, g.surfaceHeight(x, z) + 0.02, z], [0.5, 0.04, 0.12], 0.3, c.kind === 'speed' ? ORANGE : BLUE);
             }
+            if (!m.vertexCount) continue;
+            const e = new pc.Entity('Speed traps and jump zones');
+            e.addComponent('render', {
+                meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), vertexColorMaterial)],
+                castShadows: true, receiveShadows: true
+            });
+            app.root.addChild(e);
+            drawOnlyWhenSeen(e, 900);
         }
-        if (!m.vertexCount) return;
-        const e = new pc.Entity('Speed traps and jump zones');
-        e.addComponent('render', {
-            meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), vertexColorMaterial)],
-            castShadows: true, receiveShadows: true
-        });
-        app.root.addChild(e);
-        drawOnlyWhenSeen(e);
     }
 
     // ---------- EVERY FRAME ----------

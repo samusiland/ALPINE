@@ -84,6 +84,7 @@ float lakeNoise(vec2 p) {
     return mix(mix(lakeHash(i), lakeHash(i + vec2(1.0, 0.0)), u.x), mix(lakeHash(i + vec2(0.0, 1.0)), lakeHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 vec3 tBlend;            // how much each of the three rock projections counts
+vec3 tDx, tDy;          // how far the surface moves across one pixel, to the right and down (m)
 float tGlint;           // an ice crystal here, turned just right to flash in the sun (0..1)
 
 // The sparkle: snow is a heap of tiny ice crystals, and a few of them
@@ -119,10 +120,23 @@ void snowGlints() {
 }
 
 // Rock is laid on from three sides ("triplanar"), so cliffs don't
-// show a texture stretched down them
+// show a texture stretched down them. A side that hardly counts here
+// isn't looked up at all (on flat snow that's two of the three: the
+// terrain covers most of the screen, so every look-up saved is a lot of
+// work saved). (A look-up that's skipped on some pixels can't tell how
+// sharp to be by itself, so it's told: textureGrad, from tDx and tDy.)
+const float SIDE_MIN = 0.003;
+vec4 rockSide(sampler2D map, vec2 p, vec2 dx, vec2 dy) {
+    return textureGrad(map, p, dx, dy);
+}
 vec4 rockSample(sampler2D map, float scale) {
-    vec3 p = vPositionW * scale;
-    return texture2D(map, p.zy) * tBlend.x + texture2D(map, p.xz) * tBlend.y + texture2D(map, p.xy) * tBlend.z;
+    vec3 p = vPositionW * scale, dx = tDx * scale, dy = tDy * scale;
+    vec4 sum = vec4(0.0);
+    float weight = 0.0;
+    if (tBlend.x > SIDE_MIN) { sum += rockSide(map, p.zy, dx.zy, dy.zy) * tBlend.x; weight += tBlend.x; }
+    if (tBlend.y > SIDE_MIN) { sum += rockSide(map, p.xz, dx.xz, dy.xz) * tBlend.y; weight += tBlend.y; }
+    if (tBlend.z > SIDE_MIN) { sum += rockSide(map, p.xy, dx.xy, dy.xy) * tBlend.z; weight += tBlend.z; }
+    return sum / max(weight, 1e-4);
 }
 `;
 
@@ -136,7 +150,9 @@ void getAlbedo() {
     // really faces here: the smoothed normal at the foot of a cliff is
     // half the flat ground below, so the rock was laid on from above and
     // hung down the cliff in long smeared curtains)
-    vec3 facing = normalize(cross(dFdx(vPositionW), dFdy(vPositionW)));
+    tDx = dFdx(vPositionW);
+    tDy = dFdy(vPositionW);
+    vec3 facing = normalize(cross(tDx, tDy));
     vec3 side = abs(n).y < abs(facing).y ? facing : n;
     tBlend = pow(abs(side), vec3(4.0));
     tBlend /= dot(tBlend, vec3(1.0));
@@ -208,7 +224,6 @@ void getAlbedo() {
     // rock's own bumps make the edge crisp and natural (snow fills the
     // hollows first and the knobs stick out)
     vec4 macro = texture2D(macroRockMap, (vPositionW.xz - macroArea.xy) * macroArea.zw);
-    vec4 rockNear = rockSample(rockColorMap, 1.0 / 9.0);
     vec4 rockFar = rockSample(rockColorMap, 1.0 / 53.0);
     vec4 rockVast = rockSample(rockColorMap, 1.0 / 290.0);
     // Snow is never one even white: wind-packed and sun-crusted patches,
@@ -245,7 +260,6 @@ void getAlbedo() {
         vec3 onLake = mix(snow * vec3(0.985, 0.995, 1.01), snow * vec3(0.8, 0.86, 0.92), thin);
         snow = mix(snow, mix(onLake, ice, tIce), tLake);
     }
-    float rockHeight = rockNear.a * 0.12 + rockFar.a * 0.5 + rockVast.a * 0.38;
     // (the backdrop has no rock map: there, less red = more rock)
     float rockAmount = mix(1.0 - vVertexColor.r, macro.r, macroStrength);
     // (steep faces: rock where snow can't stick, from the slope itself, as
@@ -253,6 +267,11 @@ void getAlbedo() {
     // its edge up, so nothing runs down the face)
     float slopeRock = smoothstep(0.0, 1.0, (0.73 + (rockVast.a - 0.5) * 0.16 - n.y) / 0.12);
     rockAmount = mix(rockAmount, slopeRock, tSteep);
+    // (the close-up rock only where rock can show at all: with none here,
+    // it can't push any up either)
+    vec4 rockNear = vec4(0.5);
+    if (rockAmount > 0.0005) rockNear = rockSample(rockColorMap, 1.0 / 9.0);
+    float rockHeight = rockNear.a * 0.12 + rockFar.a * 0.5 + rockVast.a * 0.38;
     float edge = mix(0.04, 0.22, smoothstep(200.0, 5000.0, tDistance));
     tRock = smoothstep(0.5 - edge, 0.5 + edge, rockAmount + (rockHeight - 0.5) * 1.3 * smoothstep(0.0, 0.25, rockAmount)) * (1.0 - vVertexColor.a) * (1.0 - tLake);
 
@@ -364,24 +383,34 @@ void getNormal() {
     snowN = normalize(mix(snowN, base, tIce));
 
     // Rock: the blocks' faces from the three sides ("whiteout" blend)
-    vec3 p = vPositionW / 9.0;
-    vec3 nx = texture2D(rockNormalMap, p.zy).xyz * 2.0 - 1.0;
-    vec3 ny = texture2D(rockNormalMap, p.xz).xyz * 2.0 - 1.0;
-    vec3 nz = texture2D(rockNormalMap, p.xy).xyz * 2.0 - 1.0;
-    // (and much bigger blocks on top, at another size and turned, so
-    // the rock isn't one even pattern of same-sized plates)
-    vec3 q = vPositionW / 37.0 + vec3(0.37, 0.11, 0.73);
-    nx.xy += (texture2D(rockNormalMap, q.yz).yx * 2.0 - 1.0) * 0.8;
-    ny.xy += (texture2D(rockNormalMap, q.zx).yx * 2.0 - 1.0) * 0.8;
-    nz.xy += (texture2D(rockNormalMap, q.yx).yx * 2.0 - 1.0) * 0.8;
-    vec3 rockN = normalize(
-        vec3(nx.xy + base.zy, abs(nx.z) * base.x).zyx * tBlend.x +
-        vec3(ny.xy + base.xz, abs(ny.z) * base.y).xzy * tBlend.y +
-        vec3(nz.xy + base.xy, abs(nz.z) * base.z) * tBlend.z);
-    // (the blocks' bumps fade out far away, where they'd only shimmer)
-    rockN = normalize(mix(rockN, base, smoothstep(250.0, 1400.0, tDistance)));
-
-    dNormalW = normalize(mix(snowN, rockN, tRock));
+    // (only where there's rock, and only the sides that count: see rockSample)
+    dNormalW = snowN;
+    if (tRock > 0.001) {
+        vec3 p = vPositionW / 9.0, pdx = tDx / 9.0, pdy = tDy / 9.0;
+        // (and much bigger blocks on top, at another size and turned, so
+        // the rock isn't one even pattern of same-sized plates)
+        vec3 q = vPositionW / 37.0 + vec3(0.37, 0.11, 0.73), qdx = tDx / 37.0, qdy = tDy / 37.0;
+        vec3 rockN = vec3(0.0);
+        if (tBlend.x > SIDE_MIN) {
+            vec3 nx = rockSide(rockNormalMap, p.zy, pdx.zy, pdy.zy).xyz * 2.0 - 1.0;
+            nx.xy += (rockSide(rockNormalMap, q.yz, qdx.yz, qdy.yz).yx * 2.0 - 1.0) * 0.8;
+            rockN += vec3(nx.xy + base.zy, abs(nx.z) * base.x).zyx * tBlend.x;
+        }
+        if (tBlend.y > SIDE_MIN) {
+            vec3 ny = rockSide(rockNormalMap, p.xz, pdx.xz, pdy.xz).xyz * 2.0 - 1.0;
+            ny.xy += (rockSide(rockNormalMap, q.zx, qdx.zx, qdy.zx).yx * 2.0 - 1.0) * 0.8;
+            rockN += vec3(ny.xy + base.xz, abs(ny.z) * base.y).xzy * tBlend.y;
+        }
+        if (tBlend.z > SIDE_MIN) {
+            vec3 nz = rockSide(rockNormalMap, p.xy, pdx.xy, pdy.xy).xyz * 2.0 - 1.0;
+            nz.xy += (rockSide(rockNormalMap, q.yx, qdx.yx, qdy.yx).yx * 2.0 - 1.0) * 0.8;
+            rockN += vec3(nz.xy + base.xy, abs(nz.z) * base.z) * tBlend.z;
+        }
+        rockN = normalize(rockN);
+        // (the blocks' bumps fade out far away, where they'd only shimmer)
+        rockN = normalize(mix(rockN, base, smoothstep(250.0, 1400.0, tDistance)));
+        dNormalW = normalize(mix(snowN, rockN, tRock));
+    }
 }
 `;
 

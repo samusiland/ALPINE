@@ -113,13 +113,14 @@ export class VillageStreetLife {
         heaterGlow.update();
         glowsAtNight(heaterGlow, 0.35, 2.4);
         for (const g of groups.values()) {
-            this.addMesh(g.solid, vertexColorMaterial, true, 'Street furniture');
-            this.addMesh(g.glow, heaterGlow, false, 'Heaters and lights');
+            // (a café's chairs and a ski rack are specks from further away)
+            this.addMesh(g.solid, vertexColorMaterial, true, 'Street furniture', 400);
+            this.addMesh(g.glow, heaterGlow, false, 'Heaters and lights', 800);
         }
         console.log(`ALPINE: street life: ${counts.food} café terraces, ${counts.sports} ski racks, ${counts.shop} shop planters, ${counts.hotel} hotel doors`);
     }
 
-    private addMesh(m: MeshBuilder, material: pc.Material, shadows: boolean, name: string) {
+    private addMesh(m: MeshBuilder, material: pc.Material, shadows: boolean, name: string, within: number) {
         if (!m.vertexCount) return;
         const e = new pc.Entity(name);
         e.addComponent('render', {
@@ -127,7 +128,7 @@ export class VillageStreetLife {
             castShadows: shadows, receiveShadows: true
         });
         this.root.addChild(e);
-        drawOnlyWhenSeen(e);
+        drawOnlyWhenSeen(e, within);
     }
 
     update(dt: number, camera: pc.Vec3) {

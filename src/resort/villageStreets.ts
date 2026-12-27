@@ -456,7 +456,8 @@ export class VillageStreets {
 
         const root = new pc.Entity('Village streets');
         app.root.addChild(root);
-        const add = (builder: MeshBuilder, material: pc.Material, shadows: boolean, name: string) => {
+        // (how far away each kind is still worth drawing: see drawOnlyWhenSeen)
+        const add = (builder: MeshBuilder, material: pc.Material, shadows: boolean, name: string, within?: number) => {
             if (builder.vertexCount === 0) return;
             const e = new pc.Entity(name);
             e.addComponent('render', {
@@ -465,16 +466,16 @@ export class VillageStreets {
                 receiveShadows: true
             });
             root.addChild(e);
-            drawOnlyWhenSeen(e);
+            drawOnlyWhenSeen(e, within);
         };
         for (const g of groups.values()) {
-            add(g.road, street, false, 'Footpath');
-            add(g.asphalt, asphalt, false, 'Street');
-            add(g.paving, paving, false, 'Square');
-            add(g.banks, banks, false, 'Kerbs and snow banks');
-            add(g.metal, plain, true, 'Street lamps');
-            add(g.lantern, lanternGlass, false, 'Lanterns');
-            add(g.fairy, fairyGlow, false, 'Fairy lights');
+            add(g.road, street, false, 'Footpath', 900);
+            add(g.asphalt, asphalt, false, 'Street', 1600);
+            add(g.paving, paving, false, 'Square', 1600);
+            add(g.banks, banks, false, 'Kerbs and snow banks', 450);
+            add(g.metal, plain, true, 'Street lamps', 600);
+            add(g.lantern, lanternGlass, false, 'Lanterns', 1000);
+            add(g.fairy, fairyGlow, false, 'Fairy lights', 1000);
         }
         // their light on the snow after dark (the glass is 3.6 m up)
         setLampPositions(lamps.map(([x, z]) => [x, height(x, z) + 3.55, z]));
