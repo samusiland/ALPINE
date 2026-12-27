@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app, cameraEntity } from './engine';
 import { player } from './player';
-import { skier, eyePoint } from './skier';
+import { skier, eyePoint, hideBody } from './skier';
 import { surfaceHeight, liftUpSide } from './world/ground';
 import { settings, saveSettings } from './settings';
 import { lookStick } from './input';
@@ -119,10 +119,16 @@ let dragX = 0, dragY = 0;
 }
 
 // ---------- THE HELMET CAM ----------
-const HELMET_TILT = 13;         // degrees below the slope ahead it looks (the snow in front of your skis in view)
-const HELMET_FOV = 74;
+const HELMET_TILT = 10;         // degrees below the slope ahead it looks (the snow in front of your skis in view)
+const HELMET_FOV = 80;
 const HELMET_SPEED_FOV = 8;
 const HELMET_LEAN = 0.3;        // how much of your lean into a turn tips the view
+const HELMET_EYE = 1.64;        // eye height standing up (m)
+const HELMET_CROUCH = 0.35;     // how much of the skier's crouch the view sinks with (all of it
+                                // put your eyes at about knee height of a standing person)
+const HELMET_BACK = 0.5;        // how far behind your boots the camera sits (m): on top of the
+                                // helmet of a skier standing over their skis, so the ski tips
+                                // show at the bottom of the view (the body leans further forward)
 let helmetAmount = 0;           // 0 = chase camera, 1 = helmet cam
 let helmetYaw = 0;
 let helmetSlope = 0;            // the slope ahead, smoothed (degrees)
@@ -322,12 +328,22 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     helmetAmount = approach(helmetAmount, inHelmet ? 1 : 0, 6, dt === 0 ? 1 : dt);
     const helmet = easeInOut(helmetAmount);
     if (helmet > 0.001) {
-        eyePoint(eye);
         const facingYaw = player.heading + player.landedRotation;
         if (helmetAmount < 0.02 || dt === 0) helmetYaw = facingYaw;
         else helmetYaw += angleDifference(helmetYaw, facingYaw) * Math.min(1, 9 * dt);
         const hy = helmetYaw * Math.PI / 180;
         const hx = Math.sin(hy), hz = Math.cos(hy);
+        // Over your boots, at head height: the head sways to the side with
+        // you and bobs up and down over the bumps, but the body crouches
+        // deep when skiing and the eyes go only part of the way down with it
+        eyePoint(eye);
+        const crouch = Math.max(0, Math.min(0.9, feet.y + HELMET_EYE - eye.y));
+        eye.y += crouch * (1 - HELMET_CROUCH);
+        const along = (eye.x - feet.x) * hx + (eye.z - feet.z) * hz;
+        const sideX = eye.x - feet.x - hx * along, sideZ = eye.z - feet.z - hz * along;
+        const sideLength = Math.hypot(sideX, sideZ), side = sideLength > 0.5 ? 0.5 / sideLength : 1;
+        eye.x = feet.x + sideX * side - hx * HELMET_BACK;
+        eye.z = feet.z + sideZ * side - hz * HELMET_BACK;
         const here = surfaceHeight(eye.x, eye.z);
         const slope = Math.atan2(surfaceHeight(eye.x + hx * 8, eye.z + hz * 8) - here, 8) * 180 / Math.PI;
         helmetSlope = helmetAmount < 0.02 || dt === 0 ? slope : approach(helmetSlope, slope, 4, dt);
@@ -381,6 +397,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     const sceneryFov = askSceneries(dt, menuOpen);
     if (sceneryFov !== null) {
         sceneryShowing = true;
+        hideBody(false);
         cameraEntity.setPosition(finalPosition);
         cameraEntity.lookAt(finalTarget);
         cameraEntity.camera!.fov = sceneryFov;
@@ -395,6 +412,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     }
 
     // ---------- COMBINE ----------
+    hideBody(helmet > 0.6 && mix < 0.4);
     finalPosition.lerp(chasePosition, showcasePosition, mix);
     finalTarget.lerp(chaseTarget, showcaseTarget, mix);
 

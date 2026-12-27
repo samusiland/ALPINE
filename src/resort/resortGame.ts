@@ -34,6 +34,7 @@ import { ResortHeli } from './resortHeli.ts';
 import { ResortAvalanche } from './resortAvalanche.ts';
 import { ResortParks, addParkPistes } from './resortPark.ts';
 import { SledRuns, addSledPistes } from './sledRuns.ts';
+import { IceFishing } from './iceFishing.ts';
 import { GlacierPalace } from './glacierPalace.ts';
 import { IgluDorf } from './igluDorf.ts';
 import { setPhotoBlocked } from '../photoMode';
@@ -116,6 +117,7 @@ export function createResortWorld(slug: string): World {
     let avalanche: ResortAvalanche;
     let parks: ResortParks;
     let sledRuns: SledRuns;
+    let fishing: IceFishing;
     let palace: GlacierPalace;
     let iglu: IgluDorf;
     let crevasses: Crevasses;
@@ -167,6 +169,7 @@ export function createResortWorld(slug: string): World {
             parks = new ResortParks(ground);
             // the sled runs' racks and signs, and your sled
             sledRuns = new SledRuns(ground);
+            fishing = new IceFishing(ground);
             // the igloo village beside it (between Rotenboden and Riffelberg)
             iglu = new IgluDorf(ground, sledRuns);
             // the ski jump's event hill at Sunnegga (its snow too, before the terrain)
@@ -385,6 +388,8 @@ export function createResortWorld(slug: string): World {
             rescue.beforePlayer(input);
             // (before the lifts and the trains: on a sled, E is the sled's)
             sledRuns.update(input);
+            // (out on a frozen lake, E is the ice fishing's)
+            fishing.update(dt, input);
             daylight.update(dt);
             lifts.update(dt, input, cameraEntity.getPosition());
             railways.update(dt, input, cameraEntity.getPosition());
@@ -475,7 +480,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { mogulContest, slopestyle, training, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { mogulContest, slopestyle, training, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, fishing, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

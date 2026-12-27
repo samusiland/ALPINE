@@ -22,8 +22,8 @@ type Kind = 'ibex' | 'ibexFemale' | 'chamois' | 'hare' | 'chough';
 const FRAME = 0.85;             // within this much of the middle of the picture (1: the edge)
 const PEAK_SIZE = 700;          // metres: about how much of a peak is in a good picture
 
-// The lakes, by where they really are (the map's water has no names)
-const LAKES = [
+// The lakes, by where they really are (the map's water has no names; ice fishing names them too)
+export const LAKES = [
     { id: 'riffelsee', name: 'Matterhorn in the Riffelsee', lat: 45.98334, lon: 7.76210, hint: 'At the lake below Rotenboden (Gornergrat railway)' },
     { id: 'stellisee', name: 'Matterhorn in the Stellisee', lat: 46.01148, lon: 7.79122, hint: 'At the lake above Blauherd' },
     { id: 'leisee', name: 'Matterhorn in the Leisee', lat: 46.01504, lon: 7.77232, hint: 'At the little lake just below Sunnegga' }

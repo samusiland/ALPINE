@@ -1394,6 +1394,21 @@ export function eyePoint(out: pc.Vec3): pc.Vec3 {
     return neck.getWorldTransform().transformPoint(eyeLocal, out);
 }
 
+// ---------- THE HELMET CAM (camera.ts) ----------
+// Seen from on top of your helmet, your own body would fill the view, and
+// the boots would show empty from above: all of it is hidden then (made
+// invisible, not switched off, so the joints still move and whatever hangs
+// on them keeps its place). Only the skis stay: their tips show at the
+// bottom of the view (a sled you're on stays too: it isn't part of you)
+let bodyHidden = false;
+export function hideBody(hide: boolean) {
+    if (hide === bodyHidden || !lowerBody) return;
+    bodyHidden = hide;
+    const parts = lowerBody.find(node => !!(node as pc.Entity).render && node.name !== 'Ski') as pc.Entity[];
+    for (const node of skier.children) if (node.name === 'Jacket' || node.name === 'Pants' || node.name === 'Clothing Details') parts.push(node as pc.Entity);
+    for (const part of parts) for (const meshInstance of part.render!.meshInstances) meshInstance.visible = !hide;
+}
+
 // The hip joint (the harness hangs on it)
 export function pelvisJoint(): pc.Entity {
     return pelvis;

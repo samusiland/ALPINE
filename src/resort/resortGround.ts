@@ -302,6 +302,13 @@ export class ResortGround {
         return hit && hit.inside > 0 ? smoothStep(hit.inside / 4) : 0;
     }
 
+    // Out on a frozen lake? How far in from its shore (m) and the ice's
+    // height (its water level), or null off the lakes (ice fishing)
+    lakeSpot(x: number, z: number): { inside: number; level: number } | null {
+        const hit = this.lakes.length ? this.lakeHit(x, z) : null;
+        return hit && hit.inside > 0 ? { inside: hit.inside, level: hit.level } : null;
+    }
+
     // How much of the snow here is a lake's (level, hard)
     lakeAmount(x: number, z: number): number {
         return this.lakes.length ? this.lakeHit(x, z)?.amount ?? 0 : 0;
