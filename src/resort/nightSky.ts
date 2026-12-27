@@ -18,8 +18,11 @@ import { StarField } from './starField.ts';
 //              (as for skiing or touring by night)
 // --------------------------------------------------
 
-const DISTANCE = 9000;              // metres away the moon's picture is drawn
-const SIZE = 2.4;                   // degrees across (bigger than the real 0.5°: the eye sees it so, low over the mountains)
+const DISTANCE = 50000;             // metres away the moon's picture is drawn (behind the farthest peaks)
+// degrees across: bigger than the real 0.5° at night, as the eye sees it
+// low over the mountains; by day smaller and paler, as a daytime moon is
+const SIZE_NIGHT = 2.0;
+const SIZE_DAY = 1.0;
 const TEXTURE = 256;
 
 const HEADLAMP_RANGE = 45;
@@ -33,6 +36,7 @@ export class NightSky {
     private readonly canvas = document.createElement('canvas');
     private readonly texture: pc.Texture;
     private drawnLit = -1;
+    private drawnNight = -1;
     private readonly lamp: pc.Entity;
     private readonly basis = new pc.Mat4();
     private readonly rotation = new pc.Quat();
@@ -48,6 +52,10 @@ export class NightSky {
         this.canvas.width = this.canvas.height = TEXTURE;
         this.texture = canvasTexture(this.canvas, 'Moon', true);
         this.material = this.glowing(this.texture);
+        // (moonlight adds to the sky's light: laid over it instead, the
+        // moon came out a grey disc darker than the daytime sky)
+        this.material.blendType = pc.BLEND_ADDITIVEALPHA;
+        this.material.update();
         this.moon = this.billboard('Moon', this.material);
 
         // the soft glow round it in the night air
@@ -106,9 +114,14 @@ export class NightSky {
     }
 
     // The moon's picture for how much of it is lit: lit on the right
-    // (+x, turned towards the sun when drawn), the grey seas, earthshine
-    private drawMoon(lit: number) {
+    // (+x, turned towards the sun when drawn), the grey seas, earthshine.
+    // By day only its lit part shows, pale, with its seas faint: the dark
+    // part is lost in the blue sky (drawn as a grey disc it looked like a
+    // space station). Earthshine on the dark part only at night.
+    private drawMoon(lit: number, night: number) {
         this.drawnLit = lit;
+        this.drawnNight = night;
+        const day = 1 - night;
         const ctx = this.canvas.getContext('2d')!;
         const image = ctx.createImageData(TEXTURE, TEXTURE);
         const r = TEXTURE * 0.46, c = TEXTURE / 2;
@@ -123,16 +136,17 @@ export class NightSky {
                 if (d2 > 1) { image.data[i + 3] = 0; continue; }
                 const nz = Math.sqrt(1 - d2);
                 // the seas (maria): darker patches, the same every night
-                const sea = maria(nx, ny);
+                const sea = maria(nx, ny) * (1 - 0.7 * day);
                 const albedo = 0.78 - 0.3 * sea;
                 const light = Math.max(0, nx * lx + nz * lz);
                 const shade = Math.min(1, light * 2.2);
-                const v = albedo * (0.04 + 0.96 * shade);
+                const v = albedo * (0.04 + 0.96 * shade) * (1 - 0.15 * day) + 0.15 * day * shade;
                 const edge = Math.min(1, (1 - Math.sqrt(d2)) * r * 0.6);     // (a soft rim)
-                image.data[i] = Math.round(255 * Math.min(1, v * 1.02));
-                image.data[i + 1] = Math.round(255 * Math.min(1, v * 1.0));
-                image.data[i + 2] = Math.round(255 * Math.min(1, v * 0.95));
-                image.data[i + 3] = Math.round(255 * edge * Math.min(1, 0.25 + shade * 1.5));
+                // (by day a touch of the sky's blue in it)
+                image.data[i] = Math.round(255 * Math.min(1, v * (1.02 - 0.06 * day)));
+                image.data[i + 1] = Math.round(255 * Math.min(1, v * (1.0 - 0.02 * day)));
+                image.data[i + 2] = Math.round(255 * Math.min(1, v * (0.95 + 0.07 * day)));
+                image.data[i + 3] = Math.round(255 * edge * Math.min(1, 0.25 * night + shade * 1.5));
             }
         }
         ctx.putImageData(image, 0, 0);
@@ -150,11 +164,13 @@ export class NightSky {
         const visible = m.elevation > -1.5 && !cloudy;
         this.moon.enabled = this.halo.enabled = visible;
         if (visible) {
-            if (Math.abs(m.lit - this.drawnLit) > 0.01) this.drawMoon(m.lit);
+            // (drawn again as its phase changes, or the day turns to night)
+            const nightStep = Math.round(night * 10) / 10;
+            if (Math.abs(m.lit - this.drawnLit) > 0.01 || nightStep !== this.drawnNight) this.drawMoon(m.lit, nightStep);
             const [mx, my, mz] = moonDirection(clockTotal());
             const [sx, sy, sz] = sunDirection(clockMinutes());
             // facing us; its lit side (+x) turned towards the sun
-            this.y.set(-mx, -my, -mz);
+            this.y.set(-mx, -my, -mz).normalize();     // (not quite unit length: it skewed the disc into an oval)
             this.toSun.set(sx, sy, sz);
             const along = this.toSun.dot(this.y);
             this.x.copy(this.toSun).sub(this.z.copy(this.y).mulScalar(along));
@@ -167,17 +183,18 @@ export class NightSky {
             d[8] = this.z.x; d[9] = this.z.y; d[10] = this.z.z; d[11] = 0;
             d[12] = 0; d[13] = 0; d[14] = 0; d[15] = 1;
             this.rotation.setFromMat4(this.basis);
-            const size = 2 * DISTANCE * Math.tan(SIZE / 2 * Math.PI / 180);
+            const degrees = SIZE_DAY + (SIZE_NIGHT - SIZE_DAY) * night;
+            const size = 2 * DISTANCE * Math.tan(degrees / 2 * Math.PI / 180);
             this.position.set(cameraPosition.x + mx * DISTANCE, cameraPosition.y + my * DISTANCE, cameraPosition.z + mz * DISTANCE);
             this.moon.setPosition(this.position);
             this.moon.setRotation(this.rotation);
             this.moon.setLocalScale(size, 1, size);
-            this.halo.setPosition(this.position.x - mx * 5, this.position.y - my * 5, this.position.z - mz * 5);
+            this.halo.setPosition(this.position.x - mx * 30, this.position.y - my * 30, this.position.z - mz * 30);
             this.halo.setRotation(this.rotation);
             this.halo.setLocalScale(size * 3.5, 1, size * 3.5);
             // (pale in the day's blue sky, bright at night)
-            this.material.emissiveIntensity = 0.45 + 1.1 * night;
-            this.material.opacity = 0.35 + 0.65 * night;
+            this.material.emissiveIntensity = 0.6 + 0.95 * night;
+            this.material.opacity = 0.4 + 0.6 * night;
             this.material.update();
             this.haloMaterial.opacity = night * (0.1 + 0.4 * m.lit);
             this.haloMaterial.update();

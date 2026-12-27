@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { app, sun } from './engine';
+import { app, sun, cameraEntity } from './engine';
 import { SimplexNoise } from './world/noise';
 
 // --------------------------------------------------
@@ -108,11 +108,9 @@ function skyRadiance(dx: number, dy: number, dz: number, sunDir: pc.Vec3, withSu
     g += glowColor[1] * glow;
     b += glowColor[2] * glow;
 
-    // The sun itself (only in the background, the lighting gets it
-    // from the sun light instead, so it isn't counted twice)
-    if (withSunDisc && look.sunGlow > 0.5 && cosSun > 0.99985 && sunDir.y > -0.01) {
-        r += 60 * glowColor[0]; g += 56 * glowColor[1]; b += 48 * glowColor[2];
-    }
+    // (the sun itself isn't painted here: in a 256-pixel sky it came out
+    // a few blocky pixels; it's drawn round and smooth over it, see
+    // updateSunDisc below)
 
     // (the stars: real ones, drawn sharp over the sky: resort/starField.ts)
 
@@ -155,14 +153,20 @@ function skyRadiance(dx: number, dy: number, dz: number, sunDir: pc.Vec3, withSu
 }
 
 // Direction of a pixel on one face of the cube (standard cubemap layout)
+// (The direction in the world each pixel of a face shows. PlayCanvas
+// looks its sky pictures up with east and west swapped, so x is turned
+// round here: painted the plain way, the sun's glow (and the disc it
+// used to have) sat in the mirror image of where the sun really is,
+// south-west of you with the light and shadows coming from the
+// south-east.)
 function faceDirection(face: number, u: number, v: number): [number, number, number] {
     switch (face) {
-        case 0: return [1, -v, -u];    // +x
-        case 1: return [-1, -v, u];    // -x
-        case 2: return [u, 1, v];      // +y (up)
-        case 3: return [u, -1, -v];    // -y (down)
-        case 4: return [u, -v, 1];     // +z
-        default: return [-u, -v, -1];  // -z
+        case 0: return [-1, -v, -u];   // +x face
+        case 1: return [1, -v, u];     // -x face
+        case 2: return [-u, 1, v];     // +y (up)
+        case 3: return [-u, -1, -v];   // -y (down)
+        case 4: return [-u, -v, 1];    // +z
+        default: return [u, -v, -1];   // -z
     }
 }
 
@@ -324,8 +328,84 @@ function installSky(background: pc.Texture, lighting: pc.Texture) {
     oldAtlas?.destroy();
 }
 
+// ---------- THE SUN'S DISC ----------
+// A smooth round picture, far out in the sun's direction every frame
+// (behind everything else: the mountains hide it as it sets), bright
+// enough that the camera's tone mapping burns it to white, as a real
+// camera does. Shown through clear skies only.
+const SUN_SIZE = 1.1;               // degrees across (the real sun: 0.53; the eye sees it bigger)
+const SUN_DISTANCE = 60000;         // metres (inside the camera's far limit)
+let sunDisc: pc.Entity | null = null;
+let sunMaterial: pc.StandardMaterial | null = null;
+let sunShown = 0;                   // the sky's sunGlow: 0 overcast .. 1 clear
+let sunColour: RGB = SUN_GLOW;
+let sunKey = '';
+
+function makeSunDisc() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    // (a little darker towards the edge, as the real sun is, and a soft rim)
+    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    g.addColorStop(0.72, 'rgba(255, 250, 238, 1)');
+    g.addColorStop(0.9, 'rgba(255, 240, 215, 0.9)');
+    g.addColorStop(1, 'rgba(255, 230, 200, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    const texture = new pc.Texture(app.graphicsDevice, { name: 'Sun disc', mipmaps: true, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR });
+    texture.setSource(canvas);
+    const m = new pc.StandardMaterial();
+    m.diffuse = new pc.Color(0, 0, 0);
+    m.emissiveMap = texture;
+    m.opacityMap = texture;
+    m.opacityMapChannel = 'a';
+    m.blendType = pc.BLEND_ADDITIVEALPHA;
+    m.depthWrite = false;
+    m.useFog = false;
+    m.useLighting = false;
+    m.useSkybox = false;
+    m.cull = pc.CULLFACE_NONE;
+    m.update();
+    sunMaterial = m;
+    sunDisc = new pc.Entity('Sun disc');
+    sunDisc.addComponent('render', { type: 'plane', castShadows: false, receiveShadows: false });
+    sunDisc.render!.meshInstances[0].material = m;
+    app.root.addChild(sunDisc);
+}
+
+// Every frame, just before drawing (everything, the camera too, has moved)
+app.on('prerender', () => updateSunDisc());
+function updateSunDisc() {
+    if (!sunDisc) makeSunDisc();
+    const dir = sun.up;
+    // (only through a clear sky, and fading out as it touches the horizon)
+    const show = Math.max(0, Math.min(1, (sunShown - 0.5) * 2)) * Math.max(0, Math.min(1, (dir.y + 0.01) / 0.02));
+    sunDisc!.enabled = show > 0.01 && sun.enabled;
+    if (!sunDisc!.enabled) return;
+    const camera = cameraEntity.getPosition();
+    const far = Math.min(SUN_DISTANCE, (cameraEntity.camera?.farClip ?? 14000) * 0.85);
+    sunDisc!.setPosition(camera.x + dir.x * far, camera.y + dir.y * far, camera.z + dir.z * far);
+    // facing the camera (a plane faces up its +Y; lookAt turns -Z to it)
+    sunDisc!.lookAt(camera.x, camera.y, camera.z);
+    sunDisc!.rotateLocal(-90, 0, 0);
+    const size = 2 * far * Math.tan(SUN_SIZE / 2 * Math.PI / 180);
+    sunDisc!.setLocalScale(size, 1, size);
+    // (the material only when its colour or brightness changes)
+    const key = `${sunColour.join()}|${show.toFixed(2)}`;
+    if (key !== sunKey) {
+        sunKey = key;
+        const m = sunMaterial!;
+        m.emissive.set(sunColour[0], sunColour[1] * 0.98, sunColour[2] * 0.95);
+        m.emissiveIntensity = 40 * show;
+        m.update();
+    }
+}
+
 // Paints the sky (called again whenever the weather changes)
 export function setSky(look: SkyLook) {
+    sunShown = look.sunGlow;
+    sunColour = look.glow ?? SUN_GLOW;
     // The sun light shines down its own -Y axis, so the sun is up +Y
     const sunDir = sun.up.clone().normalize();
 
