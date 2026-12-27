@@ -39,6 +39,7 @@ float tRock;            // how much bare rock shows here, 0..1
 float tDistance;        // metres from the camera
 float tCorduroy;        // how visible the corduroy ridges can be (0 where they'd flicker)
 float tLake;            // on a frozen lake, 0..1 (vertex blue)
+float tSteep;           // a steep face (about 40° and up), 0..1: there the maps laid on from above smear
 uniform sampler2D groomMap;     // where tonight's snowcats have been, round the camera (groomMap.ts)
 uniform vec4 groomArea;
 uniform float pisteWear;        // how skied-off the pistes are today, 0..1 (snowConditions.ts)
@@ -131,8 +132,19 @@ ${SHARED}
 void getAlbedo() {
     tDistance = distance(vPositionW, view_position);
     vec3 n = normalize(vNormalW);
-    tBlend = pow(abs(n), vec3(4.0));
+    // (which side the rock is laid on from goes by the way the surface
+    // really faces here: the smoothed normal at the foot of a cliff is
+    // half the flat ground below, so the rock was laid on from above and
+    // hung down the cliff in long smeared curtains)
+    vec3 facing = normalize(cross(dFdx(vPositionW), dFdy(vPositionW)));
+    vec3 side = abs(n).y < abs(facing).y ? facing : n;
+    tBlend = pow(abs(side), vec3(4.0));
     tBlend /= dot(tBlend, vec3(1.0));
+    // The mountain-wide maps are laid on from above, a pixel every 10 m
+    // of the map: on a cliff that one pixel covers 30-50 m of the face,
+    // smeared down it in streaks. So on steep faces what they'd say is
+    // worked out from the face as drawn instead (see below)
+    tSteep = smoothstep(0.8, 0.55, abs(side.y)) * macroStrength;
     snowGlints();
 
     vec3 groomed = {STD_DIFFUSE_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, {STD_TEXTURE_BIAS})).{STD_DIFFUSE_TEXTURE_CHANNEL};
@@ -236,6 +248,11 @@ void getAlbedo() {
     float rockHeight = rockNear.a * 0.12 + rockFar.a * 0.5 + rockVast.a * 0.38;
     // (the backdrop has no rock map: there, less red = more rock)
     float rockAmount = mix(1.0 - vVertexColor.r, macro.r, macroStrength);
+    // (steep faces: rock where snow can't stick, from the slope itself, as
+    // macroMaps.ts works it out; the rock's own three-sided pattern breaks
+    // its edge up, so nothing runs down the face)
+    float slopeRock = smoothstep(0.0, 1.0, (0.73 + (rockVast.a - 0.5) * 0.16 - n.y) / 0.12);
+    rockAmount = mix(rockAmount, slopeRock, tSteep);
     float edge = mix(0.04, 0.22, smoothstep(200.0, 5000.0, tDistance));
     tRock = smoothstep(0.5 - edge, 0.5 + edge, rockAmount + (rockHeight - 0.5) * 1.3 * smoothstep(0.0, 0.25, rockAmount)) * (1.0 - vVertexColor.a) * (1.0 - tLake);
 
@@ -247,7 +264,10 @@ void getAlbedo() {
     float farA = mix(rockFar.a, 0.5, faceFar), vastA = mix(rockVast.a, 0.5, faceFar * 0.7);
     vec3 rockColor = rockNear.rgb * (0.7 + 0.6 * farA) * (0.6 + 0.8 * vastA);
     rockColor *= rockColor * 0.6;
-    rockColor *= mix(1.0, 0.55, macro.g * macroStrength);
+    // (darker and lighter rock over tens of metres: on steep faces from the
+    // rock's own pattern, the map's would hang down the face in curtains)
+    float darkRock = mix(macro.g, smoothstep(0.3, 0.75, rockVast.a * 0.7 + rockFar.a * 0.3), tSteep);
+    rockColor *= mix(1.0, 0.55, darkRock * macroStrength);
     rockColor *= mix(1.0, 0.65, smoothstep(0.55, 0.15, n.y));
     // high up (the Matterhorn's gneiss) the rock is a warm brown-grey
     rockColor *= mix(vec3(1.0), vec3(1.06, 0.97, 0.86) * 0.85, smoothstep(3000.0, 3600.0, vPositionW.y));
@@ -332,8 +352,10 @@ void getNormal() {
     // The ground's shape: close by, the terrain's own points are fine
     // enough (and include the small bumps); further away the 10 m
     // macro normal map keeps every ridge and gully sharp
-    vec3 macroNormal = normalize(texture2D(macroNormalMap, (vPositionW.xz - macroArea.xy) * macroArea.zw).xyz * 2.0 - 1.0);
-    float far = smoothstep(120.0, 350.0, tDistance) * macroStrength;
+    // (on steep faces it's softened and counts for less: from above, its
+    // pixels smear down a cliff in stripes of light and shade)
+    vec3 macroNormal = normalize(texture2DBias(macroNormalMap, (vPositionW.xz - macroArea.xy) * macroArea.zw, 1.5 * tSteep).xyz * 2.0 - 1.0);
+    float far = smoothstep(120.0, 350.0, tDistance) * macroStrength * (1.0 - 0.6 * tSteep);
     vec3 base = normalize(mix(dVertexNormalW, macroNormal, far));
 
     // the snow's little bumps, on top of the ground's shape

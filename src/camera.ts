@@ -126,9 +126,9 @@ export function toggleHelmetCam() {
 
 window.addEventListener('keydown', event => {
     if (event.repeat || event.key.toLowerCase() !== 'c' || menuWasOpen || isReplay()) return;
-    // (the ski jump asks "C: COMPETITION" at the bottom of the hill: that C is its)
+    // (the ski jump asks "C: COMPETITION" at the bottom of the hill: that C is its, R3: with a controller)
     for (const hint of document.querySelectorAll<HTMLElement>('.race-hint')) {
-        if (hint.offsetParent && hint.textContent?.includes('C:')) return;
+        if (hint.offsetParent && (hint.textContent?.includes('C:') || hint.textContent?.includes('R3:'))) return;
     }
     toggleHelmetCam();
 });

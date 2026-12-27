@@ -5,6 +5,8 @@
 // --------------------------------------------------
 
 import { padInUse, onPadChange } from './input';
+// (the keys named in messages become the controller's buttons)
+import './padText';
 
 const appElement = document.querySelector<HTMLDivElement>('#app');
 
