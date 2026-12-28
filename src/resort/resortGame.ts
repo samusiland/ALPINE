@@ -145,6 +145,10 @@ export function createResortWorld(slug: string): World {
 
     return {
         async build(onProgress) {
+            // Things you don't see in the first seconds (the animals, the
+            // paragliders, the terraces...) are built just after the game
+            // starts, a few frames apart, so you're skiing sooner
+            const later: ((() => void) | Generator<void>)[] = [];
             const resort = await loadResort(slug, onProgress);
             onProgress('Grooming the pistes');
             await nextFrame();
@@ -260,6 +264,7 @@ export function createResortWorld(slug: string): World {
             await nextFrame();
             // (after the houses: lamps and lights go between them, not inside)
             streets = new VillageStreets(ground, macro, streetList, village.squares ?? []);
+            if (streets.meshes) later.push(streets.meshes);
             const square = stationSquare(resort.railStops ?? []);
             if (square) addChristmasSquare(ground, macro, square);
             streetLife = new VillageStreetLife(ground, streets.index, village.places, middle,
@@ -300,12 +305,14 @@ export function createResortWorld(slug: string): World {
             map.setTaxis(() => taxis.mapTaxis());
             map.setChallenges(() => challenges.mapList());
             miniMap = new MiniMap(map);
+            onProgress('Sending skiers up the lifts');
+            await nextFrame();
             skiers = new ResortSkiers(ground);
             // (the ski jump's rivals in a competition: one of the resort's skier figures)
             skiJump?.setPeople(() => skiers.makeAdult(7));
             queues = new LiftQueues(ground, lifts, skiers);
             // (the ski patrol about the pistes by day)
-            snowmobiles = new Snowmobiles(ground, skiers.pisteLines);
+            later.push(() => { snowmobiles = new Snowmobiles(ground, skiers.pisteLines); });
             jobs = new ResortJobs(ground, skiers, village.places, middle);
             // (people on the pistes who need a hand)
             encounters = new Encounters(ground, skiers, village.places);
@@ -318,6 +325,8 @@ export function createResortWorld(slug: string): World {
                     : railways.atStation(x, z) ? 'THE STATION' : '';
                 return what && !pisteAt(x, z) ? what : '';
             });
+            onProgress('Fuelling the helicopter');
+            await nextFrame();
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
             // (now the helicopter can find a spot for your own helipad)
             properties.outside.refresh();
@@ -327,18 +336,22 @@ export function createResortWorld(slug: string): World {
             setPhotoBlocked(() => rescue.active);
             jobs.setAvalanche(rescue, avalanche);
             map.setJob(() => rescue.mapTarget() ?? jobs.mapTarget() ?? encounters.mapTarget() ?? heli.mapTarget());
+            onProgress('Opening the mountain restaurants');
+            await nextFrame();
             restaurants = new ResortRestaurants(ground, village.places);
             // (the rescue flights: an injured skier, and the huts and stations to say where)
             heli.setRescueHelpers(() => skiers.makeAdult(5), restaurants.list.map(r => ({ name: r.name, x: r.x, z: r.z })));
             // the ice cave under the glacier at Klein Matterhorn
-            palace = new GlacierPalace(ground, lifts);
+            later.push(() => { palace = new GlacierPalace(ground, lifts); });
             // (their terraces, busy at lunchtime)
-            terraces = new Terraces(ground, restaurants.list, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z));
+            later.push(() => { terraces = new Terraces(ground, restaurants.list, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z)); });
             // (tandem flights take off from the high stations and land by the village)
-            paragliders = new Paragliders(ground, restaurants.list.filter(r => /^(rothorn|gornergrat|riffelberg|sunnegga|blauherd)/i.test(r.name)), middle);
+            later.push(() => { paragliders = new Paragliders(ground, restaurants.list.filter(r => /^(rothorn|gornergrat|riffelberg|sunnegga|blauherd)/i.test(r.name)), middle); });
             // (the Hörnli hut: where the climb up the Matterhorn starts)
-            climb = new MatterhornClimb(ground, macro, restaurants.list.find(r => /hörnli/i.test(r.name)) ?? null);
-            map.setGuide(() => climb.meetingPoint());
+            later.push(() => { climb = new MatterhornClimb(ground, macro, restaurants.list.find(r => /hörnli/i.test(r.name)) ?? null); });
+            map.setGuide(() => climb?.meetingPoint() ?? null);
+            onProgress('Waking the animals');
+            await nextFrame();
             // the animals: herds near the places they really live, choughs
             // around the restaurants and stations up high
             const grid = resort.terrain;
@@ -347,15 +360,19 @@ export function createResortWorld(slug: string): World {
                 return c < 0 || r < 0 || c >= grid.columns || r >= grid.rows ? 0 : forest.density[r * grid.columns + c];
             };
             // (on a powder day: skiers in the fresh snow between the pistes)
-            freeriders = new Freeriders(ground, skiers, forestAt);
-            wildlife = new Wildlife(ground, macro, forestAt, [
-                ...restaurants.list.map(r => ({ name: r.name, x: r.x, z: r.z })),
-                ...resort.stations.map(st => ({ name: st.name, x: st.point[0], z: st.point[1] }))
-            ]);
-            // the photo book: the animals, the peaks, the famous views
-            setPhotoSubjects(photoSubjects(ground, wildlife));
+            later.push(() => { freeriders = new Freeriders(ground, skiers, forestAt); });
+            later.push(() => {
+                wildlife = new Wildlife(ground, macro, forestAt, [
+                    ...restaurants.list.map(r => ({ name: r.name, x: r.x, z: r.z })),
+                    ...resort.stations.map(st => ({ name: st.name, x: st.point[0], z: st.point[1] }))
+                ]);
+                // the photo book: the animals, the peaks, the famous views
+                setPhotoSubjects(photoSubjects(ground, wildlife));
+            });
             tours = new SkiTours(ground);
             border = new ResortBorder(ground);
+            onProgress('Starting the snow groomers');
+            await nextFrame();
             snowcats = new Snowcats(ground, macro, skiers.pisteLines);
             groomedDay = groomingDay();
             // the snow changes through the day (corduroy, ice, slush...)
@@ -369,6 +386,27 @@ export function createResortWorld(slug: string): World {
                     return { x: r.x, y, z: r.z, mountain: y > 1800 };
                 })
             });
+            // (the rest: one every few frames once the game is showing)
+            // (a step-by-step job, like the streets' meshes, gets a few
+            // milliseconds each frame until it's done)
+            const buildNext = () => {
+                const job = later[0];
+                if (!job) return;
+                try {
+                    if (typeof job === 'function') { later.shift(); job(); }
+                    else {
+                        const until = performance.now() + 8;
+                        let done = false;
+                        while (!done && performance.now() < until) done = !!job.next().done;
+                        if (done) later.shift();
+                    }
+                } catch (error) {
+                    later.shift();
+                    console.error('ALPINE: building later failed', error);
+                }
+                window.setTimeout(buildNext, typeof later[0] === 'function' ? 60 : 16);
+            };
+            window.setTimeout(buildNext, 400);
         },
 
         whilePaused() {
@@ -383,8 +421,8 @@ export function createResortWorld(slug: string): World {
         beforePlayer(dt, input) {
             // the time of day: the sun, the sky and the mountains' shadows
             // (the weather first: after a skip ahead the sky shows the new one at once)
-            if (updateWeatherCycle()) { resetSkiTracks(); freeriders.clearTracks(); }
-            climb.beforePlayer(input);
+            if (updateWeatherCycle()) { resetSkiTracks(); freeriders?.clearTracks(); }
+            climb?.beforePlayer(input);
             rescue.beforePlayer(input);
             // (before the lifts and the trains: on a sled, E is the sled's)
             sledRuns.update(input);
@@ -400,10 +438,10 @@ export function createResortWorld(slug: string): World {
             markers.update(cameraEntity.getPosition());
             updateLampLights(dt, cameraEntity.getPosition());
             snowcats.update(dt, cameraEntity.getPosition());
-            terraces.update(dt, cameraEntity.getPosition());
-            paragliders.update(dt, cameraEntity.getPosition());
-            snowmobiles.update(dt, cameraEntity.getPosition());
-            freeriders.update(dt, cameraEntity.getPosition());
+            terraces?.update(dt, cameraEntity.getPosition());
+            paragliders?.update(dt, cameraEntity.getPosition());
+            snowmobiles?.update(dt, cameraEntity.getPosition());
+            freeriders?.update(dt, cameraEntity.getPosition());
             // a new morning: the pistes were groomed in the night, the
             // old tracks are gone (fresh corduroy)
             const day = groomingDay();
@@ -453,13 +491,13 @@ export function createResortWorld(slug: string): World {
             nightSky.update(daylight.night, cameraEntity.getPosition());
             shops.update(racing);
             restaurants.update(racing || properties.atOwnDoor());
-            climb.update(dt, racing);
-            wildlife.update(dt, cameraEntity);
+            climb?.update(dt, racing);
+            wildlife?.update(dt, cameraEntity);
             windowDetails.update(dt, cameraEntity.getPosition());
             tours.update(racing);
             border.update(dt);
             properties.update(dt, racing);
-            palace.update(dt, racing);
+            palace?.update(dt, racing);
             iglu.update(dt, racing);
             people.update(dt, cameraEntity.getPosition());
             streetLife.update(dt, cameraEntity.getPosition());

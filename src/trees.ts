@@ -265,20 +265,20 @@ function canvasToTexture(canvas: HTMLCanvasElement, name: string): pc.Texture {
     // it, so blurry (far away) versions of the texture don't get dark
     // or white fringes
     const data = new Uint8ClampedArray(pixels);
+    const w = canvas.width, h = canvas.height;
+    const source = new Uint8ClampedArray(data.length);
     for (let pass = 0; pass < 4; pass++) {
-        const source = new Uint8ClampedArray(data);
-        for (let y = 0; y < canvas.height; y++) {
-            for (let x = 0; x < canvas.width; x++) {
-                const i = (y * canvas.width + x) * 4;
+        source.set(data);
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const i = (y * w + x) * 4;
                 if (source[i + 3] > 0) continue;
                 let r = 0, g = 0, b = 0, n = 0;
-                for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-                    const nx = x + dx, ny = y + dy;
-                    if (nx < 0 || ny < 0 || nx >= canvas.width || ny >= canvas.height) continue;
-                    const j = (ny * canvas.width + nx) * 4;
-                    if (source[j + 3] === 0) continue;
-                    r += source[j]; g += source[j + 1]; b += source[j + 2]; n++;
-                }
+                // (the four neighbours; written out: this runs for every pixel)
+                if (x + 1 < w) { const j = i + 4; if (source[j + 3] !== 0) { r += source[j]; g += source[j + 1]; b += source[j + 2]; n++; } }
+                if (x > 0) { const j = i - 4; if (source[j + 3] !== 0) { r += source[j]; g += source[j + 1]; b += source[j + 2]; n++; } }
+                if (y + 1 < h) { const j = i + w * 4; if (source[j + 3] !== 0) { r += source[j]; g += source[j + 1]; b += source[j + 2]; n++; } }
+                if (y > 0) { const j = i - w * 4; if (source[j + 3] !== 0) { r += source[j]; g += source[j + 1]; b += source[j + 2]; n++; } }
                 if (n) { data[i] = r / n; data[i + 1] = g / n; data[i + 2] = b / n; data[i + 3] = 1; }
             }
         }

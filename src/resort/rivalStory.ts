@@ -140,7 +140,7 @@ function cardElement(): HTMLDivElement {
     card = document.createElement('div');
     card.className = 'rival-card';
     card.addEventListener('click', () => { showing = 99; });
-    document.querySelector('#hud')!.appendChild(card);
+    (document.querySelector('.top-centre') ?? document.querySelector('#hud')!).appendChild(card);
     return card;
 }
 

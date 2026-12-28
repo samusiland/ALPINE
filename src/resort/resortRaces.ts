@@ -81,6 +81,12 @@ const REPLAY_AFTER = 1.3;           // seconds after the finish before the TV re
 const MISSED_GATE = 5;              // seconds added for each gate missed
 const DISQUALIFIED = 2;             // ...and this many missed: disqualified (as in a real race, where one is enough)
 const FASTER = 0.94;                // the rivals: this much faster than the slots' paces say (made harder)
+// (a playtest's automated skier won the first club GS by 11 s on Normal: the
+// early races' rivals, from Normal up, are this much closer to a perfect run.
+// Full at levels 1-3, where you're still on rental skis, none from level 7,
+// where the paces already expect better gear. Easy is left as it was.)
+const CLOSER = 0.065;
+const CLOSER_FULL_TO = 3, CLOSER_NONE_FROM = 7;
 const START_REACH = 14;             // metres: this close to a start you can enter
 const OFF_COURSE = 70;              // metres from the line: out of the race
 const IDLE_LIMIT = 25;              // seconds standing still: out of the race
@@ -272,7 +278,7 @@ export class ResortRaces {
         this.ghost = new Ghost(ground);
 
         // On screen: the clock (top), messages (bottom), the results board
-        const hudRoot = document.querySelector('#hud')!;
+        const hudRoot = document.querySelector('#topSlot') ?? document.querySelector('#hud')!;
         this.hud = document.createElement('div');
         this.hud.className = 'race-hud';
         hudRoot.appendChild(this.hud);
@@ -324,7 +330,9 @@ export class ResortRaces {
         const elite = 1 - ELITE_PACE * Math.max(0, level - TOP_RACE_LEVEL);
         for (const race of this.races) {
             const e = race.slot.level >= ELITE_FROM ? elite : 1;
-            for (const f of race.field) f.time = f.base * k * e;
+            const fade = Math.max(0, Math.min(1, (CLOSER_NONE_FROM - race.slot.level) / (CLOSER_NONE_FROM - CLOSER_FULL_TO)));
+            const closer = this.difficulty === 'easy' ? 1 : 1 - CLOSER * fade;
+            for (const f of race.field) f.time = f.base * k * e * closer;
         }
     }
 

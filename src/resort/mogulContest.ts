@@ -130,7 +130,7 @@ export class MogulContest {
         this.course = course;
         this.buildVenue(macro);
 
-        const hudRoot = document.querySelector('#hud')!;
+        const hudRoot = document.querySelector('#topSlot') ?? document.querySelector('#hud')!;
         this.hud = document.createElement('div');
         this.hud.className = 'race-hud';
         hudRoot.appendChild(this.hud);

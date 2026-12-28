@@ -1,5 +1,5 @@
 import * as pc from 'playcanvas';
-import { app } from '../engine';
+import { app, lighting } from '../engine';
 
 // --------------------------------------------------
 // LIGHTS AFTER DARK
@@ -80,6 +80,7 @@ class LampPool {
         if (this.wait > 0) return;
         this.wait = 0.5;
         if (this.on < 0.02) {
+            lighting.lampNear = 0;
             for (const e of this.lights) if (e.enabled) e.enabled = false;
             return;
         }
@@ -89,6 +90,8 @@ class LampPool {
             if (d < LAMP_REACH) near.push({ d, p });
         }
         near.sort((a, b) => a.d - b.d);
+        // (under a lamp the spray and flakes show up again: particleLight.ts)
+        lighting.lampNear = near.length ? this.on * Math.max(0, Math.min(1, 1 - (near[0].d - 6) / 20)) : 0;
         this.lights.forEach((e, i) => {
             const lamp = near[i];
             e.enabled = !!lamp;

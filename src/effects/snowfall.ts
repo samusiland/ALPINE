@@ -1,4 +1,5 @@
 import * as pc from 'playcanvas';
+import { followsLight } from './particleLight';
 import { app, cameraEntity } from '../engine';
 
 // --------------------------------------------------
@@ -118,6 +119,7 @@ export function createSnowfall() {
     material.depthWrite = false;
     material.cull = pc.CULLFACE_NONE;
     material.update();
+    followsLight(material, 1.1);        // (dim at night: particleLight.ts)
 
     const meshInstance = new pc.MeshInstance(mesh, material);
     meshInstance.cull = false;

@@ -41,11 +41,33 @@ const buildStart = performance.now();
 const resortName = new URLSearchParams(location.search).get('resort') ?? 'zermatt';
 
 // "Loading..." message while the world is downloaded and built
-const loading = document.createElement('div');
-loading.className = 'loading-screen';
-loading.innerHTML = `<div class="loading-title">ALPINE<span>.</span></div><div class="loading-text">LOADING</div>`;
-document.body.appendChild(loading);
-const showLoading = (text: string) => { loading.querySelector('.loading-text')!.textContent = text.toUpperCase(); };
+// (it's already up: index.html shows it before this code has arrived)
+const loading = document.querySelector<HTMLDivElement>('#loading') ?? (() => {
+    const element = document.createElement('div');
+    element.className = 'loading-screen';
+    element.innerHTML = `<div class="loading-title">ALPINE<span>.</span></div><div class="loading-bar"><div class="loading-fill"></div></div><div class="loading-text">LOADING</div>`;
+    document.body.appendChild(element);
+    return element;
+})();
+// The bar: how many of the build's steps are done (the count remembered
+// from the last time, so it fills evenly)
+const STEPS_KEY = 'alpine-load-steps';
+const expectedSteps = Math.max(5, Number(localStorage.getItem(STEPS_KEY)) || 20);
+let stepsDone = 0;
+const fill = loading.querySelector<HTMLDivElement>('.loading-fill');
+const showProgress = (share: number) => { if (fill) fill.style.width = `${Math.round(Math.min(0.98, share) * 100)}%`; };
+showProgress(0.08);
+// (each step's time goes to the console, to see what loading spends it on)
+let stepName = 'start', stepAt = performance.now();
+const loadTimes: string[] = [];
+const showLoading = (text: string) => {
+    const now = performance.now();
+    loadTimes.push(`${stepName} ${Math.round(now - stepAt)}`);
+    stepName = text; stepAt = now;
+    loading.querySelector('.loading-text')!.textContent = text.toUpperCase();
+    stepsDone++;
+    showProgress(0.08 + 0.92 * stepsDone / expectedSteps);
+};
 
 const world: World = resortName === 'classic'
     ? (await import('./classic')).world
@@ -74,10 +96,12 @@ initMenu(() => {
     snapCamera();
 });
 
+try { localStorage.setItem(STEPS_KEY, String(stepsDone)); } catch { /* private mode: fine */ }
 loading.remove();
 // (the career hub first, where the world has one: the resort)
 openHub();
-console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)} ms`);
+loadTimes.push(`${stepName} ${Math.round(performance.now() - stepAt)}`);
+console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)} ms (${loadTimes.join(' · ')})`);
 
 // --------------------------------------------------
 // GAME LOOP (runs once per frame; dt = seconds since last frame)

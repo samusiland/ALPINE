@@ -38,8 +38,13 @@ appElement.innerHTML = `
             <div class="piste-name" id="pisteName"></div>
             <div class="snow-state" id="snowState"></div>
         </div>
-        <div class="trick-display" id="trick"></div>
-        <div class="score-display" id="score"></div>
+        <!-- the top middle: a race clock or job (in the slot), the score and
+             messages, stacked in one column so they never print over each other -->
+        <div class="top-centre">
+            <div class="top-slot" id="topSlot"></div>
+            <div class="score-display" id="score"></div>
+            <div class="trick-display" id="trick"></div>
+        </div>
         <div class="hint-display" id="hint"></div>
         <div class="instructions" id="controls"></div>
         <div class="status">MOUNTAIN RUN &nbsp; • &nbsp; PROTOTYPE 01</div>

@@ -111,7 +111,7 @@ export class SlopestyleContest {
         this.end = Math.min(park.to - 4, last + FINISH);
         this.buildVenue(macro);
 
-        const hudRoot = document.querySelector('#hud')!;
+        const hudRoot = document.querySelector('#topSlot') ?? document.querySelector('#hud')!;
         this.hud = document.createElement('div');
         this.hud.className = 'race-hud';
         hudRoot.appendChild(this.hud);

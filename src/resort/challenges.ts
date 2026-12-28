@@ -79,8 +79,10 @@ export class Challenges {
         this.build();
         this.card = document.createElement('div');
         this.card.className = 'challenge-card';
-        const hud = document.querySelector('#hud') ?? document.body;
-        hud.insertBefore(this.card, hud.firstChild);         // (under the piste map)
+        // (in the top-middle column under any message, so they never overlap; hud.ts)
+        const column = document.querySelector('.top-centre');
+        if (column) column.appendChild(this.card);
+        else { const hud = document.querySelector('#hud') ?? document.body; hud.insertBefore(this.card, hud.firstChild); }
         registerChallenges(() => this.html());
         setDailySpots(this.list.map(c => ({ id: c.id, kind: c.kind, name: c.name, target: c.stars[1] })));
         const traps = this.list.filter(c => c.kind === 'speed').length;

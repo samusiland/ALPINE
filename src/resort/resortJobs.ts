@@ -159,7 +159,7 @@ export class ResortJobs {
 
         this.hud = document.createElement('div');
         this.hud.className = 'job-hud';
-        document.querySelector('#hud')!.appendChild(this.hud);
+        (document.querySelector('#topSlot') ?? document.querySelector('#hud')!).appendChild(this.hud);
 
         // a column of light over where to go
         const material = new pc.StandardMaterial();

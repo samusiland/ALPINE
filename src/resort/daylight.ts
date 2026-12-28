@@ -22,6 +22,7 @@ import type { SunShadows } from './sunShadows.ts';
 
 // The moonlight: from the real moon (dayClock.ts moonAt), as bright as
 // it is full; with the moon down only the starlight and the sky's glow
+const NIGHT_ROCK_FILL = 0.4;      // the snow's glow on bare rock at night (terrainMaterial.ts)
 const MOON_LIGHT = 0.42;           // a full moon high up
 const STARLIGHT = 0.13;            // no moon (snow under the stars is still plainly seen)
 const STAR_AZIMUTH = 170, STAR_ELEVATION = 65;
@@ -92,6 +93,8 @@ export class Daylight {
     private readonly shadowBlend: pc.ScopeId;
     private readonly shadowStrength: pc.ScopeId;
     private readonly snowBounce: pc.ScopeId;
+    private readonly nightFill: pc.ScopeId;
+    private readonly fill = [0, 0, 0];
     private readonly bounceMix: pc.ScopeId;
     private readonly bounce = [0, 0, 0];
     private readonly bounceMixValue = [0, 0];
@@ -118,6 +121,7 @@ export class Daylight {
         this.hazeHeight = scope.resolve('hazeHeight');
         this.hazeFalloff = scope.resolve('hazeFalloff');
         this.snowBounce = scope.resolve('snowBounce');
+        this.nightFill = scope.resolve('nightFill');
         this.bounceMix = scope.resolve('bounceSunMix');
         const area = shadows.map(0);
         scope.resolve('bounceSunMap').setValue(area.texture);
@@ -215,6 +219,11 @@ export class Daylight {
         const lit = moon ? 0 : light.intensity * Math.max(0, Math.sin(e * Math.PI / 180)) * SNOW_BOUNCE;
         this.bounce[0] = light.color.r * lit; this.bounce[1] = light.color.g * lit; this.bounce[2] = light.color.b * lit;
         this.snowBounce.setValue(this.bounce);
+        // (at night bare rock isn't black: the snow all round gives back the
+        // moon and starlight, a faint cool light on its faces; terrainMaterial.ts)
+        const fill = NIGHT_ROCK_FILL * this.night * (moon ? 0.6 + 0.4 * Math.min(1, light.intensity / (MOON_LIGHT * 0.6)) : 1);
+        this.fill[0] = 0.78 * fill; this.fill[1] = 0.88 * fill; this.fill[2] = 1.0 * fill;
+        this.nightFill.setValue(this.fill);
         this.bounceMixValue[0] = keyBlend; this.bounceMixValue[1] = moon ? 0 : 1;
         this.bounceMix.setValue(this.bounceMixValue);
 
@@ -231,7 +240,13 @@ export class Daylight {
         this.hazeSunDir.setValue(this.hazeDir);
         this.hazeSunGlow.setValue(this.hazeGlow);
         // (the eye adapts: a darker scene is shown brighter, though night stays night)
-        app.scene.exposure = look.exposure * (1 + 2.2 * (1 - day) + 0.5 * (1 - sunUp) * day);
+        const brighten = 1 + 2.2 * (1 - day) + 0.5 * (1 - sunUp) * day;
+        app.scene.exposure = look.exposure * brighten;
+        // (unshaded snow, the spray and flakes: as bright as snow in this light,
+        // after the camera's brightening; a moonlit night leaves them faint grey)
+        const moonlit = moon ? Math.min(1, light.intensity / (MOON_LIGHT * 0.6)) : 1;
+        const snowLight = 0.22 + 0.78 * (sunUp + (1 - sunUp) * day * 0.55);
+        lighting.particles = Math.max(0.12 + 0.1 * moonlit, snowLight) / brighten;
 
         // ----- the sky, painted again as the sun moves -----
         // Painted at an even brightness, and dimmed smoothly every frame

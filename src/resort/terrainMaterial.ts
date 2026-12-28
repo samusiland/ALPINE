@@ -444,7 +444,9 @@ const SKY_LIGHT = `
         uniform sampler2D {LIT_ENV_ATLAS};
     #endif
 #endif
+uniform vec3 nightFill;         // at night: the snow's glow on bare rock (daylight.ts)
 void addAmbient(vec3 worldNormal) {
+    dDiffuseLight += nightFill * tRock;
     #if LIT_AMBIENT_SOURCE == ENVALATLAS
         vec3 dir = normalize(cubeMapRotate(worldNormal) * vec3(-1.0, 1.0, 1.0));
         vec2 uv = mapUv(toSphericalUv(dir), vec4(128.0, 256.0 + 128.0, 64.0, 32.0) / atlasSize);

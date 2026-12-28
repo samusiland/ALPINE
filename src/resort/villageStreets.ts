@@ -150,6 +150,16 @@ export class VillageStreets {
             return { square, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
         });
         if (!streets.length) return;
+        // (the meshes are built afterwards, a little at a time: buildMeshes)
+        this.meshes = this.buildMeshes(ground, macro, streets);
+    }
+
+    // The streets' meshes, lamps and lights, built a street at a time after
+    // the game has started (resortGame.ts runs it a few milliseconds a frame):
+    // their names and layout (the index, the squares) are ready at once
+    meshes: Generator<void> | null = null;
+
+    private *buildMeshes(ground: ResortGround, macro: MacroMaps, streets: Street[]): Generator<void> {
 
         // footpaths: trodden snow
         const streetTextures = createStreetTexture();
@@ -233,7 +243,16 @@ export class VillageStreets {
         // Lamps keep apart from each other (where streets meet)
         const lamps: Point[] = [];
         const lampNear = (x: number, z: number, d: number) => lamps.some(([lx, lz]) => Math.hypot(lx - x, lz - z) < d);
-        const height = (x: number, z: number) => ground.drawnHeight(x, z);
+        // (the drawn ground's height is slow to work out, and the strips ask
+        // for the same points again and again: remembered, to the centimetre,
+        // while the streets are built)
+        const heights = new Map<number, number>();
+        const height = (x: number, z: number) => {
+            const key = Math.round(x * 100) * 4194304 + Math.round(z * 100);
+            let h = heights.get(key);
+            if (h === undefined) { h = ground.drawnHeight(x, z); heights.set(key, h); }
+            return h;
+        };
         const houseAt = (x: number, z: number, r: number) => findTreeCollision(x, z, r)?.name === 'house';
 
         // Where streets meet: kerbs and snow banks stop at the other
@@ -430,6 +449,7 @@ export class VillageStreets {
                 const bx = p.x + p.rx * (hw + 0.6), bz = p.z + p.rz * (hw + 0.6);
                 addFairyLights(g.metal, g.fairy, [ax, y, az], [bx, y, bz], 0.55);
             }
+            yield;          // (a street at a time: the game carries on in between)
         }
 
         // The squares: paved and cleared like the streets, from edge to edge
@@ -453,6 +473,7 @@ export class VillageStreets {
                 }
             }
         }
+        yield;
 
         const root = new pc.Entity('Village streets');
         app.root.addChild(root);

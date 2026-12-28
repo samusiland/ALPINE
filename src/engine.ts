@@ -200,6 +200,7 @@ pc.ShaderChunks.get(app.graphicsDevice, pc.SHADERLANGUAGE_GLSL).set('ambientPS',
     white.lock().set([255, 255, 255, 255]);
     white.unlock();
     scope.resolve('snowBounce').setValue([0, 0, 0]);
+    scope.resolve('nightFill').setValue([0, 0, 0]);
     scope.resolve('bounceSunMap').setValue(white);
     scope.resolve('bounceSunArea').setValue([0, 0, 0, 0]);
     scope.resolve('bounceSunMix').setValue([0, 0]);
@@ -217,7 +218,10 @@ app.root.addChild(cameraEntity);
 // Sunlight
 // How dark it is (0 day .. 1 night), kept by the daylight for things
 // drawn without lighting (the glider's lines) or glowing faintly at night
-export const lighting = { night: 0 };
+// particles: how bright unshaded snow (spray, flakes) should glow, already
+// allowing for the camera brightening a dark scene (daylight.ts);
+// lampNear: 0..1, how close a lit street lamp is to the camera (nightLights.ts)
+export const lighting = { night: 0, particles: 1, lampNear: 0 };
 
 export const sun = new pc.Entity('Sun');
 

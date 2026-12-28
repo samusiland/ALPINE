@@ -5,9 +5,45 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ALPINE</title>
+    <style>
+      /* the loading screen: here, so it shows before the game's code arrives */
+      html, body { margin: 0; background: #0c1722; }
+      .loading-screen { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: radial-gradient(ellipse at 50% 40%, #2b4a6b, #0c1722); color: white; font-family: Arial, Helvetica, sans-serif; }
+      .loading-title { font-size: 54px; font-weight: bold; letter-spacing: 10px; }
+      .loading-title span { color: #f5bd35; }
+      .loading-bar { width: min(360px, 70vw); height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+      .loading-fill { width: 3%; height: 100%; background: #f5bd35; transition: width 0.4s ease-out; }
+      .loading-text { font-size: 13px; letter-spacing: 3px; color: rgba(255, 255, 255, 0.7); max-width: 70vw; text-align: center; }
+      .loading-tip { position: absolute; bottom: 12vh; max-width: min(560px, 80vw); font-size: 14px; line-height: 1.5; letter-spacing: 1px; text-align: center; color: rgba(255, 255, 255, 0.85); }
+      .loading-tip b { color: #f5bd35; letter-spacing: 2px; font-size: 11px; display: block; margin-bottom: 4px; }
+    </style>
   </head>
   <body>
+    <div id="loading" class="loading-screen">
+      <div class="loading-title">ALPINE<span>.</span></div>
+      <div class="loading-bar"><div class="loading-fill"></div></div>
+      <div class="loading-text">LOADING THE GAME</div>
+      <div class="loading-tip"></div>
+    </div>
     <div id="app"></div>
+    <script>
+      // a tip while you wait (main.ts carries on the progress bar)
+      (function () {
+        var tips = [
+          'Hold SPACE to crouch, and let go at the lip of a jump to pop higher.',
+          'Brake with S and turn at the same time for a hockey stop.',
+          'In the air: A and D spin, W frontflips, S backflips, SHIFT grabs.',
+          'Press M for the piste map: click a lift, a race or a restaurant to go there.',
+          'Press L to watch the last 40 seconds again, from any angle.',
+          'Press C for the helmet cam.',
+          'Racing: clean carved turns close to the gates are fastest. Skidding costs time.',
+          'On a frozen lake, stop and press E to go ice fishing.',
+          'Press J for jobs around the mountain: they pay for better skis.',
+          'Press P for photo mode. The best views are in your photo book.'
+        ];
+        document.querySelector('.loading-tip').innerHTML = '<b>TIP</b>' + tips[Math.floor(Math.random() * tips.length)];
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -105,7 +105,7 @@ export class Encounters {
 
         this.hud = document.createElement('div');
         this.hud.className = 'job-hud';
-        document.querySelector('#hud')!.appendChild(this.hud);
+        (document.querySelector('#topSlot') ?? document.querySelector('#hud')!).appendChild(this.hud);
 
         // a column of light over where to go (as for the jobs)
         const material = new pc.StandardMaterial();
