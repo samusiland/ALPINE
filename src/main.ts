@@ -28,6 +28,7 @@ import { applyEquippedSkis } from './skiDesign';
 import { updateAudio, audioLevels } from './audio';
 import { isPhotoMode, updatePhotoMode } from './photoMode';
 import { isReplay, onReplayRefused, recordReplay, updateReplay } from './replay';
+import { challengeFromAddress } from './challengeLink';
 
 // --------------------------------------------------
 // ALPINE - main entry point
@@ -98,8 +99,10 @@ initMenu(() => {
 
 try { localStorage.setItem(STEPS_KEY, String(stepsDone)); } catch { /* private mode: fine */ }
 loading.remove();
-// (the career hub first, where the world has one: the resort)
-openHub();
+// Opened from a friend's challenge link: straight to its start. Otherwise
+// the career hub first, where the world has one (the resort)
+const challenge = await challengeFromAddress();
+if (!(challenge && world.startChallenge?.(challenge))) openHub();
 loadTimes.push(`${stepName} ${Math.round(performance.now() - stepAt)}`);
 console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)} ms (${loadTimes.join(' · ')})`);
 

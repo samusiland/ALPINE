@@ -14,6 +14,7 @@ import { glowsAtNight, nightLightsOn } from './nightLights.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { Person } from './resortSkiers.ts';
 import type { ResortGround } from './resortGround.ts';
+import { offerChallenge, type Challenge as FriendChallenge } from '../challengeLink';
 import type { Point } from './types.ts';
 
 // --------------------------------------------------
@@ -906,6 +907,15 @@ export class ResortSkiJump {
         return `K ${this.k} · HS ${this.hs}${this.best ? ` · RECORD ${this.best.distance.toFixed(1)} M` : ''}`;
     }
 
+    // A challenge link: up to the start bench, their distance to beat
+    private friend: FriendChallenge | null = null;
+    acceptChallenge(f: FriendChallenge): boolean {
+        this.friend = f;
+        this.goToStart();
+        showTrick(`BEAT ${f.name.toUpperCase()}: ${f.score.toFixed(1)} M ON THE SKI JUMP · K ${this.k}`, 8);
+        return true;
+    }
+
     // Up the stairs to the start bench, ready to go
     goToStart() {
         const [x, z] = this.at(-this.inrunLength + 1.2, 0);
@@ -1310,7 +1320,11 @@ export class ResortSkiJump {
         }
         this.drawBoard();
         this.fans?.cheerFinish();
-        showTrick(`${distance.toFixed(1)} M · ${points.toFixed(1)} POINTS${fell ? ' · FALL' : distance >= this.hs ? ' · HILL SIZE!' : distance >= this.k ? ' · BEYOND K!' : ''}${record}`, 4.5);
+        // (a friend's challenge: did you fly further?)
+        const f = this.friend;
+        const versus = f ? (!fell && distance > f.score ? ` · YOU BEAT ${f.name.toUpperCase()}!` : ` · ${f.name.toUpperCase()}: ${f.score.toFixed(1)} M`) : '';
+        showTrick(`${distance.toFixed(1)} M · ${points.toFixed(1)} POINTS${fell ? ' · FALL' : distance >= this.hs ? ' · HILL SIZE!' : distance >= this.k ? ' · BEYOND K!' : ''}${record}${versus}`, 4.5);
+        if (!fell) offerChallenge({ kind: 'hill', id: 'hill', name: '', score: distance, ghost: null }, 12);
     }
 }
 

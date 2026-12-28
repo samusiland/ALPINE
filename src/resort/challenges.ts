@@ -2,7 +2,11 @@ import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB } from '../meshBuilder';
 import { vertexColorMaterial } from '../materials';
-import { player } from '../player';
+import { player, placePlayer } from '../player';
+import { snapCamera } from '../camera';
+import { resetSkiTracks } from '../effects/skiTracks';
+import { showTrick } from '../hud';
+import { offerChallenge, challengeTarget, type Challenge as FriendChallenge } from '../challengeLink';
 import { settings } from '../settings';
 import { career, earn, registerChallenges, saveCareer } from '../career';
 import { drawOnlyWhenSeen } from './drawDistance.ts';
@@ -62,6 +66,7 @@ export class Challenges {
     private landed: { c: Challenge; metres: number; wait: number } | null = null;
     private readonly card: HTMLDivElement;
     private cardTimer = 0;
+    private friend: FriendChallenge | null = null;     // a friend's result to beat (a challenge link)
 
     constructor(ground: ResortGround, kickers: KickerSpot[]) {
         const started = performance.now();
@@ -326,7 +331,11 @@ export class Challenges {
         const unit = c.kind === 'speed' ? 'KM/H' : 'M';
         const best = Math.max(old, value);
         const next = stars < 3 ? `NEXT ★ ${c.stars[stars]} ${unit}` : 'ALL THREE STARS';
-        this.show(c, `${Math.round(value)} ${unit}`, stars, `${value > old && old > 0 ? 'NEW BEST · ' : old > 0 ? `BEST ${Math.round(best)} ${unit} · ` : ''}${next}`);
+        // (a friend's challenge here: did you beat them?)
+        const f = this.friend?.id === c.id ? this.friend : null;
+        const versus = f ? `${value > f.score ? `YOU BEAT ${f.name.toUpperCase()}` : `${f.name.toUpperCase()}: ${challengeTarget(f, String)}`} · ` : '';
+        this.show(c, `${Math.round(value)} ${unit}`, stars, `${versus}${value > old && old > 0 ? 'NEW BEST · ' : old > 0 ? `BEST ${Math.round(best)} ${unit} · ` : ''}${next}`);
+        offerChallenge({ kind: c.kind === 'speed' ? 'trap' : 'jump', id: c.id, name: '', score: value, ghost: null }, 9);
         dailyChallengeResult(c.id, value);
         chainSkill(c.kind === 'speed' ? 'SPEED TRAP' : 'JUMP ZONE', (c.kind === 'speed' ? value * 3 : value * 15) + stars * 100);
         if (stars > had) {
@@ -344,10 +353,27 @@ export class Challenges {
         this.card.innerHTML = `<div class="challenge-title">${title} · ${c.name.toUpperCase()}</div>
             <div class="challenge-value">${value}</div>
             <div class="challenge-stars">${row}</div>
-            <div class="challenge-detail">${detail}</div>`;
+            <div class="challenge-detail"></div>`;
+        // (as text: it can hold a friend's name from a challenge link)
+        this.card.querySelector('.challenge-detail')!.textContent = detail;
         void this.card.offsetWidth;
         this.card.classList.add('shown');
         this.cardTimer = SHOW_FOR;
+    }
+
+    // A challenge link: placed on the run-in, facing the trap or the jump
+    acceptChallenge(f: FriendChallenge): boolean {
+        const c = this.list.find(c => c.id === f.id && (c.kind === 'speed' ? f.kind === 'trap' : f.kind === 'jump'));
+        if (!c) return false;
+        this.friend = f;
+        const back = c.kind === 'speed' ? RUN_IN * 0.8 : 60;
+        const length = Math.hypot(c.dx, c.dz) || 1;
+        const dx = c.dx / length, dz = c.dz / length;
+        placePlayer(c.x - dx * back, c.z - dz * back, Math.atan2(dx, dz) * 180 / Math.PI);
+        resetSkiTracks();
+        snapCamera();
+        showTrick(`BEAT ${f.name.toUpperCase()}: ${challengeTarget(f, String)} · ${c.kind === 'speed' ? 'SPEED TRAP' : 'JUMP ZONE'} AHEAD`, 8);
+        return true;
     }
 
     // For the piste map

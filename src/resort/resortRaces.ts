@@ -22,6 +22,8 @@ import type { Difficulty } from '../world/maps';
 import type { MacroMaps } from './macroMaps.ts';
 import type { PisteShape, ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
+import { offerChallenge, hideOffer, challengeTarget, type Challenge } from '../challengeLink';
+import { showTrick } from '../hud';
 
 // --------------------------------------------------
 // RACES
@@ -250,6 +252,7 @@ export class ResortRaces {
     private readonly ghost: Ghost;
     private readonly recorder = new GhostRecorder();
     private ghostTime = 0;              // your ghost's time on this course (0: no ghost)
+    private friend: Challenge | null = null;    // a friend's run to beat (a challenge link: challengeLink.ts)
     private splitAt: number[] = [];     // metres down the course of each timing point
     private nextSplit = 0;
     private splitLog: { time: number; diff: number; rank: number; best: number | null }[] = [];
@@ -346,6 +349,16 @@ export class ResortRaces {
             level: r.slot.level,
             board: r.field
         };
+    }
+
+    // A challenge link: straight to its start, their time (and ghost) to beat
+    acceptChallenge(c: Challenge): boolean {
+        const race = this.races.find(r => r.id === c.id);
+        if (!race) return false;
+        this.friend = c;
+        this.goToStart(race);
+        showTrick(`BEAT ${c.name.toUpperCase()}: ${challengeTarget(c, formatTime)} · ENTER TO START`, 8);
+        return true;
     }
 
     // Put you at a race's start (from the map or the career page)
@@ -907,14 +920,17 @@ export class ResortRaces {
         // (the season's next event is open to you, whatever its level)
         const event = nextEvent();
         const seasonEvent = event && event.race.id === near.id;
-        if (level < near.slot.level && !seasonEvent) return this.setHint(`${label}\nREACH LEVEL ${near.slot.level} TO ENTER`);
+        // (a friend's challenge: open to you whatever its level, for the time only)
+        const challenged = this.friend?.id === near.id;
+        if (level < near.slot.level && !seasonEvent && !challenged) return this.setHint(`${label}\nREACH LEVEL ${near.slot.level} TO ENTER`);
         if (player.onFoot) return this.setHint(`${label}\nPUT YOUR SKIS ON (F) TO RACE`);
         const record = career.races[near.id];
         const best_ = record ? `   ·   YOUR BEST ${formatTime(record.best)} (${placeName(record.place)})` : '';
         const rival = this.opponent(near);
         const story = this.grudgeRival(near);
         const grudge_ = story ? `\n3  GRUDGE MATCH VS ${story.name.toUpperCase()}` : '';
-        this.setHint(`${label}   ·   TO BEAT: ${formatTime(near.field[0].time)}${best_}\nENTER  RACE THE FIELD   ·   2  1V1 DUEL VS ${rival.name.toUpperCase()} (${rival.nation})${grudge_}`);
+        const friend_ = challenged && this.friend ? `   ·   ${this.friend.name.toUpperCase()}: ${formatTime(this.friend.score)}` : '';
+        this.setHint(`${label}   ·   TO BEAT: ${formatTime(near.field[0].time)}${friend_}${best_}\nENTER  RACE THE FIELD   ·   2  1V1 DUEL VS ${rival.name.toUpperCase()} (${rival.nation})${grudge_}`);
         if (enter) this.begin(near, 'field');
         else if (duel) this.begin(near, 'duel');
         else if (grudge && story) this.begin(near, 'grudge');
@@ -1012,9 +1028,14 @@ export class ResortRaces {
             const r = this.grudgeRival(race)!;
             const entry = race.field.find(f => f.name === r.short)!;
             this.rival.start(race, r.short, r.nation, entry.time * 0.997, Infinity);
+        } else if (this.friend?.id === race.id) {
+            // (racing a friend's challenge: their ghost, if the link had room for it)
+            if (this.friend.ghost) this.ghost.startWith({ time: this.friend.score, when: '', samples: this.friend.ghost });
+            this.ghostTime = this.friend.score;
         } else if (this.ghost.start(race.id)) {
             this.ghostTime = this.ghost.time;
         }
+        hideOffer();
         this.putUpCourse(race);
         this.showBanners(race, true);
         this.fans.place(race);
@@ -1041,7 +1062,7 @@ export class ResortRaces {
         this.results.classList.remove('open');
         this.hud.classList.add('open');
         this.hud.innerHTML = `
-            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'grudge' ? ` · GRUDGE MATCH VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
+            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'grudge' ? ` · GRUDGE MATCH VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.friend?.id === race.id ? ` · BEAT ${escapeText(this.friend.name.toUpperCase())} ${formatTime(this.friend.score)}` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
             <div class="race-hud-clock">0:00.00</div>
             <div class="race-hud-live"></div>
             <div class="race-hud-gates"></div>
@@ -1141,9 +1162,11 @@ export class ResortRaces {
         // (reputation: a repeat still counts a little, more on the harder settings)
         const repeatRep = first ? 1 : REPEAT_REP;
         const pay = (DIFFICULTY[settings.raceDifficulty] ?? DIFFICULTY.normal).pay;
-        let chf = Math.round(race.slot.prize * share * repeat * pay);
-        let rep = Math.round(race.slot.reputation * share * repeatRep * pay) + 10;
-        earn(chf, rep, place === 1 ? 'RACE WON!' : `${placeName(place).toUpperCase()} PLACE`);
+        // (a friend's challenge above your level: raced for the time only)
+        const forTimeOnly = this.friend?.id === race.id && levelOf(career.reputation).level < race.slot.level && nextEvent()?.race.id !== race.id;
+        let chf = forTimeOnly ? 0 : Math.round(race.slot.prize * share * repeat * pay);
+        let rep = forTimeOnly ? 0 : Math.round(race.slot.reputation * share * repeatRep * pay) + 10;
+        if (!forTimeOnly) earn(chf, rep, place === 1 ? 'RACE WON!' : `${placeName(place).toUpperCase()} PLACE`);
 
         // the duel: who was faster?
         let duel = '';
@@ -1180,6 +1203,10 @@ export class ResortRaces {
         // your ghost: kept if this was your best run here
         const missedAny = race.gates.some(g => g.result === 'missed');
         const ghostSaved = !missedAny && this.recorder.saveIfBest(race.id, time);
+        // a friend's challenge: how you did against them; and send yours on
+        const friend = this.friend?.id === race.id && this.mode === 'field' ? this.friend : null;
+        const friendLine = friend ? `<div class="duel-result ${time < friend.score ? 'won' : 'lost'}"><div class="duel-title">${time < friend.score ? `YOU BEAT ${escapeText(friend.name.toUpperCase())}` : `${escapeText(friend.name.toUpperCase())} WAS FASTER`}</div><div class="duel-line">${formatTime(time)} vs ${formatTime(friend.score)} · ${time < friend.score ? '−' : '+'}${Math.abs(time - friend.score).toFixed(2)}${forTimeOnly ? ' · ABOVE YOUR LEVEL: NO PRIZE' : ''}</div></div>` : '';
+        offerChallenge({ kind: 'race', id: race.id, name: '', score: time, ghost: missedAny ? null : this.recorder.recorded }, 30);
         if (this.splitLog.length === this.splitAt.length) saveSplitsIfBest(race.id, time, this.splitLog.map(s => s.time));
         const sign = (d: number) => `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`;
         const winnerGap = time - (this.mode === 'field' ? race.field[0].time : this.rival.crashed ? time : this.rival.time);
@@ -1200,11 +1227,11 @@ export class ResortRaces {
             <div class="race-results-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
             <div class="race-results-piste">${race.name}</div>
             <div class="race-results-place place-${Math.min(place, 4)}">${place === 1 ? 'WINNER' : placeName(place).toUpperCase()}</div>
-            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${splitLine}${duel}
+            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${splitLine}${duel}${friendLine}
             ${season ? `<div class="season-line">${season}</div>` : ''}
             <div class="race-board">${rows}</div>
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${pay !== 1 ? `  ·  ${DIFFICULTY[settings.raceDifficulty].label.toUpperCase()}: PRIZES ×${pay}` : ''}${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
-            <div class="race-results-keys">ENTER RACE AGAIN  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
+            <div class="race-results-keys">ENTER RACE AGAIN  ·  Y CHALLENGE A FRIEND  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
         this.hud.classList.remove('open');
         // for the replay: the finish
         markReplay(`FINISH  ·  ${formatTime(time)}  ·  ${place === 1 ? 'IN THE LEAD' : placeName(place).toUpperCase()}`, place === 1, true);
@@ -1444,4 +1471,9 @@ function bannerMaterial(text: string, macro: MacroMaps): pc.StandardMaterial {
     applyMountainLight(m, macro);
     m.update();
     return m;
+}
+
+// A name from outside (a challenge link) inside HTML: as plain text
+function escapeText(text: string): string {
+    return text.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 }

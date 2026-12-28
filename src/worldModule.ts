@@ -1,3 +1,4 @@
+import type { Challenge } from './challengeLink';
 import type { PlayerInput } from './input';
 
 // --------------------------------------------------
@@ -24,6 +25,9 @@ export interface World {
     // Metres to add to a height in the game to get the altitude above sea
     // level shown on screen (0 for real resorts: their heights already are)
     altitudeOffset: number;
+    // A friend's challenge link (challengeLink.ts): go to its start; false
+    // if this world hasn't got that course (optional)
+    startChallenge?(c: Challenge): boolean;
     // Extra things test scripts can reach in `npm run dev`
     devHelpers: Record<string, unknown>;
 }

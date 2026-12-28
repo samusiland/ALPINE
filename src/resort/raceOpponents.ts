@@ -294,6 +294,11 @@ export class GhostRecorder {
         this.samples.push(x, y, z, heading, lean);
     }
 
+    // This run's samples (for a challenge link)
+    get recorded(): Float32Array {
+        return new Float32Array(this.samples);
+    }
+
     // Kept if it's your best on this course
     saveIfBest(raceId: string, time: number): boolean {
         const old = loadGhost(raceId);
@@ -354,6 +359,12 @@ export class Ghost {
         this.run = loadGhost(raceId);
         this.figure.show(!!this.run);
         return !!this.run;
+    }
+
+    // Someone else's run (a friend's, from a challenge link)
+    startWith(run: GhostRun) {
+        this.run = run;
+        this.figure.show(true);
     }
 
     stop() {

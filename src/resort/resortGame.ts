@@ -512,6 +512,13 @@ export function createResortWorld(slug: string): World {
         // (and between the houses, the village's name)
         placeAt: (x, z) => (palace?.isInside ? 'Glacier Palace · 15 m under the ice' : iglu?.isInside ? 'Iglu-Dorf · 2,727 m' : '') || streets.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
 
+        // A friend's challenge link: straight to its start
+        startChallenge: c => {
+            if (c.kind === 'race') return races.acceptChallenge(c);
+            if (c.kind === 'trap' || c.kind === 'jump') return challenges.acceptChallenge(c);
+            return skiJump ? skiJump.acceptChallenge(c) : false;
+        },
+
         mapOpen: () => map.isOpen(),
         updateMap: dt => map.update(dt),
         // Real heights are already metres above sea level
