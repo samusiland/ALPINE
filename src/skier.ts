@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from './engine';
 import { player, CRASH_DURATION, SKIS_OFF_SWAP, SKIS_ON_SWAP } from './player';
-import { slopeAlong, headingFromFallLine, drawnLift, offPisteAmount, mogulAt } from './world/ground';
+import { slopeAlong, surfaceHeight, headingFromFallLine, drawnLift, offPisteAmount, mogulAt } from './world/ground';
 import { MeshBuilder } from './meshBuilder';
 import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
 import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
@@ -789,6 +789,8 @@ const flipOffset = new pc.Vec3();
 const BODY_MIDDLE = new pc.Vec3(0, 0.9, 0);
 let visualFlip = 0;
 let slideStance = 0;
+const skiRest = [0, 0];                  // how much higher the snow is under each ski than between them (m)
+const SKI_RESTS = [-0.5, 0, 0.35, 0.7];  // where along a ski that's measured (m ahead of the boot)
 let grabAmount = 0;
 
 // Small natural movements
@@ -988,8 +990,15 @@ export function updateSkierModel(
     // Follow the slope of the snow (front of the skis lower going downhill)
     const headingRadians = facingHeading * Math.PI / 180;
     const slope = slopeAlong(player.x, player.z, Math.sin(headingRadians), Math.cos(headingRadians));
-    const targetPitch = player.riding ? 0 : onSnow ? -Math.atan(slope) * 180 / Math.PI : slopePitch * 0.98;
-    slopePitch += (targetPitch - slopePitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
+    let targetPitch = player.riding ? 0 : onSnow ? -Math.atan(slope) * 180 / Math.PI : slopePitch * 0.98;
+    // (off a jump: the skis come round to lie along the snow you'll land on,
+    // whichever way you're facing in a spin)
+    const jumping = player.airborne && !player.gliding && !player.wingsuit && !player.skiJumper;
+    if (jumping) {
+        const a = headingRadians + player.airRotation * Math.PI / 180;
+        targetPitch = Math.max(-35, Math.min(35, -Math.atan(slopeAlong(player.x, player.z, Math.sin(a), Math.cos(a))) * 180 / Math.PI));
+    }
+    slopePitch += (targetPitch - slopePitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : jumping ? 3.5 : 2));
 
     // (under the wing the body swings out with the bank)
     flyRoll = approach(flyRoll, player.gliding ? -player.glideBank * 0.9 : 0, 4, dt);
@@ -1076,6 +1085,27 @@ export function updateSkierModel(
     const edgeRoll = onSnow ? (lean + legRoll) * (1 - crash) : 0;
     const edgeTan = Math.tan(Math.max(-50, Math.min(50, edgeRoll)) * Math.PI / 180);
     const footLift = legs.map(leg => -leg.side * FOOT_SPACING * edgeTan);
+
+    // Each ski lies on the snow under it: across a slope the uphill leg
+    // bends and the downhill one stretches (otherwise that ski would dip
+    // into the snow, and the other hang above it)
+    const skiing = onSnow && crash === 0 && !player.onFoot && !player.sledding && !player.fishing && player.sliding < 0;
+    const legsYaw = (facingHeading + hockeyTwist) * Math.PI / 180, legsX = Math.sin(legsYaw), legsZ = Math.cos(legsYaw);
+    const under = player.y + lift(), nose = Math.tan(slopePitch * Math.PI / 180);
+    legs.forEach((leg, i) => {
+        let rest = 0;
+        if (skiing) {
+            rest = -Infinity;
+            for (const along of SKI_RESTS) {
+                const x = player.x + legsZ * leg.side * FOOT_SPACING + legsX * along;
+                const z = player.z - legsX * leg.side * FOOT_SPACING + legsZ * along;
+                rest = Math.max(rest, surfaceHeight(x, z) + drawnLift(x, z) - (under - nose * along));
+            }
+            rest = Math.max(-0.12, Math.min(0.16, rest));
+        }
+        skiRest[i] = approach(skiRest[i], rest, 20, dt);
+        footLift[i] += skiRest[i] * Math.hypot(1, edgeTan);
+    });
 
     // Walking: each foot steps forward in turn and lifts while it swings
     walkAmount = approach(walkAmount, (player.onFoot || player.skinning) && !player.riding ? Math.min(1, player.speed / 0.6) : 0, 6, dt);
@@ -1536,11 +1566,26 @@ export function eyePoint(out: pc.Vec3): pc.Vec3 {
     return neck.getWorldTransform().transformPoint(eyeLocal, out);
 }
 
+// How a trick has turned the whole body, for the helmet cam: the flip
+// (degrees, + forwards), the middle it turns round and where your feet
+// would be without it (in the world), and how far the skis point down
+export const trickTurn = { flip: 0, middle: new pc.Vec3(), feet: new pc.Vec3(), skisDown: 0 };
+export function readTrickTurn() {
+    // (lying forward in the wingsuit is no trick)
+    const tricking = suitTilt < 1;
+    trickTurn.flip = tricking ? visualFlip : 0;
+    trickTurn.feet.copy(skier.getPosition());
+    if (tricking) trickTurn.feet.sub(flipOffset);
+    trickTurn.middle.add2(trickTurn.feet, BODY_MIDDLE);
+    trickTurn.skisDown = slopePitch;
+    return trickTurn;
+}
+
 // ---------- THE HELMET CAM (camera.ts) ----------
 // Seen from on top of your helmet, your own body would fill the view, and
 // the boots would show empty from above: all of it is hidden then (made
 // invisible, not switched off, so the joints still move and whatever hangs
-// on them keeps its place). Only the skis stay: their tips show at the
+// on them keeps its place). Only the skis and bindings stay: the tips show at the
 // bottom of the view (a sled you're on stays too: it isn't part of you)
 let bodyHidden: 'no' | 'all' | 'head' = 'no';
 const hidden: pc.MeshInstance[] = [];
@@ -1553,7 +1598,7 @@ export function hideBody(hide: boolean, headOnly = false) {
     for (const meshInstance of hidden) meshInstance.visible = true;
     hidden.length = 0;
     if (!hide) return;
-    const parts = (headOnly ? neck : lowerBody).find(node => !!(node as pc.Entity).render && node.name !== 'Ski') as pc.Entity[];
+    const parts = (headOnly ? neck : lowerBody).find(node => !!(node as pc.Entity).render && !SKI_PARTS.includes(node.name)) as pc.Entity[];
     if (!headOnly) for (const node of skier.children) if (node.name === 'Jacket' || node.name === 'Pants' || node.name === 'Clothing Details') parts.push(node as pc.Entity);
     for (const part of parts) for (const meshInstance of part.render!.meshInstances) {
         if (!meshInstance.visible) continue;

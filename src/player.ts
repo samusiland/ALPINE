@@ -21,7 +21,6 @@ import { judgeLanding, endRun, scoreSlide } from './tricks';
 import { airRotation } from './skierRating';
 import { showTrick } from './hud';
 import type { PlayerInput } from './input';
-import { settings } from './settings';
 import { glideStep, openWing, flight, LOWEST_OPENING } from './gliderFlight';
 import { wingsuitStep, spreadWingsuit, suitFlight, LOWEST_SPREAD } from './wingsuitFlight';
 import { careerFlight } from './career';
@@ -984,6 +983,20 @@ function settleRotation(angle: number, unit: number, maxRate: number, dt: number
     return angle + Math.sign(error) * step;
 }
 
+// ---------- TOP SPEED ----------
+// Nothing holds you back up to 140 km/h; above that it gets harder and
+// harder to go any faster, and 150 is as fast as it goes
+const SPEED_EASES = 140 / 3.6;
+const SPEED_TOP = 150 / 3.6;
+function limitSpeed(next: number): number {
+    const gain = next - player.speed;
+    if (gain > 0 && next > SPEED_EASES) {
+        const from = Math.max(player.speed, SPEED_EASES);
+        next = from + (next - from) * Math.max(0, (SPEED_TOP - from) / (SPEED_TOP - SPEED_EASES));
+    }
+    return clamp(next, 0, SPEED_TOP);
+}
+
 // ---------- ONE SMALL PHYSICS STEP ----------
 let bareWarned = false;          // (the 'no snow' warning is shown once on the way in)
 
@@ -1003,7 +1016,7 @@ function sledStep(dt: number, steering: number, braking: boolean, crashed: boole
     if (braking) acceleration -= SLED_BRAKE * Math.min(1, 0.3 + player.speed / 2);
     if (player.tucking && player.speed < SLED_PUSH_MAX) acceleration += SLED_PUSH;
     if (crashed) acceleration -= CRASH_BRAKE;
-    player.speed = clamp(player.speed + acceleration * dt, 0, settings.maxSpeedKmh / 3.6);
+    player.speed = limitSpeed(player.speed + acceleration * dt);
 
     let turnRate = crashed ? 0 : steering * SLED_TURN * Math.max(SLED_TURN_SLOW, Math.min(1, player.speed / 4)) * (braking ? 1.4 : 1);
     // The runners grip sideways: gravity's pull across a tilt (towards the
@@ -1121,9 +1134,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
             acceleration -= CRASH_BRAKE;
         }
 
-        // Top speed comes from the settings menu (km/h -> m/s)
-        const maxSpeed = settings.maxSpeedKmh / 3.6;
-        player.speed = clamp(player.speed + acceleration * dt, 0, maxSpeed);
+        player.speed = limitSpeed(player.speed + acceleration * dt);
 
         player.heading += Math.sign(player.edge) * turnRate * 180 / Math.PI * dt;
         // (the classic mountain keeps you facing down the hill; on a real

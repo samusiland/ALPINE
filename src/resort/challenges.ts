@@ -7,7 +7,6 @@ import { snapCamera } from '../camera';
 import { resetSkiTracks } from '../effects/skiTracks';
 import { showTrick } from '../hud';
 import { offerChallenge, challengeTarget, type Challenge as FriendChallenge } from '../challengeLink';
-import { settings } from '../settings';
 import { career, earn, registerChallenges, saveCareer } from '../career';
 import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { chainSkill } from '../skillChain';
@@ -413,8 +412,8 @@ function saved(kind: 'speed' | 'jump'): Record<string, number> {
 }
 
 function starsFor(c: Challenge, value: number): number {
-    // (if the menu limits your top speed, a trap asks no more than you can do)
-    const cap = c.kind === 'speed' ? settings.maxSpeedKmh : Infinity;
+    // (a trap asks no more than you can do: over 140 km/h the air holds you back, see player.ts)
+    const cap = c.kind === 'speed' ? 140 : Infinity;
     let n = 0;
     c.stars.forEach((need, k) => { if (value >= Math.min(need, cap * [0.6, 0.8, 0.95][k])) n = k + 1; });
     return n;

@@ -377,12 +377,6 @@ function buildMenu(): HTMLDivElement {
                 <div class="menu-heading">GAME</div>
 
                 <div class="menu-row">
-                    <div class="menu-label">Top speed</div>
-                    <input type="range" min="60" max="140" step="10" data-setting="maxSpeedKmh">
-                    <div class="menu-value" data-value="maxSpeedKmh"></div>
-                </div>
-
-                <div class="menu-row">
                     <div class="menu-label">Camera distance</div>
                     <input type="range" min="0.7" max="1.5" step="0.1" data-setting="cameraDistance">
                     <div class="menu-value" data-value="cameraDistance"></div>
@@ -623,10 +617,6 @@ function refreshMenu(menu: HTMLDivElement) {
             swatch.classList.toggle('selected', swatch.dataset.color === settings.outfit[key]);
         });
     });
-
-    const speedSlider = menu.querySelector<HTMLInputElement>('[data-setting="maxSpeedKmh"]')!;
-    speedSlider.value = String(settings.maxSpeedKmh);
-    menu.querySelector('[data-value="maxSpeedKmh"]')!.textContent = `${settings.maxSpeedKmh} km/h`;
 
     const cameraSlider = menu.querySelector<HTMLInputElement>('[data-setting="cameraDistance"]')!;
     cameraSlider.value = String(settings.cameraDistance);
@@ -973,7 +963,6 @@ export function initMenu(onRestart: () => void) {
             return;
         }
 
-        if (slider.dataset.setting === 'maxSpeedKmh') settings.maxSpeedKmh = Number(slider.value);
         if (slider.dataset.setting === 'cameraDistance') settings.cameraDistance = Number(slider.value);
         if (slider.dataset.setting === 'npcs') settings.npcs = Number(slider.value);
         if (slider.dataset.setting === 'volume') settings.volume = Number(slider.value);

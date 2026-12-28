@@ -35,7 +35,6 @@ export interface Settings {
     outfit: Outfit;
     heli: HeliPaint;
     weather: Weather;
-    maxSpeedKmh: number;
     cameraDistance: number;   // 1 = normal, 0.7 = close, 1.5 = far
     shadowQuality: ShadowQuality;
     graphics: GraphicsQuality;
@@ -65,7 +64,6 @@ const DEFAULT_SETTINGS: Settings = {
     },
     heli: { body: '#eceef0', stripe: '#162a5c' },
     weather: 'clear',
-    maxSpeedKmh: 140,
     cameraDistance: 1,
     shadowQuality: 'medium',
     graphics: 'auto',
@@ -91,7 +89,6 @@ function loadSettings(): Settings {
             Object.assign(settings.heli, saved.heli);
             settings.map = saved.map ?? settings.map;
             settings.weather = saved.weather ?? settings.weather;
-            settings.maxSpeedKmh = saved.maxSpeedKmh ?? settings.maxSpeedKmh;
             settings.cameraDistance = saved.cameraDistance ?? settings.cameraDistance;
             settings.shadowQuality = saved.shadowQuality ?? settings.shadowQuality;
             settings.graphics = saved.graphics ?? settings.graphics;

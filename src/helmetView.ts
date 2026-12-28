@@ -133,6 +133,14 @@ export function updateHelmetView(dt: number, show: number, eye: pc.Vec3, turn: p
             const pull = Math.max(player.glideBrake, Math.max(0, Math.min(1, s * player.glideBank / 40)));
             want.set(out * (0.4 - 0.05 * pull), 0.06 + 0.06 * player.glideSpeedBar - 0.36 * pull, 0.62 - 0.05 * pull);
             aim.set(4, 4, 52 - 34 * pull);
+        } else if (player.airborne && player.grabbing) {
+            // (a grab: the right hand reaches down to the ski, the left out for style)
+            if (s < 0) { want.set(out * 0.24, -0.6, 0.6); aim.set(80, 4, -35); }
+            else { want.set(out * 0.6, -0.16, 0.66); aim.set(34, 34, 24); }
+        } else if (player.airborne && player.flipInput !== 0) {
+            // (tucked up tight to turn over fast)
+            want.set(out * 0.3, -0.4, 0.58);
+            aim.set(62, 8, 24);
         } else if (player.airborne) {
             want.set(out * 0.56, -0.27 + 0.03 * Math.sin(clock * 5 + s), 0.72);
             aim.set(28, 20, 18);
