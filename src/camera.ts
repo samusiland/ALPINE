@@ -14,7 +14,8 @@ import { showTrick } from './hud';
 //
 // - Sits behind the skier and turns with the direction they ski
 // - Pulls back and widens the view at speed, for a sense of speed
-// - Never goes into the snow
+// - Never goes into the snow, or into a house: it comes in closer when
+//   there's a wall behind you, and up over your head right against one
 // - Doesn't spin with aerial tricks (it follows the travel direction)
 // - When the menu is open, swings round to show the skier from the front
 // - On the chairlift, watches from beside the chair
@@ -47,6 +48,23 @@ let indoorView: ((position: pc.Vec3, target: pc.Vec3) => boolean) | null = null;
 export function setIndoorView(view: ((position: pc.Vec3, target: pc.Vec3) => boolean) | null) {
     indoorView = view;
 }
+
+// Houses the camera must stay out of (resort/houseWalls.ts): how much of
+// the way from a to b, 0 to 1, is clear of them, and whether a spot is
+// right beside one
+type CameraWalls = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => number;
+let cameraWalls: CameraWalls | null = null;
+let besideHouse: (x: number, z: number) => boolean = () => false;
+export function setCameraWalls(walls: CameraWalls, beside: (x: number, z: number) => boolean) {
+    cameraWalls = walls;
+    besideHouse = beside;
+}
+const HEAD_UP_FROM_BODY = 0.5;  // your head, above the middle of your body (m)
+const OVERHEAD = 1.9;           // less room than this behind you: the camera rises over your head
+const INDOOR_BODY = 0.8;        // indoors, closer to you than this it looks out of your own eyes
+let room = Infinity;            // metres the chase camera has behind you (its full distance when nothing's in the way)
+let showTurn = 0;               // the menu's view: degrees round from straight in front of you, where there's room
+let showFrom: { x: number; z: number } | null = null;   // (worked out for you standing here)
 
 // Behind a start screen (the career hub): a camera of its own, away from
 // the skier. Called every frame (menuOpen says whether the menu is up);
@@ -249,6 +267,8 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         lastWantedY = cameraY;
         speedAmount = Math.min(1, player.speed / FULL_SPEED);
         rideAmount = player.riding && !player.inTaxi ? 1 : 0;
+        room = Infinity;
+        showFrom = null;
         snapNextFrame = false;
     }
 
@@ -306,8 +326,36 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     cameraY = Math.max(cameraY, surfaceHeight(x, z) + MIN_CLEARANCE);
 
     chasePosition.set(x, cameraY, z);
-    // (looking around, it looks at the skier, not ahead down the slope)
-    const ahead = LOOK_AHEAD * (1 - 0.5 * foot) * (1 - Math.min(1, (Math.abs(lookYaw) + Math.abs(lookPitch)) / 35));
+
+    // ---------- HOUSES IN THE WAY ----------
+    // Straight in front of the wall between you and the camera (gliding in
+    // when you ski past a corner), and slowly back out again
+    const headY = focusY + HEAD_UP_FROM_BODY;
+    const wide = Math.hypot(x - player.x, cameraY - headY, z - player.z);
+    let nearWall = false;
+    if (cameraWalls && !flying && !(player.riding && !player.inTaxi)) {
+        const free = cameraWalls(player.x, headY, player.z, x, cameraY, z) * wide;
+        if (free >= wide && room >= wide - 0.02) room = wide;
+        else if (free < room) room = dt === 0 || (player.speed < 6 && !player.inTaxi) ? free : approach(Math.min(room, wide), free, 16, dt);
+        else room = Math.min(free, approach(room, wide, 2.5, dt));
+        nearWall = room < wide - 0.02;
+        if (nearWall) {
+            const t = room / wide;
+            const px = player.x + (x - player.x) * t, pz = player.z + (z - player.z) * t;
+            let py = headY + (cameraY - headY) * t;
+            if (room < OVERHEAD) {
+                // (up along a ball round your head: as far away as OVERHEAD, just higher)
+                const over = Math.max(py, headY + Math.sqrt(Math.max(0, OVERHEAD * OVERHEAD - (across * t) ** 2)));
+                py += (over - py) * cameraWalls(px, py, pz, px, over, pz);
+            }
+            chasePosition.set(px, Math.max(py, surfaceHeight(px, pz) + 0.7), pz);
+        }
+    } else room = wide;
+
+    // (looking around, it looks at the skier, not ahead down the slope;
+    // from over your head nearly straight down at you)
+    const ahead = LOOK_AHEAD * (1 - 0.5 * foot) * (1 - Math.min(1, (Math.abs(lookYaw) + Math.abs(lookPitch)) / 35))
+        * (nearWall ? Math.max(0.3, Math.min(1, room / 3)) : 1);
     chaseTarget.set(
         player.x + forwardX * ahead,
         focusY + 0.3 + 2.2 * fly + 0.4 * foot + 1.2 * heli + 0.7 * climb,
@@ -439,7 +487,21 @@ export function updateCamera(dt: number, menuOpen: boolean) {
 
     // ---------- MENU (SHOWCASE) VIEW ----------
     // In front of the skier, slightly to one side, looking at them
-    const facing = (player.heading + player.landedRotation + player.airRotation) * Math.PI / 180;
+    // (a house in front of you: from the first side that has room)
+    const ahead0 = player.heading + player.landedRotation + player.airRotation;
+    if (!menuOpen && showcaseAmount < 0.01) showFrom = null;
+    else if (cameraWalls && (!showFrom || Math.hypot(feet.x - showFrom.x, feet.z - showFrom.z) > 0.5)) {
+        showFrom = { x: feet.x, z: feet.z };
+        let best = -1;
+        for (const turn of [0, 40, -40, 80, -80, 120, -120, 160]) {
+            const a = (ahead0 + turn) * Math.PI / 180;
+            const sx = feet.x + Math.sin(a) * 5.2 + Math.cos(a) * 1.2, sz = feet.z + Math.cos(a) * 5.2 - Math.sin(a) * 1.2;
+            const free = cameraWalls(feet.x, bodyY + HEAD_UP_FROM_BODY, feet.z, sx, Math.max(bodyY + 0.4, surfaceHeight(sx, sz) + 0.8), sz);
+            if (free > best + 0.05) { best = free; showTurn = turn; }
+            if (free === 1) break;
+        }
+    }
+    const facing = (ahead0 + (showFrom ? showTurn : 0)) * Math.PI / 180;
     const frontX = Math.sin(facing);
     const frontZ = Math.cos(facing);
     const sideX = Math.cos(facing);
@@ -455,6 +517,13 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         Math.max(bodyY + 0.4 + 1.5 * fly, surfaceHeight(showcaseX, showcaseZ) + 0.8),
         showcaseZ
     );
+    if (cameraWalls && showFrom) {
+        const free = cameraWalls(feet.x, bodyY + HEAD_UP_FROM_BODY, feet.z, showcasePosition.x, showcasePosition.y, showcasePosition.z);
+        if (free < 1) showcasePosition.set(
+            feet.x + (showcasePosition.x - feet.x) * free,
+            bodyY + HEAD_UP_FROM_BODY + (showcasePosition.y - bodyY - HEAD_UP_FROM_BODY) * free,
+            feet.z + (showcasePosition.z - feet.z) * free);
+    }
     // Aim a little to the side so the skier appears to the right of the menu
     showcaseTarget.set(
         feet.x - sideX * (1.8 + 2.2 * fly),
@@ -469,7 +538,10 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     // In your home (resort/homeInterior.ts): close behind you, kept
     // inside the walls (and no swinging round to the front for the menu)
     let mix = blend;
-    if (indoorView && indoorView(chasePosition, chaseTarget)) mix = 0;
+    const inside = !!indoorView && indoorView(chasePosition, chaseTarget);
+    if (inside) mix = 0;
+    // (your back against a wall: the camera is where your head is)
+    const ownEyes = inside && Math.hypot(chasePosition.x - feet.x, chasePosition.z - feet.z) < INDOOR_BODY && chasePosition.y - feet.y < 2.1;
 
     // ---------- THE START SCREEN'S OWN VIEW ----------
     const sceneryFov = askSceneries(dt, menuOpen);
@@ -490,13 +562,14 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     }
 
     // ---------- COMBINE ----------
-    hideBody(helmet > 0.6 && mix < 0.4, helmetPeek > 0.5);
+    hideBody(ownEyes || (helmet > 0.6 && mix < 0.4), !ownEyes && helmetPeek > 0.5);
     finalPosition.lerp(chasePosition, showcasePosition, mix);
     finalTarget.lerp(chaseTarget, showcaseTarget, mix);
 
     cameraEntity.setPosition(finalPosition);
-    // (your own arms are closer than anything else gets: drawn from nearer by)
-    const close = helmet > 0.5 && mix < 0.4;
+    // (your own arms, and walls right beside the camera: drawn from nearer
+    // by. From further off, a strip of a wall it stands next to goes missing)
+    const close = (helmet > 0.5 && mix < 0.4) || inside || besideHouse(finalPosition.x, finalPosition.z);
     if (close && !farNear) { farNear = cameraEntity.camera!.nearClip; cameraEntity.camera!.nearClip = HELMET_NEAR; }
     else if (!close && farNear) { cameraEntity.camera!.nearClip = farNear; farNear = 0; }
     // (the helmet cam tips with your lean: the up direction leans the same way)

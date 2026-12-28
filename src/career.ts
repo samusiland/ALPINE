@@ -619,7 +619,7 @@ export function careerPageHtml(life = ''): string {
                 <button class="menu-button danger" data-action="new-career">START A NEW CAREER</button>
             </div>`,
         goals: sections('goals') + challengesHtml(),
-        races: seasonHtml() + racesHtml(),
+        races: seasonHtml() + sections('races') + racesHtml(),
         sponsors: sponsors.html() || '<div class="menu-section"><div class="career-help">No sponsors yet: win races and climb the levels, and offers come in.</div></div>',
         life: life + sections('life'),
         fishing: sections('fishing')      // (fishingLog.ts)

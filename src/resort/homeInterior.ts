@@ -71,6 +71,8 @@ export interface HomeSite {
 const WALK = 1.5;                   // m/s
 const TURN = 130;                   // degrees a second
 const BODY = 0.3;                   // m: your width (to walls and furniture)
+const CAMERA_BACK = 2.1;            // m: the camera behind you
+const CAMERA_GAP = 0.22;            // m: it keeps this far from walls and tall furniture
 const FADE = 0.3;                   // seconds to black and back
 
 // ---------- colours ----------
@@ -150,6 +152,8 @@ function block(x0: number, y0: number, z0: number, x1: number, y1: number, z1: n
 // Furniture footprints, to walk round (in room directions)
 interface Footprint { x0: number; z0: number; x1: number; z1: number }
 let solids: Footprint[] = [];
+let talls: Footprint[] = [];        // (the parts that reach the camera's height: a chimney, bookshelves)
+const TALL = 1.6;                   // m
 
 // Build a piece at (x, z) turned `degrees` (its front, +z, turns with it),
 // and remember its footprint (w × d) to walk round
@@ -158,6 +162,7 @@ function place(x: number, z: number, degrees: number, w: number, d: number, buil
     const m = new pc.Mat4().setTRS(new pc.Vec3(x, 0, z), new pc.Quat().setFromEulerAngles(0, degrees, 0), pc.Vec3.ONE);
     turn = new pc.Mat4().setTRS(pc.Vec3.ZERO, new pc.Quat().setFromEulerAngles(0, degrees, 0), pc.Vec3.ONE);
     b.transform = m; glassB.transform = m; glowB.transform = m;
+    const first = b.vertexCount;
     build();
     b.transform = before; glassB.transform = before; glowB.transform = before;
     turn = beforeTurn;
@@ -165,6 +170,8 @@ function place(x: number, z: number, degrees: number, w: number, d: number, buil
         const across = Math.abs(Math.round(degrees / 90)) % 2 === 1;
         const hw = (across ? d : w) / 2, hd = (across ? w : d) / 2;
         solids.push({ x0: x - hw, z0: z - hd, x1: x + hw, z1: z + hd });
+        const tall = b.spanAbove(first, TALL);
+        if (tall) talls.push(tall);
     }
 }
 
@@ -527,6 +534,7 @@ interface Room {
     fx: number; fz: number;         // in from the door
     left: number; right: number; depth: number; height: number;
     solids: Footprint[];
+    talls: Footprint[];
     bed: { x: number; z: number } | null;
     wasOnFoot: boolean;
     photos: { material: pc.StandardMaterial; texture: pc.Texture | null; gone: boolean }[];
@@ -681,6 +689,7 @@ export class HomeInterior {
         b = new MeshBuilder(); glassB = new MeshBuilder(); glowB = new MeshBuilder();
         turn = new pc.Mat4();
         solids = [];
+        talls = [];
         const W = left + right;
         const restaurant = kind === 'MOUNTAIN RESTAURANT';
         const panorama = kind === 'PENTHOUSE' || kind === 'CHALET WITH MATTERHORN VIEW';
@@ -1031,7 +1040,7 @@ export class HomeInterior {
         this.room = {
             site, entity, lights, fire: fireEntity, fireLight,
             ox, oz, floor, rx, rz, fx, fz, left, right, depth, height,
-            solids: solidsHere, bed: bedSpot, wasOnFoot: keep ? keep.wasOnFoot : player.onFoot, photos
+            solids: solidsHere, talls, bed: bedSpot, wasOnFoot: keep ? keep.wasOnFoot : player.onFoot, photos
         };
 
         // your building's own walls out of the way (see HOME_CUT_CHUNK):
@@ -1109,17 +1118,23 @@ export class HomeInterior {
         player.walkCycle += player.walkSpeed * dt / 1.35;
     }
 
-    // The camera: close behind you, inside the walls, at eye height
+    // The camera: close behind you, clear of the walls and the tall
+    // furniture. No room behind you (your back to a wall): it comes in
+    // until it looks out of your own eyes (camera.ts hides your body then)
     private view(position: pc.Vec3, target: pc.Vec3): boolean {
         const r = this.room;
         if (!r) return false;
         const h = player.heading * Math.PI / 180;
-        const back = this.local(player.x - Math.sin(h) * 2.1, player.z - Math.cos(h) * 2.1);
-        back.x = Math.max(-r.left + 0.4, Math.min(r.right - 0.4, back.x));
-        back.z = Math.max(0.4, Math.min(r.depth - 0.4, back.z));
-        const p = this.world(back.x, back.z);
-        position.set(p.x, r.floor + Math.min(1.85, r.height - 0.35), p.z);
-        target.set(player.x + Math.sin(h) * 1.6, r.floor + 1.2, player.z + Math.cos(h) * 1.6);
+        const sin = Math.sin(h), cos = Math.cos(h);
+        const free = (p: { x: number; z: number }) =>
+            p.x > -r.left + CAMERA_GAP && p.x < r.right - CAMERA_GAP && p.z > CAMERA_GAP && p.z < r.depth - CAMERA_GAP
+            && !r.talls.some(s => p.x > s.x0 - CAMERA_GAP && p.x < s.x1 + CAMERA_GAP && p.z > s.z0 - CAMERA_GAP && p.z < s.z1 + CAMERA_GAP);
+        let back = 0;
+        while (back < CAMERA_BACK && free(this.local(player.x - sin * (back + 0.05), player.z - cos * (back + 0.05)))) back += 0.05;
+        const behind = Math.max(0, Math.min(1, (back - 0.5) / 0.6));        // 0: your own eyes, 1: behind you
+        const from = back * behind - 0.1 * (1 - behind), to = 1.6 + 1.4 * (1 - behind);
+        position.set(player.x - sin * from, r.floor + Math.min(1.68 + 0.17 * behind, r.height - 0.35), player.z - cos * from);
+        target.set(player.x + sin * to, r.floor + 1.2 + 0.2 * (1 - behind), player.z + cos * to);
         return true;
     }
 

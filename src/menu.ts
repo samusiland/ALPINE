@@ -299,7 +299,7 @@ function buildMenu(): HTMLDivElement {
                 <span class="career-button-text"></span>
                 <span class="outfit-edit">CAREER &rsaquo;</span>
             </button>
-            <button class="menu-button hub-open" data-action="hub">CAREER HUB · NEXT RACE · STANDINGS</button>
+            <button class="menu-button hub-open" data-action="hub">CAREER HUB · NEXT RACE · RUN OF THE DAY</button>
             <button class="outfit-button" data-action="colours">
                 <span class="outfit-preview"></span>
                 <span class="outfit-edit">OUTFIT COLOURS &rsaquo;</span>
@@ -933,7 +933,12 @@ export function initMenu(onRestart: () => void) {
         if (choice === 'raceDifficulty') {
             settings.raceDifficulty = target.dataset.option as RaceDifficulty;
             settingsChanged(menu);
-            if (menuPage === 'hub') showPage(menu, 'hub');
+            // (the career page says what it means: drawn again, where you were on it)
+            if (menuPage === 'career') {
+                const panel = menu.querySelector('.menu-panel')!, at = panel.scrollTop;
+                showPage(menu, 'career');
+                panel.scrollTop = at;
+            }
         }
         if (choice === 'raceReplay') {
             settings.raceReplay = target.dataset.option === 'true';

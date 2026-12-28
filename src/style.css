@@ -2118,18 +2118,116 @@ body.piste-map-open .now-playing {
     margin-top: 12px;
 }
 
-/* the career hub: the start screen (resort/careerHub.ts) */
-.hub-grid {
+/* the career hub: the start screen (resort/careerHub.ts), short enough
+   for a small window without scrolling */
+.hub-you {
     display: flex;
+    align-items: baseline;
+    justify-content: space-between;
     gap: 12px;
-    margin-top: 6px;
+    margin-top: 16px;
 }
 
-.hub-column {
+.hub-name {
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+}
+
+.hub-name span {
+    font-size: 11px;
+    opacity: 0.75;
+    letter-spacing: 1px;
+}
+
+.hub-money {
+    font-size: 15px;
+    font-weight: 800;
+    color: #f5bd35;
+    white-space: nowrap;
+}
+
+.hub-ski {
+    display: block;
+    width: 100%;
+    margin: 16px 0 14px;
+    padding: 14px 0;
+    font: inherit;
+    font-size: 20px;
+    font-weight: 900;
+    letter-spacing: 7px;
+    text-indent: 7px;
+    color: #111;
+    background: #f5bd35;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.hub-ski:hover {
+    background: #ffcd52;
+}
+
+/* one line for each thing there is to do; the one to do next is lit up */
+.hub-line {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 7px;
+    padding-right: 12px;
+    border-left: 3px solid transparent;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.hub-line.next {
+    border-left-color: #f5bd35;
+    background: rgba(245, 189, 53, 0.12);
+}
+
+.hub-line:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.hub-do {
+    display: grid;
+    grid-template-columns: 112px 1fr 12px;
+    gap: 12px;
+    align-items: center;
     flex: 1;
     min-width: 0;
+    padding: 9px 0 9px 13px;
+    font: inherit;
+    text-align: left;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
 }
 
+.hub-do .hub-heading {
+    margin: 0;
+    font-size: 11px;
+    letter-spacing: 1px;
+}
+
+.hub-text > span {
+    display: block;
+}
+
+.hub-arrow {
+    font-size: 20px;
+    line-height: 1;
+    opacity: 0.6;
+}
+
+.hub-line .hub-share {
+    margin: 0;
+    padding: 6px 10px;
+    font-size: 10px;
+}
+
+/* the hub's cards, on the career page (GOALS, RACES) */
 .hub-card {
     margin-bottom: 10px;
     padding: 11px 13px;
@@ -2143,32 +2241,6 @@ body.piste-map-open .now-playing {
     letter-spacing: 2.5px;
     color: #f5bd35;
     margin-bottom: 6px;
-}
-
-.hub-name {
-    font-size: 18px;
-    font-weight: 800;
-    letter-spacing: 2px;
-}
-
-.hub-name span {
-    font-size: 11px;
-    opacity: 0.75;
-    letter-spacing: 1px;
-}
-
-.hub-level {
-    margin: 4px 0 6px;
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 2px;
-}
-
-.hub-money {
-    margin-top: 6px;
-    font-size: 16px;
-    font-weight: 800;
-    color: #f5bd35;
 }
 
 .hub-big {
@@ -2190,11 +2262,6 @@ body.piste-map-open .now-playing {
     font-weight: 800;
 }
 
-.hub-standing {
-    margin: 8px 0 4px;
-    font-weight: 800;
-}
-
 .hub-event {
     padding: 8px 10px;
     border-left: 3px solid #f5bd35;
@@ -2202,8 +2269,7 @@ body.piste-map-open .now-playing {
     border-radius: 4px;
 }
 
-.hub-go,
-.hub-ski {
+.hub-go {
     display: block;
     width: 100%;
     margin-top: 8px;
@@ -2217,52 +2283,8 @@ body.piste-map-open .now-playing {
     cursor: pointer;
 }
 
-.hub-deal + .hub-deal {
-    margin-top: 8px;
-}
-
 .hub-difficulty {
     margin-bottom: 4px;
-}
-
-.hub-buttons {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-}
-
-.hub-buttons .hub-ski {
-    flex: 2;
-    margin-top: 0;
-    padding: 12px 0;
-    font-size: 15px;
-}
-
-.hub-buttons .menu-button {
-    flex: 1;
-}
-
-.hub-open {
-    width: 100%;
-    margin: 8px 0 4px;
-}
-
-.hub-row {
-    display: grid;
-    grid-template-columns: 1fr 64px 56px;
-    gap: 6px;
-    padding: 3px 0;
-    font-size: 11px;
-    font-weight: 700;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.hub-row span:last-child {
-    text-align: right;
-}
-
-.hub-row.you {
-    color: #f5bd35;
 }
 
 .hub-difficulty button {
@@ -2270,6 +2292,11 @@ body.piste-map-open .now-playing {
     padding-right: 0;
     font-size: 10px;
     letter-spacing: 0.5px;
+}
+
+.hub-open {
+    width: 100%;
+    margin: 8px 0 4px;
 }
 
 /* behind the hub: the tour of Zermatt fades through black between views,
@@ -3165,9 +3192,6 @@ body.welcoming #hud { visibility: hidden; }
 .race-share-text { margin-top: 12px; width: 100%; height: 66px; box-sizing: border-box; font: 12px monospace; color: #fff; background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 4px; pointer-events: auto; }
 
 .replay-clip { margin-top: 10px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: 1.5px; color: #141414; background: #f5bd35; border: 0; border-radius: 4px; cursor: pointer; }
-.hub-grid:has(.hub-next) { flex-wrap: wrap; }
-.hub-next { flex: 0 0 100%; box-sizing: border-box; margin-bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; border-left: 4px solid #f5bd35; }
-.hub-next .hub-go { margin-top: 0; width: auto; padding: 9px 22px; }
 
 .menu-credits summary { cursor: pointer; }
 .menu-credits p { margin: 6px 0 0; line-height: 1.5; }

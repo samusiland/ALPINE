@@ -108,7 +108,7 @@ const PISTE_DOT_COLORS = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', bl
 let shownPiste = '';
 // (in the village: the street's name instead)
 export function showPiste(piste: { name: string; difficulty: keyof typeof PISTE_DOT_COLORS } | null, street = '') {
-    const key = piste ? piste.name : street ? 'STREET ' + street : 'OFF';
+    const key = piste ? `${piste.name} ${piste.difficulty}` : street ? 'STREET ' + street : 'OFF';
     if (key === shownPiste) return;
     shownPiste = key;
     pisteNameDisplay.textContent = '';

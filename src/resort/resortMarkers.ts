@@ -14,13 +14,15 @@ import { halfAt, type ResortGround, type PisteShape } from './resortGround.ts';
 // Ungroomed ski routes have yellow poles.
 //
 // Here: a pole every 40 m along both edges of every piste, just outside
-// the snow the groomers prepare. Poles are grouped into 400 m squares and
+// the snow the groomers prepare, and down the sides of the wide slopes
+// (in the colour of the run that goes down them there). Poles are grouped into 400 m squares and
 // only drawn within 1.5 km (they're too thin to see further away).
 // You can hit them, like real ones.
 // --------------------------------------------------
 
 const SPACING = 40;             // metres between poles along a piste
 const OUTSIDE = 1.5;            // metres outside the piste edge
+const APART = 16;               // ...a wide slope's: no closer to another pole than this
 const SLED_OUTSIDE = 3.5;       // ...a sled run's: past its snow walls (resortGround.ts)
 const POLE_HEIGHT = 2.0;
 const POLE_RADIUS = 0.028;
@@ -115,6 +117,14 @@ export class PisteMarkers {
         applyMountainLight(material, macro);
 
         const meshes = new Map<string, PoleMesh>();
+        const placed = new Map<string, [number, number][]>();
+        const square = (x: number, z: number) => `${Math.floor(x / APART)},${Math.floor(z / APART)}`;
+        const poleNear = (x: number, z: number) => {
+            for (const dx of [-APART, 0, APART]) for (const dz of [-APART, 0, APART]) {
+                if (placed.get(square(x + dx, z + dz))?.some(([px, pz]) => Math.hypot(px - x, pz - z) < APART)) return true;
+            }
+            return false;
+        };
         const add = (x: number, z: number, color: RGB, right: boolean) => {
             // not in the middle of another piste, and not in a building
             if (ground.groomedAmount(x, z) > 0.5 && ground.pisteHit(x, z)?.coverage === 1) return;
@@ -131,12 +141,19 @@ export class PisteMarkers {
                 mesh.segment(x, z, y, top, color, true);
             }
             addObstacle(x, z, 0.12, 'A PISTE POLE');
+            const spot = square(x, z), there = placed.get(spot);
+            if (there) there.push([x, z]); else placed.set(spot, [[x, z]]);
         };
 
         for (const shape of ground.shapes) {
             if (shape.piste.area || shape.points.length < 2) continue;
             this.lineShape(ground, shape, add);
         }
+        for (const shape of ground.shapes) {
+            if (shape.piste.area) this.slopeShape(ground, shape, (x, z, color, right) => { if (!poleNear(x, z)) add(x, z, color, right); });
+        }
+
+        console.log(`ALPINE: ${[...placed.values()].reduce((n, list) => n + list.length, 0)} piste poles`);
 
         for (const [key, mesh] of meshes) {
             const [cx, cz] = key.split(',').map(Number);
@@ -174,6 +191,38 @@ export class PisteMarkers {
             const offset = halfAt(shape, segment, Math.max(0, Math.min(1, t))) + (shape.piste.difficulty === 'sled' ? SLED_OUTSIDE : OUTSIDE);
             add(x + rightX * offset, z + rightZ * offset, color, true);
             add(x - rightX * offset, z - rightZ * offset, color, false);
+        }
+    }
+
+    // Poles down the sides of a wide slope, each in the colour of the run
+    // that goes down it there (not across its top and bottom, where you
+    // come in and out)
+    private slopeShape(ground: ResortGround, shape: PisteShape, add: (x: number, z: number, color: RGB, right: boolean) => void) {
+        const { points } = shape;
+        let area = 0;
+        for (let i = 0, j = points.length - 1; i < points.length; j = i++) area += points[j][0] * points[i][1] - points[i][0] * points[j][1];
+        const turn = area > 0 ? 1 : -1;
+        let next = SPACING / 2, before = 0;
+        for (let i = 0; i < points.length; i++) {
+            const [ax, az] = points[i], [bx, bz] = points[(i + 1) % points.length];
+            const length = Math.hypot(bx - ax, bz - az);
+            for (; next < before + length; next += SPACING) {
+                const t = (next - before) / length;
+                const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+                const outX = (bz - az) / length * turn, outZ = -(bx - ax) / length * turn;
+                const run = ground.runIn(shape, x, z);
+                let { dirX, dirZ } = run;
+                if (dirX || dirZ) {
+                    const [sx, sz] = run.shape.points[0], [ex, ez] = run.shape.points[run.shape.points.length - 1];
+                    if (ground.baseHeight(sx, sz) < ground.baseHeight(ex, ez)) { dirX = -dirX; dirZ = -dirZ; }
+                } else {
+                    const down = ground.downhillHeading(x, z) * Math.PI / 180;
+                    dirX = Math.sin(down); dirZ = Math.cos(down);
+                }
+                if (Math.abs(outX * dirX + outZ * dirZ) > 0.75) continue;
+                add(x + outX * OUTSIDE, z + outZ * OUTSIDE, POLE_COLORS[run.shape.info.difficulty] ?? POLE_COLORS.blue, outX * -dirZ + outZ * dirX > 0);
+            }
+            before += length;
         }
     }
 

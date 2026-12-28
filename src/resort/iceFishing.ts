@@ -13,6 +13,7 @@ import { toLocal } from './geo.ts';
 import { LAKES } from './photoSpots.ts';
 import type { ResortGround } from './resortGround.ts';
 import { makeFish, type FishKind } from './fishModels.ts';
+import { FishingSounds } from './fishingSounds.ts';
 import { loadFishLog, saveFishLog } from '../fishingLog';
 import { showCatchCard, hideCatchCard } from '../catchCard';
 
@@ -39,7 +40,8 @@ import { showCatchCard, hideCatchCard } from '../catchCard';
 // all. Your biggest of each kind is kept (and the first of each kind
 // is worth some reputation; the career page's FISHING tab shows the log:
 // fishingLog.ts). A card shows the catch (catchCard.ts) while it lies on
-// the ice beside the hole for a moment (resort/fishModels.ts).
+// the ice beside the hole for a moment (resort/fishModels.ts). You hear
+// it all too: the drill, the splash of a bite, the reel (fishingSounds.ts).
 // --------------------------------------------------
 
 interface Fish {
@@ -47,20 +49,26 @@ interface Fish {
     name: string;
     min: number;                 // length (cm)
     max: number;
-    k: number;                   // how plump (weight in g = k * length³ / 100)
+    a: number;                   // how heavy: grams = a * length to the power b (length in cm)
+    b: number;
     legal: number;               // the smallest you may keep (cm; Valais)
 }
 
+// (the weights: FishBase's length-weight figures for each species, from
+// thousands of measured fish: a 25 cm rainbow trout is about 160 g. The
+// tiger trout, a cross, halfway between its parents; the golden trout is
+// a rainbow trout of another colour)
 const FISH: Record<FishKind, Fish> = {
-    rainbow: { kind: 'rainbow', name: 'Rainbow trout', min: 20, max: 42, k: 1.1, legal: 24 },
-    brook: { kind: 'brook', name: 'Brook trout', min: 15, max: 32, k: 1.0, legal: 24 },
-    brown: { kind: 'brown', name: 'Brown trout', min: 18, max: 40, k: 1.05, legal: 24 },
-    minnow: { kind: 'minnow', name: 'Minnow', min: 5, max: 10, k: 0.85, legal: 0 },
-    char: { kind: 'char', name: 'Arctic char', min: 16, max: 38, k: 0.95, legal: 22 },
-    lake: { kind: 'lake', name: 'Lake trout', min: 32, max: 78, k: 1.0, legal: 0 },
-    tiger: { kind: 'tiger', name: 'Tiger trout', min: 22, max: 44, k: 1.05, legal: 24 },
-    golden: { kind: 'golden', name: 'Golden trout', min: 24, max: 46, k: 1.1, legal: 24 }
+    rainbow: { kind: 'rainbow', name: 'Rainbow trout', min: 20, max: 42, a: 0.00933, b: 3.03, legal: 24 },
+    brook: { kind: 'brook', name: 'Brook trout', min: 15, max: 32, a: 0.00912, b: 3.03, legal: 24 },
+    brown: { kind: 'brown', name: 'Brown trout', min: 18, max: 40, a: 0.00871, b: 3.03, legal: 24 },
+    minnow: { kind: 'minnow', name: 'Minnow', min: 5, max: 10, a: 0.00708, b: 3.14, legal: 0 },
+    char: { kind: 'char', name: 'Arctic char', min: 16, max: 38, a: 0.00708, b: 3.03, legal: 22 },
+    lake: { kind: 'lake', name: 'Lake trout', min: 32, max: 78, a: 0.00832, b: 3.02, legal: 0 },
+    tiger: { kind: 'tiger', name: 'Tiger trout', min: 22, max: 44, a: 0.0089, b: 3.03, legal: 24 },
+    golden: { kind: 'golden', name: 'Golden trout', min: 24, max: 46, a: 0.00933, b: 3.03, legal: 24 }
 };
+const WEIGHT_VARIES = 0.09;      // some are fatter, some thinner: most within this much of it
 
 // What lives in which lake (info fauna's records in and around each),
 // and a small chance of the rare ones; the other lakes: a bit of everything
@@ -142,6 +150,10 @@ export class IceFishing {
     private caught: pc.Entity | null = null;
     private caughtTime = 0;
     private caughtFor = 0;
+    private caughtGrams = 0;
+    private goesBack = false;    // (too small to keep: back in the hole)
+    private isThrough = false;   // the drill has reached the water
+    private readonly sounds = new FishingSounds();
 
     // what you see
     private readonly root = new pc.Entity('Ice fishing');
@@ -316,7 +328,10 @@ export class IceFishing {
                 player.fishDrill = down;
                 // (cranked round clockwise, as a drill cuts; a little unevenly,
                 // each time the arm pushes round; then pulled up out of the hole)
-                if (done < 1) this.drillTurn -= CRANK_RATE * (1 + 0.18 * Math.sin(this.drillTurn * Math.PI / 180)) * dt;
+                if (done < 1) {
+                    this.drillTurn -= CRANK_RATE * (1 + 0.18 * Math.sin(this.drillTurn * Math.PI / 180)) * dt;
+                    this.sounds.drill(dt, this.drillTurn, done);
+                } else if (!this.isThrough) { this.isThrough = true; this.sounds.through(); }
                 this.auger.setLocalPosition(0, 0.02 - DRILL_SINK * down, 0);
                 this.auger.setLocalEulerAngles(0, this.drillTurn, 0);
                 const hole = 0.18 * Math.min(1, done * 5);
@@ -330,6 +345,7 @@ export class IceFishing {
                     this.auger.setLocalEulerAngles(5, 40, 7);
                     this.showRod(true);
                     showTrick(`THROUGH! ICE ${Math.round(this.ice * 100)} CM · LINE DOWN ${Math.round(this.depth)} M`, 2.5);
+                    this.sounds.sitDown();
                     this.bait();
                 }
                 break;
@@ -339,10 +355,13 @@ export class IceFishing {
                 if (this.time > this.nextTwitch) {
                     this.twitch = 0.25 + Math.random() * 0.35;
                     this.nextTwitch = this.time + 2 + Math.random() * 6;
+                    this.sounds.nibble();
                 }
+                this.sounds.wait(this.time);
                 if (this.time > this.biteAt) {
                     this.stage = 'bite';
                     this.time = 0;
+                    this.sounds.bite();
                     showTrick('BITE!', 1.2);
                 }
                 break;
@@ -352,8 +371,9 @@ export class IceFishing {
                 this.setHint('BITE! PRESS E TO STRIKE');
                 if (pressed) this.hook();
                 else if (this.time > BITE_WINDOW) {
+                    this.sounds.gone();
                     showTrick('TOO LATE · IT TOOK THE BAIT', 1.8);
-                    this.bait();
+                    this.bait(1.6);
                 }
                 break;
             }
@@ -386,6 +406,7 @@ export class IceFishing {
         player.fishing = 'drill';
         player.fishDrill = 0;
         this.drillTurn = 0;
+        this.isThrough = false;
         // left hand on the knob, leaning on it; the right one cranks
         const auger = this.auger;
         holdWith(1, (point, along) => {
@@ -404,6 +425,7 @@ export class IceFishing {
     private stop() {
         this.caught?.destroy();
         this.caught = null;
+        this.sounds.quiet();
         this.stage = 'off';
         this.showRod(false);
         this.root.enabled = false;
@@ -448,12 +470,14 @@ export class IceFishing {
     }
 
     // A fresh bait down: how long till a bite (fish bite best at dawn and dusk)
-    private bait() {
+    // (`after`: seconds till you hear it go in)
+    private bait(after = 0.6) {
         this.stage = 'wait';
         this.time = 0;
         const hour = clockMinutes() / 60;
         const light = (hour > 6 && hour < 9.5) || (hour > 15.5 && hour < 19) ? 0.65 : hour < 6 || hour > 21 ? 1.4 : 1;
         this.biteAt = (8 + Math.random() * 22) * light;
+        this.sounds.lineDown(this.depth, after);
         this.nextTwitch = 1.5 + Math.random() * 3;
     }
 
@@ -465,13 +489,15 @@ export class IceFishing {
         let kind = FISH[kinds[0]];
         for (const k of kinds) { roll -= mix[k]!; if (roll <= 0) { kind = FISH[k]; break; } }
         const length = kind.min + (kind.max - kind.min) * Math.pow(Math.random(), 1.8);
-        this.fish = { kind, length, grams: kind.k * length ** 3 / 100 };
+        const plump = 1 + WEIGHT_VARIES * (Math.random() + Math.random() + Math.random() - 1.5) / 0.75;
+        this.fish = { kind, length, grams: kind.a * Math.round(length) ** kind.b * plump };
         this.line = this.depth;
         this.tension = 0.2;
         this.running = false;
         this.runTimer = 1 + Math.random() * 2;
         this.stage = 'fight';
         this.time = 0;
+        this.sounds.strike();
         showTrick('FISH ON!', 1.2);
     }
 
@@ -498,10 +524,12 @@ export class IceFishing {
             this.tension += (steady - this.tension) * Math.min(1, 1.5 * dt);
         } else this.tension = Math.max(0.05, this.tension - 0.5 * dt);
         this.twitch = 0.4 + this.tension * 0.6;
+        this.sounds.fight(dt, this.crankAngle, this.running, reeling, this.tension, this.line);
 
         if (this.tension >= 1) {
+            this.sounds.snap();
             showTrick('SNAP! THE LINE BROKE · IT GOT AWAY', 2.2);
-            this.bait();
+            this.bait(2);
             return;
         }
         if (this.line <= 0) { this.landed(fish); return; }
@@ -526,9 +554,12 @@ export class IceFishing {
             back: undersize ? `UNDER ${fish.kind.legal} CM · BACK IN THE HOLE` : fish.kind.kind === 'minnow' ? 'TOO SMALL TO KEEP · BACK IT GOES' : ''
         });
         if (best === undefined) earn(0, 25, `FIRST ${name.toUpperCase()}`);
-        this.showCatch(fish.kind.kind, fish.length / 100, undersize || fish.kind.kind === 'minnow' ? 3 : 7);
+        this.goesBack = undersize || fish.kind.kind === 'minnow';
+        this.caughtGrams = fish.grams;
+        this.sounds.landed(fish.grams);
+        this.showCatch(fish.kind.kind, fish.length / 100, this.goesBack ? 3 : 7);
         this.fish = null;
-        this.bait();
+        this.bait(this.goesBack ? 4 : 3);
     }
 
     // The catch on the ice beside the hole, flapping at first
@@ -550,9 +581,15 @@ export class IceFishing {
         const holder = this.caught;
         if (!holder) return;
         this.caughtTime += dt;
-        if (this.caughtTime > this.caughtFor) { holder.destroy(); this.caught = null; return; }
+        if (this.caughtTime > this.caughtFor) {
+            holder.destroy();
+            this.caught = null;
+            if (this.goesBack) this.sounds.backIn(this.caughtGrams);
+            return;
+        }
         const flap = Math.max(0, 1 - this.caughtTime / 2.5);
-        const bend = Math.sin(this.caughtTime * 14) * 25 * flap;
+        const swing = Math.sin(this.caughtTime * 14), bend = swing * 25 * flap;
+        this.sounds.flap(swing, flap, this.caughtGrams);
         holder.setLocalEulerAngles(0, 70 + bend, 0);
         holder.children[0].setLocalEulerAngles(0, 0, 90 - Math.abs(bend) * 0.4);
     }

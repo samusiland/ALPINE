@@ -1,4 +1,4 @@
-import { career, formatChf, levelOf, TOP_RACE_LEVEL, placeName, profile, raceName, registerHub } from '../career';
+import { career, formatChf, levelOf, TOP_RACE_LEVEL, placeName, profile, raceName, registerHub, registerRating } from '../career';
 import { settings } from '../settings';
 import { flag } from '../nations';
 import { seasonSummary, disciplineName } from './season.ts';
@@ -9,15 +9,17 @@ import * as pc from 'playcanvas';
 import { setMenuScenery } from '../camera';
 import { currentMenuPage } from '../menu';
 import { surfaceHeight } from '../world/ground';
-import { dayCardHtml, todaysResult } from '../runOfTheDay';
+import { daySummary } from '../runOfTheDay';
 import { weeklyGoal } from '../dailyChallenges';
 
 // --------------------------------------------------
 // THE CAREER HUB
-// The first thing you see when the game starts (and from the pause menu):
-// who you are, your season's next race (GO takes you there), the
-// standings, the rival in your way, your sponsors, and how hard the
-// racing is. SKI closes it and you're on the mountain.
+// The first thing you see when the game starts (and from the pause menu).
+// Short, so it fits a small window without scrolling: who you are, a big
+// SKI button (that closes it and you're on the mountain), and one line
+// for each thing there is to do now, the one to do next on top. All the
+// rest is on the career page: the standings, your rival and how hard the
+// racing is under RACES (below), your sponsors under SPONSORS.
 // --------------------------------------------------
 
 const escape = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -25,99 +27,87 @@ const escape = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&
 registerHub(() => {
     const level = levelOf(career.reputation);
     const me = profile();
-    const season = seasonSummary();
-    const rival = rivalSummary();
+    const season = seasonSummary(), race = season?.next;
     const sponsors = sponsorSummary();
+    const day = daySummary();
+    const week = weeklyGoal();
+    const raced = Object.keys(career.races).length > 0;
 
-    // you
-    const who = `
-        <div class="hub-card hub-you">
-            <div class="hub-name">${escape(me.name ? me.name.toUpperCase() : raceName())} <span>${flag(me.nation)} ${me.nation}${me.club ? ` · ${escape(me.club.toUpperCase())}` : ''}</span></div>
-            <div class="hub-level">LEVEL ${level.level} · ${level.title.toUpperCase()}</div>
-            <div class="career-bar large"><span style="width:${Math.round(level.progress * 100)}%"></span></div>
+    // each thing to do: a line you click (`more`: a small button beside it)
+    interface Line { what: string; big: string; small: string; action: string; extra?: string; more?: string }
+    const lines: Record<'spin' | 'race' | 'day' | 'week', Line | null> = {
+        spin: (career.spins ?? 0) > 0 ? { what: 'REWARD SPIN', big: 'ONE IS WAITING FOR YOU', small: 'See what you won.', action: 'spin' } : null,
+        race: season && race ? {
+            what: raced ? 'NEXT RACE' : 'YOUR FIRST RACE',
+            big: `${race.slot.title} · ${disciplineName(race.slot.discipline).toUpperCase()}`,
+            small: `${escape(race.name)} · ${season.done === 0 ? `event 1 of ${season.count}` : `you are ${placeName(season.rank)} after ${season.done} of ${season.count}`}`,
+            action: 'race-go', extra: ` data-race="${race.id}"`
+        } : null,
+        day: day ? {
+            what: 'RUN OF THE DAY', big: day.label, small: day.tries ? day.status : 'The same course for everyone, new every day.',
+            action: 'day-go', more: day.done ? '<button class="hub-share" data-action="day-share">SHARE</button>' : ''
+        } : null,
+        week: { what: 'THIS WEEK', big: week.title, small: `${week.now} of ${week.goal}${week.unit.toLowerCase()} so far.`, action: 'hub-ski' }
+    };
+    // the one to do next (the first of these that fits)
+    const next = lines.spin ? 'spin' : !raced && lines.race ? 'race' : day && !day.tries ? 'day'
+        : !week.done && week.now >= week.goal * 0.6 ? 'week' : lines.race ? 'race' : 'week';
+    if (next !== 'week') lines.week = null;
+
+    const html = (line: Line, isNext: boolean) => `
+        <div class="hub-line${isNext ? ' next' : ''}">
+            <button class="hub-do" data-action="${line.action}"${line.extra ?? ''}>
+                <span class="hub-heading">${line.what}</span>
+                <span class="hub-text"><span class="hub-big">${line.big}</span><span class="hub-small">${line.small}</span></span>
+                <span class="hub-arrow">›</span>
+            </button>${line.more ?? ''}
+        </div>`;
+    const order = [next, 'race', 'day'] as const;
+    const offers = sponsors.free > 0 ? sponsors.offers : 0;
+    return `
+        <div class="hub-you">
+            <div class="hub-name">${escape(me.name ? me.name.toUpperCase() : raceName())} <span>${flag(me.nation)} ${me.nation} · LEVEL ${level.level} ${level.title.toUpperCase()}</span></div>
             <div class="hub-money">${formatChf(career.chf)}</div>
-        </div>`;
+        </div>
+        <div class="career-bar"><span style="width:${Math.round(level.progress * 100)}%"></span></div>
+        <button class="hub-ski" data-action="hub-ski">SKI</button>
+        ${order.filter((k, i) => lines[k] && order.indexOf(k) === i).map((k, i) => html(lines[k]!, i === 0)).join('')}
+        ${html({ what: 'CAREER', big: 'SEASON, GOALS AND YOUR SKIER', small: offers ? `<b class="hub-gold">${offers} sponsor offer${offers > 1 ? 's' : ''} waiting</b>` : 'Standings, sponsors, gear and homes.', action: 'career' }, false)}`;
+});
 
-    // the season: next event and the standings
-    let next = '';
-    if (season) {
-        const n = season.next;
-        const event = n ? `
-            <div class="hub-event">
-                <div class="hub-small">NEXT · EVENT ${season.done + 1} OF ${season.count}</div>
-                <div class="hub-big">${n.slot.title} · ${disciplineName(n.slot.discipline).toUpperCase()}</div>
-                <div class="hub-small">${escape(n.name)}</div>
-            </div>
-            <button class="hub-go" data-action="race-go" data-race="${n.id}">GO TO THE START</button>` : '';
-        const table = season.top.map(r => `<div class="hub-row${r.you ? ' you' : ''}"><span>${escape(r.name.toUpperCase())}</span><span>${flag(r.nation)} ${r.nation}</span><span>${r.points} PTS</span></div>`).join('');
-        next = `
-            <div class="hub-card">
-                <div class="hub-heading">SEASON ${season.number} · ${season.circuit.toUpperCase()}</div>
-                ${event}
-                <div class="hub-small hub-standing">${season.done === 0 ? 'STANDINGS · NO RACES YET' : `YOU ARE ${placeName(season.rank).toUpperCase()} WITH ${season.points} POINTS`}</div>
-                ${table}
-            </div>`;
-    }
+// ---------- ON THE CAREER PAGE, UNDER RACES ----------
 
-    // the rival
-    let rivalCard = '';
-    if (rival) {
-        const r = rival.rival;
-        const status = rival.settled ? 'RIVALRY SETTLED ✓' : `GRUDGE MATCH: ${r.grudge.title} ${disciplineName(r.grudge.discipline).toUpperCase()} (3 AT ITS START)`;
-        rivalCard = `
-            <div class="hub-card">
-                <div class="hub-heading">YOUR RIVAL</div>
-                <div class="hub-big">${r.name.toUpperCase()} <span class="hub-small">${flag(r.nation)} ${r.nation}</span></div>
-                <div class="hub-small">${r.style}</div>
-                <div class="hub-small hub-gold">HEAD TO HEAD ${rival.won}–${rival.lost} · ${status}</div>
-            </div>`;
-    }
-
-    // sponsors
-    const deals = sponsors.active.map(a => `
-        <div class="hub-deal"><div class="hub-big">${a.sponsor.toUpperCase()}</div>${a.goals.map(g => `<div class="hub-small">${g}</div>`).join('')}</div>`).join('');
-    const sponsorCard = `
+// The rival in your way
+function rivalCard(): string {
+    const rival = rivalSummary();
+    if (!rival) return '';
+    const r = rival.rival;
+    const status = rival.settled ? 'RIVALRY SETTLED ✓' : `GRUDGE MATCH: ${r.grudge.title} ${disciplineName(r.grudge.discipline).toUpperCase()} (3 AT ITS START)`;
+    return `
         <div class="hub-card">
-            <div class="hub-heading">SPONSORS</div>
-            ${deals || '<div class="hub-small">No contracts yet.</div>'}
-            ${sponsors.free > 0 && sponsors.offers ? `<div class="hub-small hub-gold">${sponsors.offers} OFFER${sponsors.offers > 1 ? 'S' : ''} WAITING ON THE CAREER PAGE</div>` : ''}
+            <div class="hub-heading">YOUR RIVAL</div>
+            <div class="hub-big">${r.name.toUpperCase()} <span class="hub-small">${flag(r.nation)} ${r.nation}</span></div>
+            <div class="hub-small">${r.style}</div>
+            <div class="hub-small hub-gold">HEAD TO HEAD ${rival.won}–${rival.lost} · ${status}</div>
         </div>`;
+}
 
-    // how hard
+// How hard the racing is (in the pause menu's RACING tab too)
+function difficultyCard(): string {
+    const level = levelOf(career.reputation).level;
     const buttons = (Object.keys(DIFFICULTY) as (keyof typeof DIFFICULTY)[]).map(k =>
         `<button data-option="${k}" class="${settings.raceDifficulty === k ? 'selected' : ''}">${DIFFICULTY[k].label.toUpperCase()}</button>`).join('');
     const d = DIFFICULTY[settings.raceDifficulty] ?? DIFFICULTY.normal;
-    const difficulty = `
+    return `
         <div class="hub-card">
             <div class="hub-heading">RACE DIFFICULTY</div>
             <div class="segmented hub-difficulty" data-choice="raceDifficulty">${buttons}</div>
-            ${level.level > TOP_RACE_LEVEL ? `<div class="hub-small hub-gold">ELITE LEVEL ${level.level}: THE WORLD CUP FIELD IS ${(ELITE_PACE * (level.level - TOP_RACE_LEVEL) * 100).toFixed(1)}% FASTER AGAINST YOU</div>` : ''}
+            ${level > TOP_RACE_LEVEL ? `<div class="hub-small hub-gold">ELITE LEVEL ${level}: THE WORLD CUP FIELD IS ${(ELITE_PACE * (level - TOP_RACE_LEVEL) * 100).toFixed(1)}% FASTER AGAINST YOU</div>` : ''}
             <div class="hub-small">The other racers ${d.time === 1 ? 'at their usual pace' : `${Math.round(Math.abs(1 - d.time) * 100)}% ${d.time < 1 ? 'faster' : 'slower'}`} · prizes ×${d.pay}</div>
         </div>`;
+}
 
-    // one thing to do next (the first of these that fits)
-    const week = weeklyGoal();
-    const button = (action: string, text: string, extra = '') => `<button class="hub-go" data-action="${action}"${extra}>${text}</button>`;
-    const raced = Object.keys(career.races).length > 0;
-    const up = (career.spins ?? 0) > 0 ? { big: 'YOU HAVE A REWARD SPIN WAITING', small: 'See what you won.', go: button('spin', 'SPIN IT') }
-        : !raced && season?.next ? { big: 'YOUR FIRST RACE', small: `${disciplineName(season.next.slot.discipline)} on ${escape(season.next.name)}.`, go: button('race-go', 'GO TO THE START', ` data-race="${season.next.id}"`) }
-        : dayCardHtml() && !todaysResult().tries ? { big: 'TODAY\'S RUN OF THE DAY', small: 'The same course for everyone, new every day.', go: button('day-go', 'SKI IT') }
-        : !week.done && week.now >= week.goal * 0.6 ? { big: `NEARLY THERE: ${week.title}`, small: `${week.now} of ${week.goal}${week.unit.toLowerCase()} so far.`, go: button('hub-ski', 'SKI') }
-        : season?.next ? { big: `NEXT RACE: ${season.next.slot.title}`, small: `${disciplineName(season.next.slot.discipline)} on ${escape(season.next.name)}.`, go: button('race-go', 'GO TO THE START', ` data-race="${season.next.id}"`) }
-        : { big: week.title, small: `${week.now} of ${week.goal}${week.unit.toLowerCase()} so far.`, go: button('hub-ski', 'SKI') };
-    const nextUp = `<div class="hub-card hub-next"><div><div class="hub-heading">NEXT UP</div><div class="hub-big">${up.big}</div><div class="hub-small">${up.small}</div></div>${up.go}</div>`;
-
-    return `
-        <div class="hub-grid">
-            ${nextUp}
-            <div class="hub-column">${who}${dayCardHtml()}${next}</div>
-            <div class="hub-column">${rivalCard}${sponsorCard}${difficulty}</div>
-        </div>
-        <div class="hub-buttons">
-            <button class="hub-ski" data-action="hub-ski">SKI</button>
-            <button class="menu-button" data-action="career">CAREER PAGE</button>
-        </div>`;
-});
+registerRating(() => `<div class="menu-section">${difficultyCard()}${rivalCard()}</div>`, 'races');
 
 // --------------------------------------------------
 // BEHIND THE HUB: A SLOW TOUR OF ZERMATT

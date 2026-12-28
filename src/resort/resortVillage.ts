@@ -6,6 +6,7 @@ import { addObstacle } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
 import { insidePolygon } from './osm.ts';
 import { HOME_CUT_CHUNK } from './homeInterior.ts';
+import { addHouse } from './houseWalls.ts';
 import {
     createFacadeTextures, createRailingTexture, createSignAtlas, FACADE_BAYS, MAX_SIGNS, WINDOW_LAYOUTS,
     type FacadeStyle, type SignAtlas, type SignLook
@@ -496,6 +497,7 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
             }
         }
         if (plan.sign !== undefined) addSign(mesh('sign'), plan, signs.rows[plan.sign], outline, streets, ground, high, wallTop, shopWalls);
+        addHouse({ outline, wallTop, eaves: style === 'stadel' ? 0.3 : style === 'grand' ? 0.9 : 1.1, slope: 0.42 });
         return true;
     }
     const pitchDegrees = style === 'grand' ? 17 : style === 'mountain' ? 19 : style === 'church' ? 30 : 21 + random() * 3;
@@ -528,7 +530,9 @@ function addBuilding(mesh: (m: MaterialKey) => VillageMesh, plan: Plan, ground: 
     if (style === 'church') addTower(mesh, frame, high, wallTop, plan.building.kind === 'chapel' || size < 250);
     if (plan.sign !== undefined) addSign(mesh('sign'), plan, signs.rows[plan.sign], outline, streets, ground, high, wallTop, shopWalls);
 
-    // ---- you can't ski through it: circles along its length ----
+    // ---- you can't ski through it: its walls (houseWalls.ts), and
+    // circles along its length for everything that keeps clear of it ----
+    addHouse({ outline, wallTop, eaves: overhang, slope: pitch, ridge: { cx: frame.cx, cz: frame.cz, vx: frame.vx, vz: frame.vz, halfWidth: frame.halfWidth } });
     const count = Math.max(1, Math.round(frame.halfLength / Math.max(1, frame.halfWidth)));
     for (let k = 0; k < count; k++) {
         const l = count === 1 ? 0 : -frame.halfLength + frame.halfWidth + (k / (count - 1)) * (2 * frame.halfLength - 2 * frame.halfWidth);

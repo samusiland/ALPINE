@@ -49,6 +49,7 @@ const MAX_SCALE = 8;        // close up (a street plan)
 const TOWN_PLAN = 0.6;      // pixels per metre: from here the streets and houses are drawn sharp
 const STREET_NAMES = 1.1;   // ... and their names
 const PLACE_NAMES = 2.4;    // ... and the shops, restaurants and hotels
+const SLOPE_PIXEL = 8;       // metres per pixel in the picture of a wide slope of more than one colour
 const HIT_PIXELS = 10;      // how close the mouse must be to a piste or lift
 
 type Hover =
@@ -131,7 +132,7 @@ export class ResortMap {
                     <div><span class="legend-pin"></span>YOUR PIN</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
-                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A TRAP OR JUMP TO TRY IT<br>CLICK A HOUSE TO GO TO IT<br><b>RIGHT-CLICK TO PIN ANY SPOT</b><br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
+                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A TRAP OR JUMP TO TRY IT<br>CLICK A HOUSE TO GO TO IT<br><b>RIGHT-CLICK TO PIN ANY SPOT</b><br><b>RIGHT-CLICK YOUR PIN TO REMOVE IT</b><br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
             </div>
             <div class="resort-map-way"></div>
             <div class="resort-map-tag"></div>
@@ -261,11 +262,13 @@ export class ResortMap {
         });
 
         const canvas = this.canvas;
-        // (right button, two fingers on a trackpad, or CTRL and click: a pin)
+        // (right button, two fingers on a trackpad, or CTRL and click: a
+        // pin; on your pin: it's taken away)
         canvas.addEventListener('contextmenu', event => {
             event.preventDefault();
             this.dragging = false;
-            this.dropPin(event.clientX, event.clientY);
+            if (this.onPin(event.clientX, event.clientY, 18)) { this.pin?.set(null); this.hover = null; }
+            else this.dropPin(event.clientX, event.clientY);
         });
         canvas.addEventListener('pointerdown', event => {
             if (event.button !== 0 || event.ctrlKey) return;
@@ -317,17 +320,22 @@ export class ResortMap {
 
     // ---------- CLICKING ----------
 
+    // Is the mouse on your pin (anywhere from its tip to its head)?
+    private onPin(sx: number, sy: number, reach: number): boolean {
+        const pin = this.pin?.target;
+        if (!pin) return false;
+        const [px, py] = this.toScreen(pin.x, pin.z);
+        return Math.hypot(px - sx, sy - Math.max(py - 18, Math.min(py - 4, sy))) < reach;
+    }
+
     private findUnder(sx: number, sy: number): Hover | null {
         const [x, z] = this.toWorld(sx, sy);
         const reach = HIT_PIXELS / this.scale;
         let best: Hover | null = null, bestDistance = reach;
 
-        // your pin (its head, above its tip) is on top of everything
+        // your pin is on top of everything
         const pin = this.pin?.target;
-        if (pin) {
-            const [px, py] = this.toScreen(pin.x, pin.z);
-            if (Math.hypot(px - sx, py - 16 - sy) < 13) return { kind: 'pin', x: pin.x, z: pin.z };
-        }
+        if (pin && this.onPin(sx, sy, 12)) return { kind: 'pin', x: pin.x, z: pin.z };
         // properties and race flags first: they sit on top
         for (const property of allProperties()) {
             const [px, py] = this.toScreen(property.x, property.z);
@@ -358,7 +366,7 @@ export class ResortMap {
         for (const shape of this.ground.shapes) {
             if (shape.piste.area) {
                 if (bestDistance === reach && insideOutline(shape.points, x, z)) {
-                    best = { kind: 'piste', shape, x, z, dirX: 0, dirZ: 0 };
+                    best = { kind: 'piste', shape: this.ground.runIn(shape, x, z).shape, x, z, dirX: 0, dirZ: 0 };
                 }
                 continue;
             }
@@ -660,11 +668,21 @@ export class ResortMap {
         for (const shape of this.ground.shapes) {
             if (!this.inView(shape.points)) continue;
             if (!shape.piste.area) continue;
+            const colour = this.slopeColour(shape);
             this.pathLine(shape.points);
             ctx.closePath();
             ctx.globalAlpha = 0.28;
-            ctx.fillStyle = COLORS[shape.info.difficulty];
-            ctx.fill();
+            if (typeof colour === 'string') {
+                ctx.fillStyle = colour;
+                ctx.fill();
+            } else {
+                ctx.save();
+                ctx.clip();
+                const [sx, sy] = this.toScreen(colour.x, colour.z);
+                ctx.imageSmoothingEnabled = true;
+                ctx.drawImage(colour.picture, sx, sy, colour.picture.width * SLOPE_PIXEL * this.scale, colour.picture.height * SLOPE_PIXEL * this.scale);
+                ctx.restore();
+            }
             ctx.globalAlpha = 1;
         }
         // a white edge under every piste so they stand out on the rock
@@ -691,6 +709,33 @@ export class ResortMap {
             ctx.stroke();
         }
         ctx.setLineDash([]);
+    }
+
+    // A wide slope's colour: that of the runs down it. Of more than one
+    // colour: a small picture of it, each spot in the colour of the run
+    // you're on there (worked out once)
+    private readonly slopeColours = new WeakMap<PisteShape, string | { picture: HTMLCanvasElement; x: number; z: number }>();
+    private slopeColour(shape: PisteShape) {
+        let colour = this.slopeColours.get(shape);
+        if (colour) return colour;
+        const kinds = new Set((shape.runs?.length ? shape.runs : [shape]).map(run => run.info.difficulty));
+        if (shape.piste.name) kinds.add(shape.info.difficulty);
+        if (kinds.size === 1) colour = COLORS[[...kinds][0]];
+        else {
+            let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+            for (const [x, z] of shape.points) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+            const picture = document.createElement('canvas');
+            picture.width = Math.ceil((maxX - minX) / SLOPE_PIXEL) + 1;
+            picture.height = Math.ceil((maxZ - minZ) / SLOPE_PIXEL) + 1;
+            const ctx = picture.getContext('2d')!;
+            for (let r = 0; r < picture.height; r++) for (let c = 0; c < picture.width; c++) {
+                ctx.fillStyle = COLORS[this.ground.runIn(shape, minX + (c + 0.5) * SLOPE_PIXEL, minZ + (r + 0.5) * SLOPE_PIXEL).shape.info.difficulty];
+                ctx.fillRect(c, r, 1, 1);
+            }
+            colour = { picture, x: minX, z: minZ };
+        }
+        this.slopeColours.set(shape, colour);
+        return colour;
     }
 
     // The Swiss–Italian border: a dash-dot line, as on real maps
@@ -1347,7 +1392,7 @@ export class ResortMap {
             const kind = LEVEL_NAMES[hit.shape.info.difficulty] ?? '';
             text = `<b>${hit.shape.info.name || 'Piste'}</b> <span>${kind}</span><br>CLICK TO SKI FROM HERE`;
         } else if (hit.kind === 'pin') {
-            text = '<b>Your pin</b><br>CLICK TO TAKE IT AWAY';
+            text = '<b>Your pin</b><br>RIGHT-CLICK (OR CLICK) TO REMOVE IT';
         } else if (hit.kind === 'property') {
             const p = hit.property;
             const mine = ownsProperty(p.id);

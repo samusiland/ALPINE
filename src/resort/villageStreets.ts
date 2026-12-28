@@ -24,6 +24,7 @@ import { insidePolygon } from './osm.ts';
 
 const INDEX_CELL = 25;              // metres per square of the street index
 const SAMPLE = 2;                   // metres between points along a street
+const SHORTEST_PATH = 8;            // metres: no scraps of footpath between two pistes
 const LAMP_SPACING = 26;            // metres between lamps (alternating sides)
 const LIGHTS_SPACING = 30;          // metres between strings of fairy lights
 const MESH_CELL = 500;              // metres per group of street pieces
@@ -400,22 +401,39 @@ export class VillageStreets {
                     });
                 }
             }
-            // footpaths: a trodden path through the snow, darker in the middle
+            // footpaths: a trodden path through the snow, darker in the middle.
+            // Where one crosses a piste, the groomed snow lies over it: it
+            // dips out of sight at the edge and comes up again on the far side
             const section: [number, number, RGB][] = [[-hw, 0.04, BANK_SNOW], [-hw * 0.4, 0.05, TRODDEN], [hw * 0.4, 0.05, TRODDEN], [hw, 0.04, BANK_SNOW]];
-            if (!main) g.road.addSurface(samples.length - 1, section.length - 1, (r, c) => {
-                const p = samples[r];
-                const [off, up] = section[c];
-                const x = p.x + p.rx * off, z = p.z + p.rz * off;
-                return [x, height(x, z) + up + 0.02, z];      // (under the roads where they cross)
-            }, {
-                color: (_r, c) => section[c][2],
-                uv: (r, c) => {
-                    const p = samples[r];
-                    const off = section[c][0];
-                    return [(p.x + p.rx * off) / 3, (p.z + p.rz * off) / 3];
-                },
-                facing: [0, 1, 0]
-            });
+            const buried = main ? [] : samples.map(p => [0, -hw - 0.5, hw + 0.5].some(off => {
+                const hit = ground.pisteHit(p.x + p.rx * off, p.z + p.rz * off);
+                return !!hit && hit.shape.groomed && hit.coverage > 0.05;
+            }));
+            for (let from = 0; !main && from < samples.length; from++) {
+                if (buried[from]) continue;
+                let to = from;
+                while (to + 1 < samples.length && !buried[to + 1]) to++;
+                const first = Math.max(0, from - 1), last = Math.min(samples.length - 1, to + 1);
+                const piece = samples.slice(first, last + 1);
+                // (a scrap between two pistes isn't worth showing)
+                const scrap = (first < from || last > to) && (to - from) * SAMPLE < SHORTEST_PATH;
+                from = to;
+                if (scrap || piece.length < 2) continue;
+                g.road.addSurface(piece.length - 1, section.length - 1, (r, c) => {
+                    const p = piece[r];
+                    const [off, up] = section[c];
+                    const x = p.x + p.rx * off, z = p.z + p.rz * off;
+                    return [x, height(x, z) + (buried[first + r] ? -0.3 : up) + 0.02, z];      // (under the roads where they cross)
+                }, {
+                    color: (_r, c) => section[c][2],
+                    uv: (r, c) => {
+                        const p = piece[r];
+                        const off = section[c][0];
+                        return [(p.x + p.rx * off) / 3, (p.z + p.rz * off) / 3];
+                    },
+                    facing: [0, 1, 0]
+                });
+            }
 
             if (!main) continue;
             // Lanterns: every LAMP_SPACING metres, alternating sides, on

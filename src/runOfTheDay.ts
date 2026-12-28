@@ -43,10 +43,6 @@ function load(): DaySave {
     }
 }
 
-export function todaysResult(): DaySave {
-    return load();
-}
-
 // Today's course (out of the races, by id) and its conditions
 export function pickToday(ids: string[]): { id: string; conditions: Conditions } {
     const random = seeded(`alpine-run-of-the-day-${dayKey()}`);
@@ -113,17 +109,25 @@ export async function copyShareText(): Promise<boolean> {
     try { await navigator.clipboard.writeText(shareText()); return true; } catch { return false; }
 }
 
-// ---------- ON THE HUB AND THE CAREER PAGE ----------
+// ---------- ON THE START SCREEN AND THE CAREER PAGE ----------
 
 let courseLabel: () => string = () => '';
 export function registerDayCourse(label: () => string) { courseLabel = label; }
 
-export function dayCardHtml(): string {
+// Today's course and how you're doing on it (null: there isn't one)
+export function daySummary(): { label: string; status: string; tries: number; done: boolean } | null {
     const label = courseLabel();
-    if (!label) return '';
+    if (!label) return null;
     const s = load();
     const status = s.best ? `${MEDAL_NAMES[s.medal]} · BEST ${formatTime(s.best)} · ${s.tries} ${s.tries === 1 ? 'TRY' : 'TRIES'}`
         : s.tries ? `${s.tries} ${s.tries === 1 ? 'TRY' : 'TRIES'} · NOT FINISHED YET` : 'NOT SKIED YET TODAY';
+    return { label, status, tries: s.tries, done: !!s.best };
+}
+
+function dayCardHtml(): string {
+    const day = daySummary();
+    if (!day) return '';
+    const { label, status, tries, done } = day;
     return `
         <div class="hub-card">
             <div class="hub-heading">RUN OF THE DAY</div>
@@ -132,8 +136,8 @@ export function dayCardHtml(): string {
                 <div class="hub-small">Same course, snow, weather and skis for everyone. As many tries as you like.</div>
                 <div class="hub-small hub-gold">${status}</div>
             </div>
-            <button class="hub-go" data-action="day-go">${s.tries ? 'TRY AGAIN' : 'SKI IT'}</button>
-            ${s.best ? '<button class="hub-share" data-action="day-share">COPY RESULT TO SHARE</button>' : ''}
+            <button class="hub-go" data-action="day-go">${tries ? 'TRY AGAIN' : 'SKI IT'}</button>
+            ${done ? '<button class="hub-share" data-action="day-share">COPY RESULT TO SHARE</button>' : ''}
         </div>`;
 }
 

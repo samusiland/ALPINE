@@ -44,6 +44,10 @@ const DIFFICULTY_TO_COLOUR: Record<PisteDifficulty, Difficulty> = {
     novice: 'green', easy: 'blue', intermediate: 'red', advanced: 'black', expert: 'black', freeride: 'route', park: 'park', sled: 'sled', unknown: 'blue'
 };
 
+// Pieces of a run whose colour on the map isn't the resort's own (by their
+// number on the map): the end of E. Noussan 15 (cervinia.it: red)
+const RIGHT_COLOUR: Record<number, Difficulty> = { 95751551: 'red' };
+
 // ---------- PISTE SHAPES ----------
 
 export interface PisteShape {
@@ -54,6 +58,7 @@ export interface PisteShape {
     halves: number[];           // half-width of each piece (index = its end point)
     points: Point[];
     along: number[];            // metres from the start, at each point (lines)
+    runs?: PisteShape[];        // (a wide slope drawn as an outline) the runs that go down it
 }
 
 // What is at a point: the piste, how much of the snow is groomed there
@@ -148,7 +153,7 @@ export class ResortGround {
             if (piste.points.length < (piste.area ? 3 : 2)) continue;
             const info: PisteInfo = {
                 name: pisteLabel(piste),
-                difficulty: DIFFICULTY_TO_COLOUR[piste.difficulty],
+                difficulty: RIGHT_COLOUR[Number(piste.id)] ?? DIFFICULTY_TO_COLOUR[piste.difficulty],
                 key: piste.name || piste.ref ? undefined : `#${piste.id}`
             };
             const along = [0];
@@ -165,6 +170,8 @@ export class ResortGround {
             this.addShape({ piste, info, groomed: piste.groomed, half: Math.max(0, ...halves), halves, points: piste.points, along });
         }
 
+        this.findRuns();
+
         // How groomed every grid point is, then the groomers' work:
         // blend the snow towards a smoothed version of itself on pistes
         this.groomedMask = new Float32Array(this.terrain.columns * this.terrain.rows);
@@ -176,6 +183,54 @@ export class ResortGround {
                 this.moguls.push(new MogulField(shape.points, shape.half, (x, z) => this.landHeight(x, z)));
             }
         }
+    }
+
+    // ---------- WIDE SLOPES ----------
+    // Where runs spread out over a whole slope, the map has its outline
+    // too, nearly always without a name and in one colour. The runs down
+    // it have theirs: anywhere on the slope you're on the one nearest to
+    // you (its name, its colour, its poles: resortMarkers.ts, resortMap.ts)
+    private findRuns() {
+        const lines = this.shapes.filter(s => !s.piste.area && s.groomed && s.piste.difficulty !== 'sled' && s.piste.difficulty !== 'park');
+        for (const area of this.shapes) {
+            if (!area.piste.area) continue;
+            const box = areaBox(area.points);
+            area.runs = lines.filter(line => {
+                let inside = 0;
+                for (let i = 1; i < line.points.length; i++) {
+                    const [ax, az] = line.points[i - 1], [bx, bz] = line.points[i];
+                    if (Math.max(ax, bx) < box[0] || Math.min(ax, bx) > box[2] || Math.max(az, bz) < box[1] || Math.min(az, bz) > box[3]) continue;
+                    const length = Math.hypot(bx - ax, bz - az), steps = Math.max(1, Math.ceil(length / 8));
+                    for (let k = 0; k < steps; k++) {
+                        const t = (k + 0.5) / steps;
+                        if (insidePolygon([ax + (bx - ax) * t, az + (bz - az) * t], area.points)) inside += length / steps;
+                    }
+                    if (inside > RUN_ON_SLOPE) return true;
+                }
+                return false;
+            });
+        }
+    }
+
+    // The run you're on at a spot of a wide slope, and which way it goes
+    // there (0, 0: no run down it, the slope itself)
+    runIn(area: PisteShape, x: number, z: number): { shape: PisteShape; dirX: number; dirZ: number } {
+        let best = area.piste.name ? NAMED_SLOPE : Infinity;
+        const run = { shape: area, dirX: 0, dirZ: 0 };
+        for (const shape of area.runs ?? []) {
+            for (let i = 1; i < shape.points.length; i++) {
+                const [ax, az] = shape.points[i - 1], [bx, bz] = shape.points[i];
+                const dx = bx - ax, dz = bz - az, length2 = dx * dx + dz * dz;
+                if (length2 < 1e-6) continue;
+                const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / length2));
+                const distance = Math.hypot(x - ax - dx * t, z - az - dz * t);
+                if (distance >= best) continue;
+                best = distance;
+                const length = Math.sqrt(length2);
+                run.shape = shape; run.dirX = dx / length; run.dirZ = dz / length;
+            }
+        }
+        return run;
     }
 
     // The moguls' height here (and in lastMogulAmount how much of a
@@ -1419,7 +1474,8 @@ export class ResortGround {
             mogulAt: (x, z) => this.mogulAmount(x, z),
             pisteAt: (x, z) => {
                 const hit = this.pisteHit(x, z);
-                return hit && hit.coverage > 0.5 ? hit.shape.info : null;
+                if (!hit || hit.coverage <= 0.5) return null;
+                return (hit.shape.piste.area ? this.runIn(hit.shape, x, z).shape : hit.shape).info;
             },
             start: () => this.startPoint(),
             clampPosition: (x, z) => [
@@ -1436,6 +1492,10 @@ export class ResortGround {
         });
     }
 }
+
+// (wide slopes: findRuns)
+const RUN_ON_SLOPE = 25;        // metres of a run on a slope, for it to go down it
+const NAMED_SLOPE = 40;         // metres from a run, where a slope with a name of its own begins
 
 // A piste area cut into 16 m squares: each well inside it, well outside
 // it (3 m or more from its outline), or near the outline (EDGE: those

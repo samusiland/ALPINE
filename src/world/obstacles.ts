@@ -12,6 +12,8 @@ export interface TreeTrunk {
     // the way it runs. Pushed out, you go straight away from it, not
     // round the piece into the next one)
     along?: [number, number];
+    // (a house's wall: the way out, whichever side of it you are)
+    out?: [number, number];
 }
 
 const COLLISION_CELL = 10;
@@ -43,6 +45,10 @@ export function removeObstacle(tree: TreeTrunk) {
 export function pushOut(tree: TreeTrunk, x: number, z: number, r: number): { x: number; z: number; nx: number; nz: number } {
     const dx = x - tree.x, dz = z - tree.z;
     const clear = tree.radius + r + 0.02;
+    if (tree.out) {
+        const [nx, nz] = tree.out;
+        return { x: tree.x + nx * clear, z: tree.z + nz * clear, nx, nz };
+    }
     if (tree.along) {
         // straight out sideways, keeping how far along it you are
         const [ax, az] = tree.along;
@@ -101,3 +107,16 @@ export function findTreeCollision(x: number, z: number, skierRadius: number, ski
     return null;
 }
 
+// Real walls, along a house's whole outline (resort/houseWalls.ts). Only
+// for what moves into them: things that are placed round the houses keep
+// clear of their circles (findTreeCollision), as they always have
+type WallFinder = (x: number, z: number, radius: number) => TreeTrunk | null;
+let walls: WallFinder | null = null;
+export function setWallFinder(finder: WallFinder) {
+    walls = finder;
+}
+
+// What you've just walked or skied into: a wall, or anything above
+export function findCollision(x: number, z: number, radius: number, skip?: (t: TreeTrunk) => boolean): TreeTrunk | null {
+    return walls?.(x, z, radius) ?? findTreeCollision(x, z, radius, skip);
+}

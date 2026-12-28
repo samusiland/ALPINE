@@ -14,10 +14,10 @@ import { cameraEntity } from '../engine';
 import { findTreeCollision } from '../world/obstacles';
 import { noSnowAt } from '../world/ground';
 import { app } from '../engine';
+import { MeshBuilder } from '../meshBuilder';
 import { toLocal } from './geo.ts';
 import { createHelicopter, createHelipad, repaintHelicopter, spinRotors, ROTOR_RADIUS, ROTOR_HEIGHT, type Helicopter } from './helicopter.ts';
 import { HeliRescue } from './heliRescue.ts';
-import { createPinModel } from './mapPin.ts';
 import type { Person } from './resortSkiers.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
@@ -1053,4 +1053,25 @@ function createPin(): pc.Entity {
     root.enabled = false;
     app.root.addChild(root);
     return root;
+}
+
+// A map pin standing on its tip: a ball with a white dot. Drawn without
+// shading or haze, so it stands out from far away
+function createPinModel(name: string, colour: [number, number, number]): pc.Entity {
+    const material = new pc.StandardMaterial();
+    material.useLighting = false;
+    material.diffuse = new pc.Color(0, 0, 0);
+    material.emissive = new pc.Color(1, 1, 1);
+    material.emissiveVertexColor = true;
+    material.useFog = false;
+    material.update();
+    const b = new MeshBuilder();
+    b.addEllipsoid([0, 7, 0], [4, 4, 4], { sides: 18, stacks: 10, color: colour });
+    b.addEllipsoid([0, 7, 0], [1.7, 1.7, 4.15], { sides: 12, stacks: 6, color: [255, 255, 255] });
+    b.addLoft([[0.01, 0], [1.2, 2], [3.3, 5.2], [0.01, 7]].map(([r, y]) => ({ x: 0, y, z: 0, w: r, d: r })), { sides: 18, color: () => colour });
+    const pin = new pc.Entity(name);
+    pin.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), material)], castShadows: false });
+    pin.enabled = false;
+    app.root.addChild(pin);
+    return pin;
 }

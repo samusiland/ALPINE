@@ -1,55 +1,56 @@
 import * as pc from 'playcanvas';
-import { app } from '../engine';
+import { app, cameraEntity } from '../engine';
 import { player } from '../player';
 import { showTrick } from '../hud';
-import { MeshBuilder } from '../meshBuilder';
 import type { ResortGround } from './resortGround.ts';
 import type { Directions } from './directions.ts';
 
 // --------------------------------------------------
 // YOUR PIN
 // Any point on the piste map can be pinned (resortMap.ts: right-click,
-// or click open ground). Until you get there it shows you the way: a big
-// pin and a thin column of light over the spot, an arrow with the
-// distance at the top of the screen, and a dot on the mini map (on its
-// rim while it's further off). On skis or on foot it also tells you the
-// way, by lifts and pistes, step by step (directions.ts). In your helicopter, G flies you to it
-// (resortHeli.ts). Kept in the browser, so it's still there next time.
+// or click open ground; right-click the pin itself to take it away).
+// Until you get there it shows you the way: a tall column of light over
+// the spot, an arrow with the distance at the top of the screen, and a
+// dot on the mini map (on its rim while it's further off). On skis or on
+// foot it also tells you the way, by lifts and pistes, step by step
+// (directions.ts). In your helicopter, G flies you to it (resortHeli.ts).
+// Kept in the browser, so it's still there next time.
 // --------------------------------------------------
 
 export interface Pin { x: number; z: number; label: string }
 
 const SAVE_KEY = 'alpine-pin';
 const THERE = 25;                   // metres: you've reached it
-const COLOUR: [number, number, number] = [232, 44, 104];
 
 export class MapPin {
     private readonly ground: ResortGround;
     private readonly directions: Directions;
     private pin: Pin | null = null;
     private y = 0;
-    private readonly marker: pc.Entity;
-    private readonly beam: pc.Entity;
-    private readonly beamMaterial: pc.StandardMaterial;
+    private readonly column: pc.Entity;
+    private readonly columnMaterial: pc.StandardMaterial;
     private readonly hud: HTMLDivElement;
     private shownHud = '';
 
     constructor(ground: ResortGround, directions: Directions) {
         this.ground = ground;
         this.directions = directions;
-        this.marker = createPinModel('Your pin', COLOUR);
-        const m = this.beamMaterial = new pc.StandardMaterial();
+        // (see-through, but not just added light: that wouldn't show on snow)
+        const m = this.columnMaterial = new pc.StandardMaterial();
+        m.useLighting = false;
+        m.useFog = false;
         m.diffuse = new pc.Color(0, 0, 0);
-        m.emissive = new pc.Color(1, 0.25, 0.48);
-        m.blendType = pc.BLEND_ADDITIVE;
-        m.opacity = 0.4;
+        m.emissive = new pc.Color(0.95, 0.1, 0.36);
+        m.blendType = pc.BLEND_NORMAL;
+        m.opacityVertexColor = true;
+        m.opacityVertexColorChannel = 'a';
         m.depthWrite = false;
         m.cull = pc.CULLFACE_NONE;
         m.update();
-        this.beam = new pc.Entity('Your pin\'s light');
-        this.beam.addComponent('render', { type: 'cylinder', material: m, castShadows: false, receiveShadows: false });
-        this.beam.enabled = false;
-        app.root.addChild(this.beam);
+        this.column = new pc.Entity('Your pin');
+        this.column.addComponent('render', { meshInstances: [new pc.MeshInstance(columnMesh(), m)], castShadows: false, receiveShadows: false });
+        this.column.enabled = false;
+        app.root.addChild(this.column);
 
         this.hud = document.createElement('div');
         this.hud.className = 'pin-hud';
@@ -96,7 +97,7 @@ export class MapPin {
     update(dt: number, busy: boolean) {
         const pin = this.pin;
         const show = !!pin && !busy && !player.indoors;
-        this.marker.enabled = this.beam.enabled = show;
+        this.column.enabled = show;
         if (!pin || !show) { this.setHud(''); return; }
         const dx = pin.x - player.x, dz = pin.z - player.z, d = Math.hypot(dx, dz);
         if (d < THERE && Math.abs(player.y - this.y) < 25 && !player.inHeli && !player.riding && !player.airborne && !player.gliding && !player.wingsuit) {
@@ -104,19 +105,21 @@ export class MapPin {
             this.set(null);
             return;
         }
-        // the pin: small when you're near, bigger far away, so it can be
-        // seen from across the valley
+        // the column: always facing you, wider and taller far away, so it
+        // can be seen from across the valley; fainter when you're close
         this.y = this.ground.surfaceHeight(pin.x, pin.z);
         const away = Math.hypot(d, player.y - this.y);
-        const size = Math.max(0.35, away / 260);
-        this.marker.setPosition(pin.x, this.y + 3 + 1.5 * size, pin.z);
-        this.marker.setLocalScale(size, size, size);
-        this.marker.setEulerAngles(0, (performance.now() / 20) % 360, 0);
-        const width = Math.max(0.8, away * 0.0025), height = Math.max(140, away * 0.12);
-        this.beam.setPosition(pin.x, this.y + height / 2 - 2, pin.z);
-        this.beam.setLocalScale(width, height, width);
-        this.beamMaterial.opacity = Math.min(0.4, 0.08 + d / 400);
-        this.beamMaterial.update();
+        const eye = cameraEntity.getPosition();
+        this.column.setPosition(pin.x, this.y - 2, pin.z);
+        this.column.setEulerAngles(0, Math.atan2(eye.x - pin.x, eye.z - pin.z) * 180 / Math.PI, 0);
+        // (its top always well above you, also when the pin is far below)
+        const tall = Math.max(140, player.y - this.y + 60 + away * 0.2);
+        this.column.setLocalScale(Math.max(1.6, away * 0.007), tall, 1);
+        const strength = Math.min(1, 0.45 + d / 500);
+        if (Math.abs(strength - this.columnMaterial.opacity) > 0.01) {
+            this.columnMaterial.opacity = strength;
+            this.columnMaterial.update();
+        }
 
         // the way there, unless you're flying (then it's straight to it)
         const flying = player.inHeli || player.gliding || player.wingsuit;
@@ -143,24 +146,27 @@ function escape(text: string): string {
     return text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 }
 
-// A map pin standing on its tip: a ball with a white dot. Drawn without
-// shading or haze, so it stands out from far away (the helicopter's
-// drops and rescues have one too)
-export function createPinModel(name: string, colour: [number, number, number]): pc.Entity {
-    const material = new pc.StandardMaterial();
-    material.useLighting = false;
-    material.diffuse = new pc.Color(0, 0, 0);
-    material.emissive = new pc.Color(1, 1, 1);
-    material.emissiveVertexColor = true;
-    material.useFog = false;
-    material.update();
-    const b = new MeshBuilder();
-    b.addEllipsoid([0, 7, 0], [4, 4, 4], { sides: 18, stacks: 10, color: colour });
-    b.addEllipsoid([0, 7, 0], [1.7, 1.7, 4.15], { sides: 12, stacks: 6, color: [255, 255, 255] });
-    b.addLoft([[0.01, 0], [1.2, 2], [3.3, 5.2], [0.01, 7]].map(([r, y]) => ({ x: 0, y, z: 0, w: r, d: r })), { sides: 18, color: () => colour });
-    const pin = new pc.Entity(name);
-    pin.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), material)], castShadows: false });
-    pin.enabled = false;
-    app.root.addChild(pin);
-    return pin;
+// A strip 1 m wide and 1 m high, standing up: solid along its middle,
+// soft at its sides, fading away towards the top
+function columnMesh(): pc.Mesh {
+    const across: [number, number][] = [[-0.5, 0], [-0.2, 0.75], [0, 1], [0.2, 0.75], [0.5, 0]];
+    const up: [number, number][] = [[0, 0.9], [0.45, 0.9], [0.8, 0.45], [1, 0]];
+    const positions: number[] = [], normals: number[] = [], colours: number[] = [], indices: number[] = [];
+    for (const [y, a] of up) for (const [x, b] of across) {
+        positions.push(x, y, 0);
+        normals.push(0, 0, 1);
+        colours.push(255, 255, 255, Math.round(a * b * 255));
+    }
+    const wide = across.length;
+    for (let r = 0; r < up.length - 1; r++) for (let c = 0; c < wide - 1; c++) {
+        const i = r * wide + c;
+        indices.push(i, i + 1, i + wide, i + 1, i + wide + 1, i + wide);
+    }
+    const mesh = new pc.Mesh(app.graphicsDevice);
+    mesh.setPositions(positions);
+    mesh.setNormals(normals);
+    mesh.setColors32(colours);
+    mesh.setIndices(indices);
+    mesh.update();
+    return mesh;
 }

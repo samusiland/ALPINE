@@ -99,6 +99,18 @@ export class MeshBuilder {
         this.recomputeNormals();
     }
 
+    // The floor plan of what was built since vertex `first` and reaches
+    // higher than `height` (null: nothing does)
+    spanAbove(first: number, height: number): { x0: number; z0: number; x1: number; z1: number } | null {
+        const span = { x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity };
+        for (let i = first * 3; i < this.positions.length; i += 3) {
+            if (this.positions[i + 1] < height) continue;
+            span.x0 = Math.min(span.x0, this.positions[i]); span.x1 = Math.max(span.x1, this.positions[i]);
+            span.z0 = Math.min(span.z0, this.positions[i + 2]); span.z1 = Math.max(span.z1, this.positions[i + 2]);
+        }
+        return span.x0 === Infinity ? null : span;
+    }
+
     private recomputeNormals() {
         const p = this.positions;
         const sums = new Float32Array(p.length);

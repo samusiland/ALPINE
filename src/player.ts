@@ -15,7 +15,7 @@ import {
     mogulAt
 } from './world/ground';
 import type { GroundFeature } from './world/ground';
-import { findTreeCollision, pushOut, type TreeTrunk } from './world/obstacles';
+import { findCollision, findTreeCollision, pushOut, type TreeTrunk } from './world/obstacles';
 import { standAt } from './world/decks';
 import { judgeLanding, endRun, scoreSlide } from './tricks';
 import { airRotation } from './skierRating';
@@ -367,7 +367,7 @@ function walkStep(dt: number, input: PlayerInput) {
     // (not platforms and stairs: you climb them, world/decks.ts)
     // (a few times: out of one thing may be into the next)
     for (let k = 0; k < 3; k++) {
-        const hit = findTreeCollision(x, z, WALKER_RADIUS, climbable);
+        const hit = findCollision(x, z, WALKER_RADIUS, climbable);
         if (!hit) break;
         ({ x, z } = pushOut(hit, x, z, WALKER_RADIUS));
     }
@@ -644,7 +644,7 @@ function hitTrees() {
     // Trees are about 8 m tall: high jumps fly over them
     if (player.airborne && player.y - surfaceHeight(player.x, player.z) > 6) return;
 
-    const tree = findTreeCollision(player.x, player.z, SKIER_RADIUS);
+    const tree = findCollision(player.x, player.z, SKIER_RADIUS);
     if (!tree) return;
 
     // Push the skier back out of the trunk (a tiny gap so we are clearly
@@ -655,7 +655,7 @@ function hitTrees() {
     player.z = out.z;
     // (out of one thing may be into the next)
     for (let k = 0; k < 2; k++) {
-        const next = findTreeCollision(player.x, player.z, SKIER_RADIUS);
+        const next = findCollision(player.x, player.z, SKIER_RADIUS);
         if (!next) break;
         ({ x: player.x, z: player.z } = pushOut(next, player.x, player.z, SKIER_RADIUS));
     }
