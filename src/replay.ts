@@ -6,6 +6,8 @@ import { skier } from './skier';
 import { isMenuOpen } from './menu';
 import { snapCamera } from './camera';
 import { setLens } from './postEffects';
+import { clipsSupported, filmClip, type Clip } from './clip';
+import { watchTricks } from './tricks';
 
 // --------------------------------------------------
 // REPLAY (L)
@@ -19,7 +21,7 @@ import { setLens } from './postEffects';
 //   DRONE    high to one side, following
 //   C   camera      SPACE   pause        S   slow motion
 //   ← →  back / forward (hold)            H   hide the panel
-//   L   back to the game
+//   L   back to the game                  V   save a clip (clip.ts)
 // After a race (resort/resortRaces.ts) a short one plays by itself, as
 // on television (startRaceReplay): your fastest stretch, then the finish
 // with its last moment in slow motion, the split times coming up as you
@@ -73,11 +75,73 @@ panel.className = 'replay-panel';
 panel.innerHTML = `
     <div class="replay-top"><span class="replay-dot"></span>REPLAY<span class="replay-mode"></span><span class="replay-speed"></span></div>
     <div class="replay-bar"><span></span></div>
-    <div class="replay-keys">C CAMERA · SPACE PAUSE · S SLOW MOTION · ← → BACK / FORWARD · H HIDE · L BACK TO THE GAME</div>`;
+    <div class="replay-keys">C CAMERA · SPACE PAUSE · S SLOW MOTION · ← → BACK / FORWARD · H HIDE · L BACK TO THE GAME</div>
+    <button class="replay-clip">V  SAVE A CLIP</button>`;
 document.body.appendChild(panel);
 const modeLabel = panel.querySelector<HTMLElement>('.replay-mode')!;
 const speedLabel = panel.querySelector<HTMLElement>('.replay-speed')!;
 const bar = panel.querySelector<HTMLElement>('.replay-bar span')!;
+
+// ---------- A CLIP OF IT ----------
+// 12 seconds of the replay as a video: round the trick, crash or finish
+// nearest to where you are in it, or from here on
+
+interface Moment { at: number; text: string }       // (at: the sample, counted from the first ever)
+const moments: Moment[] = [];
+const CLIP_BEFORE = 7.5, CLIP_AFTER = 4.5;          // seconds round the moment
+const LABEL_SHOWN = 3;
+let clip: { film: Clip; to: number } | null = null;
+
+function addMoment(text: string) {
+    const first = recorded - samples.length;
+    while (moments.length && moments[0].at < first) moments.shift();
+    moments.push({ at: recorded - 1, text });
+}
+watchTricks(e => {
+    if (e.quality === 'crash') return;              // (every crash is noticed in recordReplay)
+    if (e.kind === 'slide' || e.halfTurns || e.flipTurns || e.grab || e.airTime > 1.2) addMoment(e.name || 'BIG AIR');
+});
+
+const clipButton = panel.querySelector<HTMLButtonElement>('.replay-clip')!;
+if (!clipsSupported()) clipButton.style.display = 'none';
+clipButton.addEventListener('mousedown', event => event.preventDefault());       // (no focus: SPACE is the replay's)
+clipButton.addEventListener('click', () => startClip());
+
+function startClip() {
+    if (!active || race || clip || !clipsSupported()) return;
+    const first = recorded - samples.length;
+    const near = moments.map(m => ({ t: (m.at - first) / RATE, m })).filter(o => o.t >= 0 && o.t <= length())
+        .sort((a, b) => Math.abs(a.t - time) - Math.abs(b.t - time))[0];
+    let from = near ? near.t - CLIP_BEFORE : time, to = near ? near.t + CLIP_AFTER : time + CLIP_BEFORE + CLIP_AFTER;
+    // (as long as it can be, inside what was recorded)
+    if (to > length()) { from -= to - length(); to = length(); }
+    if (from < 0) { to = Math.min(length(), to - from); from = 0; }
+    const film = filmClip(() => {
+        const { a, b, f } = at(time);
+        const now = moments.find(m => { const t = (m.at - first) / RATE; return time >= t && time < t + LABEL_SHOWN; });
+        return { speed: (a.speed + (b.speed - a.speed) * f) * 3.6, label: now?.text ?? '' };
+    }, name => {
+        clipButton.textContent = name ? `SAVED TO YOUR DOWNLOADS: ${name}` : 'COULD NOT SAVE A CLIP HERE';
+        window.setTimeout(() => { clipButton.textContent = 'V  SAVE A CLIP'; }, 5000);
+    });
+    if (!film) return;
+    clip = { film, to };
+    clipButton.textContent = 'FILMING...';
+    time = from;
+    paused = false;
+    slow = false;
+    tvSet = false;
+    smoothSet = false;
+}
+
+function endClip(keep: boolean) {
+    if (!clip) return;
+    if (keep) clip.film.stop(); else { clip.film.cancel(); clipButton.textContent = 'V  SAVE A CLIP'; }
+    clip = null;
+}
+
+// (another tab: the game stops drawing, so there'd be nothing to film)
+document.addEventListener('visibilitychange', () => { if (document.hidden) endClip(false); });
 
 export function isReplay(): boolean {
     return active;
@@ -139,7 +203,10 @@ export function recordReplay(dt: number) {
     samples.push({ x: at.x, y: at.y, z: at.z, heading: player.heading, speed: player.speed, pose: pose() });
     recorded++;
     if (samples.length > KEEP * RATE) samples.shift();
+    if (player.crashTimer > 0 && !wasCrashed) addMoment('CRASH!');
+    wasCrashed = player.crashTimer > 0;
 }
+let wasCrashed = false;
 
 function countNodes(): number {
     let n = 0;
@@ -167,6 +234,7 @@ function start(): boolean {
 }
 
 function stop() {
+    endClip(false);
     active = false;
     held.clear();
     setLens(null);
@@ -197,6 +265,8 @@ export function onReplayRefused(show: (text: string) => void) {
 // (caught before the game's own keys while it's on)
 window.addEventListener('keydown', event => {
     const k = event.key.toLowerCase();
+    // (R: no replay, straight into the race again; the race hears it too)
+    if (active && race && !event.repeat && k === 'r') { endRace(); return; }
     if (active && race && !event.repeat && (k === 'enter' || k === 'x' || k === 'l')) {
         endRace();
         event.stopImmediatePropagation();
@@ -210,11 +280,15 @@ window.addEventListener('keydown', event => {
         return;
     }
     // (P: photo mode works in a replay too)
+    // (the menu or photo mode in the middle of filming: no clip)
+    if (k === 'escape' || k === 'p') endClip(false);
     if (!active || k === 'escape' || k === 'p') return;
     event.stopImmediatePropagation();
     if (k.startsWith('arrow') || k === ' ') event.preventDefault();
+    if (clip) return;                   // (filming: the other keys wait)
     held.add(k);
     if (event.repeat) return;
+    if (k === 'v') { startClip(); return; }
     if (k === ' ') paused = !paused;
     else if (k === 's') slow = !slow;
     else if (k === 'c') { mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length]; tvSet = false; smoothSet = false; }
@@ -315,6 +389,7 @@ export function updateReplay(dt: number) {
     const scrub = (held.has('arrowright') ? 1 : 0) - (held.has('arrowleft') ? 1 : 0);
     if (scrub) time += scrub * SCRUB * dt;
     else if (!paused) time += dt * (slow ? SLOW : 1);
+    if (clip && time >= clip.to - 0.05) { time = Math.min(time, length() - 0.001); endClip(true); paused = true; }
     // (round again from the start)
     if (time > length()) { time = 0; tvSet = false; smoothSet = false; }
     if (time < 0) time = 0;
@@ -356,6 +431,7 @@ export function markReplay(text: string, good: boolean, finish = false) {
     const first = recorded - samples.length;
     while (marks.length && marks[0].at < first) marks.shift();
     marks.push({ at: Math.max(first, recorded - 1), text, good, finish });
+    if (finish) addMoment(text);
 }
 
 // The race is over: play it back like television, then `done`. False

@@ -22,6 +22,7 @@ const ROW_SPACING = 1.1;        // metres between fans in a row
 const GROUP_EVERY = 230;        // metres between the groups along the course
 const MAX_FANS = 160;
 const EXCITED = 70;             // metres: closer than this to you, they go wild
+const MOVES = 260;              // metres: further away than this they stand still (you can't see them move)
 const FENCE: RGB = [255, 122, 20];       // the orange safety net
 const FENCE_POST: RGB = [40, 40, 44];
 
@@ -172,12 +173,14 @@ export class RaceFans {
         this.entity = null;
         this.fence = null;
         this.mesh = null;
+        this.posed = false;
         this.fans = [];
         this.crowd.stop();
     }
 
     // finished: the finish area goes wild for a few seconds
     private finishCheer = 0;
+    private posed = false;          // (all of them drawn at least once)
     cheerFinish() {
         this.finishCheer = 5;
         this.crowd.roar();
@@ -187,7 +190,7 @@ export class RaceFans {
         if (!this.mesh || dt <= 0) return;
         this.time += dt;
         this.finishCheer = Math.max(0, this.finishCheer - dt);
-        let loudness = 0, wild = 0, sx = 0, sz = 0, far = 0;
+        let loudness = 0, wild = 0, sx = 0, sz = 0, far = 0, moved = false;
         for (const fan of this.fans) {
             const d = Math.hypot(fan.x - player.x, fan.z - player.z);
             const nearFinish = Math.hypot(fan.x - this.finishLine[0], fan.z - this.finishLine[1]) < FINISH_STRETCH + 20;
@@ -199,11 +202,18 @@ export class RaceFans {
             sx += heard * (fan.x - player.x) / (d || 1);
             sz += heard * (fan.z - player.z) / (d || 1);
             far += heard * d;
+            // (posing them all takes 4 ms a frame: only the ones near you,
+            // and everyone once when they're put out)
+            if (d > MOVES && this.posed) continue;
             this.draw(fan);
+            moved = true;
         }
-        this.mesh.setPositions(this.positions);
-        this.mesh.setNormals(this.normals);
-        this.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+        if (moved) {
+            this.posed = true;
+            this.mesh.setPositions(this.positions);
+            this.mesh.setNormals(this.normals);
+            this.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+        }
         // where the crowd is, against which way you face (right of your
         // heading: (-cos h, sin h))
         const h = player.heading * Math.PI / 180;

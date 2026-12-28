@@ -60,7 +60,17 @@ function spell(i: number): Weather {
     return spells[i];
 }
 
+// Fixed weather and fresh snow (the Run of the Day); null: the real cycle
+let fixed: { weather: Weather; fresh: number } | null = null;
+export function holdWeather(to: { weather: Weather; fresh: number } | null) {
+    fixed = to;
+}
+export function weatherHeld(): boolean {
+    return !!fixed;
+}
+
 export function weatherAt(total = clockTotal()): Weather {
+    if (fixed) return fixed.weather;
     return spell(Math.floor(total / SPELL));
 }
 
@@ -72,7 +82,7 @@ let sinceTracks = 0;                // cm since the ski tracks were last covered
 let last = -1;                      // the clock when last counted
 
 export function freshSnow(): number {
-    return fresh;
+    return fixed ? fixed.fresh : fresh;
 }
 
 // How much deeper the powder is than usual (1 = usual)
@@ -84,6 +94,11 @@ export function powderDepth(): number {
 // Returns true when enough new snow has covered the old tracks.
 export function updateWeatherCycle(): boolean {
     const now = clockTotal();
+    if (fixed) {
+        // (nothing is counted while it's held)
+        if (settings.weather !== fixed.weather) { settings.weather = fixed.weather; applyWeather(); }
+        return false;
+    }
     if (last < 0) last = now;
     // count the snow over the time passed (also over a skip ahead), spell by spell
     let t = last;
@@ -112,6 +127,7 @@ export function updateWeatherCycle(): boolean {
 
 // cm fallen since the snowcats last groomed the pistes (lying on top of them)
 export function snowSinceGrooming(): number {
+    if (fixed) return fixed.fresh;
     return sinceMorning;
 }
 

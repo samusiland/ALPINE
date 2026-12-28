@@ -140,8 +140,17 @@ export function equippedItem(slot: Slot): Item {
 // The multipliers the physics uses (worked out again when gear changes)
 export const gear: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1, air: 1, landing: 1, climb: 1 };
 
+// The Run of the Day: everyone on standard skis, whatever they own
+let standard = false;
+export function useStandardGear(on: boolean) {
+    if (standard === on) return;
+    standard = on;
+    refreshGear();
+}
+
 export function refreshGear() {
     const total: Effects = { friction: 1, turn: 1, carve: 1, tuckDrag: 1, uprightDrag: 1, push: 1, powder: 1, air: 1, landing: 1, climb: 1 };
+    if (standard) { Object.assign(gear, total); return; }
     for (const { slot } of SLOTS) {
         const effects = equippedItem(slot).effects;
         for (const key of Object.keys(effects) as (keyof Effects)[]) total[key] *= effects[key]!;
@@ -154,7 +163,7 @@ export function refreshGear() {
 
 // Snow friction right now: the skis, and the wax while it lasts
 export function waxFriction(): number {
-    if (career.wax.km <= 0) return 1;
+    if (standard || career.wax.km <= 0) return 1;
     return WAXES.find(w => w.id === career.wax.id)?.friction ?? 1;
 }
 

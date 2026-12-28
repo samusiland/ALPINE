@@ -309,6 +309,7 @@ const FIRST_CONTROLS: Control[] = [
     ['W / ↑', 'TUCK / PUSH'],
     ['S / ↓', 'BRAKE'],
     ['A D / ← →', 'TURN'],
+    ['SPACE', 'HOLD, THEN LET GO: JUMP'],
     ['ESC', 'MENU · ALL THE CONTROLS']
 ];
 const GETTING_GOING: Control[] = [

@@ -45,7 +45,7 @@ function dateKey(): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function seeded(text: string) {
+export function seeded(text: string) {
     let h = 2166136261;
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
     let n = (h >>> 0) % 2147483646 + 1;
@@ -145,6 +145,7 @@ export function updateDaily(dt: number) {
     distanceCheck -= dt;
     if (distanceCheck > 0) return;
     distanceCheck = 2;
+    checkWeek();
     const d = challenges().find(c => c.kind === 'distance');
     if (!d) return;
     const s = save();
@@ -155,6 +156,54 @@ export function updateDaily(dt: number) {
 // The day's speed trap or jump zone (gold ring on the piste map)
 export function dailySpotId(): string | null {
     return challenges().find(d => d.spot)?.spot ?? null;
+}
+
+// ---------- THIS WEEK ----------
+// One easy goal for the whole week (new on Monday). Miss it and nothing
+// happens: next week there's another.
+
+interface Week { week: string; metres: number; tricks: number; jobs: number; done: boolean }   // (the counters when the week began)
+const WEEK_KEY = 'alpine.week';
+const WEEK_PAY: [chf: number, rep: number] = [500, 200];
+
+function weekKey(): string {
+    const d = new Date();
+    d.setDate(d.getDate() - (d.getDay() + 6) % 7);          // (back to Monday)
+    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function week(): Week {
+    const key = weekKey(), s = career.stats;
+    try {
+        const saved = JSON.parse(localStorage.getItem(WEEK_KEY) ?? 'null') as Week | null;
+        // (a new career has skied less than when the week began: start again)
+        if (saved?.week === key && saved.metres <= s.metres) return saved;
+    } catch { /* start this week afresh */ }
+    const fresh: Week = { week: key, metres: s.metres, tricks: s.tricks, jobs: s.jobs, done: false };
+    storeWeek(fresh);
+    return fresh;
+}
+function storeWeek(w: Week) {
+    try { localStorage.setItem(WEEK_KEY, JSON.stringify(w)); } catch { /* private mode */ }
+}
+
+export function weeklyGoal(): { title: string; now: number; goal: number; unit: string; done: boolean } {
+    const w = week(), s = career.stats;
+    const kinds = [
+        { title: 'SKI 25 KM THIS WEEK', now: Math.floor((s.metres - w.metres) / 100) / 10, goal: 25, unit: ' KM' },
+        { title: 'LAND 15 TRICKS THIS WEEK', now: s.tricks - w.tricks, goal: 15, unit: '' },
+        { title: 'DO 3 JOBS THIS WEEK', now: s.jobs - w.jobs, goal: 3, unit: '' }
+    ];
+    const g = kinds[Math.floor(seeded(`alpine-week-${w.week}`)() * kinds.length)];
+    return { ...g, now: Math.max(0, Math.min(g.goal, g.now)), done: w.done };
+}
+
+function checkWeek() {
+    const g = weeklyGoal();
+    if (g.done || g.now < g.goal) return;
+    storeWeek({ ...week(), done: true });
+    earn(WEEK_PAY[0], WEEK_PAY[1], `THIS WEEK'S GOAL · ${g.title}`);
+    earnSpin("THIS WEEK'S GOAL");
 }
 
 // ---------- THE CAREER PAGE ----------
@@ -181,8 +230,19 @@ function dailyHtml(): string {
     return `<div class="menu-section daily-section">
         <div class="menu-heading">DAILY CHALLENGES <span class="daily-left">${done} OF ${list.length} · NEW IN ${hours} H ${minutes} MIN</span></div>
         ${rows}
+        ${weekRow()}
         <div class="career-help">${s.bonus ? 'All three done today: your reward spin is waiting below.' : 'Finish all three today for a reward spin.'} The day's speed trap or jump zone has a gold ring on the piste map.</div>
     </div>`;
+}
+
+function weekRow(): string {
+    const g = weeklyGoal();
+    return `<div class="daily-row${g.done ? ' done' : ''}">
+            <div class="daily-text"><b>${g.title}</b><span>No hurry: it runs until Sunday night</span></div>
+            <div class="daily-reward">${g.done ? '✓ DONE' : `${formatChf(WEEK_PAY[0])} · ${WEEK_PAY[1]} REP · SPIN`}</div>
+            <div class="daily-bar"><span style="width:${(g.done ? 1 : g.now / g.goal) * 100}%"></span></div>
+            <div class="daily-progress">${g.done ? g.goal : g.now} / ${g.goal}${g.unit}</div>
+        </div>`;
 }
 
 registerRating(dailyHtml, 'goals');

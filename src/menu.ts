@@ -1,3 +1,4 @@
+import { copyShareText, shareText } from './runOfTheDay';
 import * as pc from 'playcanvas';
 import { coach, hasTrainer, bookTraining, type Attribute } from './skierRating';
 import { showTrick } from './hud';
@@ -189,6 +190,12 @@ export function openHub(): boolean {
     setMenuOpen(menuElement, true);
     showPage(menuElement, 'hub');
     return true;
+}
+
+// The Run of the Day, from the hub (main.ts says how to start it)
+let startRunOfTheDay: () => boolean = () => false;
+export function onRunOfTheDay(start: () => boolean) {
+    startRunOfTheDay = start;
 }
 
 // The job board (J)
@@ -453,7 +460,16 @@ function buildMenu(): HTMLDivElement {
             </div>
 
             <div class="menu-footer">ESC &nbsp; RESUME</div>
-            <div class="menu-credits">Map data © OpenStreetMap contributors · Heights: swissALTI3D © swisstopo, Copernicus DEM © ESA</div>
+            <details class="menu-credits">
+                <summary>CREDITS · Map © OpenStreetMap contributors · Heights © swisstopo, Copernicus</summary>
+                <p><b>Map</b>: pistes, lifts, buildings, streets and names © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the Open Database Licence (ODbL).</p>
+                <p><b>Mountains in Switzerland</b>: swissALTI3D © <a href="https://www.swisstopo.admin.ch" target="_blank" rel="noopener">swisstopo</a>.</p>
+                <p><b>Mountains around it</b>: Copernicus DEM GLO-30, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
+                <p><b>Far mountains</b>: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a> by Mapzen (SRTM, EU-DEM and others; produced using Copernicus data and information funded by the European Union).</p>
+                <p><b>3D engine</b>: <a href="https://playcanvas.com" target="_blank" rel="noopener">PlayCanvas</a>, © PlayCanvas Ltd. (MIT licence, see <a href="licenses.txt" target="_blank" rel="noopener">licenses.txt</a>).</p>
+                <p><b>Music, sounds and textures</b>: made by the game itself.</p>
+                <p>ALPINE is a fan-made game. It is not connected to or endorsed by Zermatt Bergbahnen, Zermatt Tourism or any business on the map. The racers, sponsors and ski brands are made up.</p>
+            </details>
           </div>
 
           <div class="menu-page" data-page="hub">
@@ -862,6 +878,17 @@ export function initMenu(onRestart: () => void) {
             const id = target.closest<HTMLElement>('[data-race]')?.dataset.race;
             setMenuOpen(menu, false);
             if (id) goToRace(id);
+        }
+        if (action === 'day-go') {
+            setMenuOpen(menu, false);
+            startRunOfTheDay();
+        }
+        if (action === 'day-share') {
+            const button = target.closest<HTMLElement>('[data-action]')!;
+            void copyShareText().then(ok => {
+                if (ok) button.textContent = 'COPIED · PASTE IT ANYWHERE';
+                else window.prompt('Copy your result:', shareText());
+            });
         }
         if (action === 'next-song') nextSong();
         if (action === 'controls-view') {

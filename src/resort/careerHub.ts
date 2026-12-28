@@ -9,6 +9,8 @@ import * as pc from 'playcanvas';
 import { setMenuScenery } from '../camera';
 import { currentMenuPage } from '../menu';
 import { surfaceHeight } from '../world/ground';
+import { dayCardHtml, todaysResult } from '../runOfTheDay';
+import { weeklyGoal } from '../dailyChallenges';
 
 // --------------------------------------------------
 // THE CAREER HUB
@@ -93,9 +95,22 @@ registerHub(() => {
             <div class="hub-small">The other racers ${d.time === 1 ? 'at their usual pace' : `${Math.round(Math.abs(1 - d.time) * 100)}% ${d.time < 1 ? 'faster' : 'slower'}`} · prizes ×${d.pay}</div>
         </div>`;
 
+    // one thing to do next (the first of these that fits)
+    const week = weeklyGoal();
+    const button = (action: string, text: string, extra = '') => `<button class="hub-go" data-action="${action}"${extra}>${text}</button>`;
+    const raced = Object.keys(career.races).length > 0;
+    const up = (career.spins ?? 0) > 0 ? { big: 'YOU HAVE A REWARD SPIN WAITING', small: 'See what you won.', go: button('spin', 'SPIN IT') }
+        : !raced && season?.next ? { big: 'YOUR FIRST RACE', small: `${disciplineName(season.next.slot.discipline)} on ${escape(season.next.name)}.`, go: button('race-go', 'GO TO THE START', ` data-race="${season.next.id}"`) }
+        : dayCardHtml() && !todaysResult().tries ? { big: 'TODAY\'S RUN OF THE DAY', small: 'The same course for everyone, new every day.', go: button('day-go', 'SKI IT') }
+        : !week.done && week.now >= week.goal * 0.6 ? { big: `NEARLY THERE: ${week.title}`, small: `${week.now} of ${week.goal}${week.unit.toLowerCase()} so far.`, go: button('hub-ski', 'SKI') }
+        : season?.next ? { big: `NEXT RACE: ${season.next.slot.title}`, small: `${disciplineName(season.next.slot.discipline)} on ${escape(season.next.name)}.`, go: button('race-go', 'GO TO THE START', ` data-race="${season.next.id}"`) }
+        : { big: week.title, small: `${week.now} of ${week.goal}${week.unit.toLowerCase()} so far.`, go: button('hub-ski', 'SKI') };
+    const nextUp = `<div class="hub-card hub-next"><div><div class="hub-heading">NEXT UP</div><div class="hub-big">${up.big}</div><div class="hub-small">${up.small}</div></div>${up.go}</div>`;
+
     return `
         <div class="hub-grid">
-            <div class="hub-column">${who}${next}</div>
+            ${nextUp}
+            <div class="hub-column">${who}${dayCardHtml()}${next}</div>
             <div class="hub-column">${rivalCard}${sponsorCard}${difficulty}</div>
         </div>
         <div class="hub-buttons">

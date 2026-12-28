@@ -23,7 +23,28 @@ let total = START;                      // minutes since midnight of the first d
 let minutes = START;                    // the clock: minutes after midnight (0..1440)
 let jumped = 0;                         // counts jumps (skipping ahead): lighting redoes everything
 
+// Held at one time of day (the Run of the Day: the same light and snow for
+// everyone); let go (null), your own clock carries on from where it was
+let held: { total: number; minutes: number } | null = null;
+export function holdClock(at: number | null) {
+    if (at === null) {
+        if (!held) return;
+        total = held.total;
+        minutes = held.minutes;
+        held = null;
+    } else {
+        held ??= { total, minutes };
+        total = Math.floor(held.total / 1440) * 1440 + at;
+        minutes = at;
+    }
+    jumped++;
+}
+export function clockHeld(): boolean {
+    return !!held;
+}
+
 export function advanceClock(dt: number) {
+    if (held) return;
     const speed = TIME_SPEEDS[settings.timeSpeed] ?? TIME_SPEEDS.normal;
     total += dt * speed / 60;
     minutes = total % 1440;
@@ -40,6 +61,7 @@ export function clockMinutes(): number {
 
 // Jump to a time (skipping ahead: the light is worked out again)
 export function setClock(to: number) {
+    if (held) return;                   // (a held clock stays: see holdClock)
     const target = ((to % 1440) + 1440) % 1440;
     total += (target - minutes + 1440) % 1440;     // (forwards: to that time today, or tomorrow)
     minutes = total % 1440;

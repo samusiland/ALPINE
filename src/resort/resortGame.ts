@@ -68,7 +68,7 @@ import { SlopestyleContest } from './slopestyleContest.ts';
 import { Training } from './training.ts';
 import { WorldSounds } from './worldSounds.ts';
 import { resetSkiTracks } from '../effects/skiTracks';
-import { clockTotal, sunDirection } from '../dayClock';
+import { clockTotal, sunDirection, clockHeld } from '../dayClock';
 import { setDaylight } from '../weather';
 import { settings } from '../settings';
 import { weatherAt, updateWeatherCycle, takeOvernightSnow } from '../weatherCycle';
@@ -444,7 +444,7 @@ export function createResortWorld(slug: string): World {
             freeriders?.update(dt, cameraEntity.getPosition());
             // a new morning: the pistes were groomed in the night, the
             // old tracks are gone (fresh corduroy)
-            const day = groomingDay();
+            const day = clockHeld() ? groomedDay : groomingDay();
             if (day !== groomedDay) {
                 groomedDay = day;
                 resetSkiTracks();
@@ -512,6 +512,7 @@ export function createResortWorld(slug: string): World {
         // (and between the houses, the village's name)
         placeAt: (x, z) => (palace?.isInside ? 'Glacier Palace · 15 m under the ice' : iglu?.isInside ? 'Iglu-Dorf · 2,727 m' : '') || streets.nameAt(x, z) || (streets.index.nearest(x, z, 30) ? `${villageName} village` : ''),
 
+        startRunOfTheDay: () => races.startRunOfTheDay(),
         // A friend's challenge link: straight to its start
         startChallenge: c => {
             if (c.kind === 'race') return races.acceptChallenge(c);

@@ -24,6 +24,11 @@ import type { PisteShape, ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
 import { offerChallenge, hideOffer, challengeTarget, type Challenge } from '../challengeLink';
 import { showTrick } from '../hud';
+import { pickToday, medalFor, countTry, dayFinished, registerDayCourse, dayKey, copyShareText, shareText, MEDAL_NAMES, MEDAL_PACE, type Conditions, type Medal } from '../runOfTheDay';
+import { decentRun } from './raceReference.ts';
+import { holdClock, clockHeld } from '../dayClock';
+import { holdWeather } from '../weatherCycle';
+import { useStandardGear } from '../equipment';
 
 // --------------------------------------------------
 // RACES
@@ -83,16 +88,19 @@ const REPLAY_AFTER = 1.3;           // seconds after the finish before the TV re
 const MISSED_GATE = 5;              // seconds added for each gate missed
 const DISQUALIFIED = 2;             // ...and this many missed: disqualified (as in a real race, where one is enough)
 const FASTER = 0.94;                // the rivals: this much faster than the slots' paces say (made harder)
-// (a playtest's automated skier won the first club GS by 11 s on Normal: the
-// early races' rivals, from Normal up, are this much closer to a perfect run.
-// Full at levels 1-3, where you're still on rental skis, none from level 7,
-// where the paces already expect better gear. Easy is left as it was.)
-const CLOSER = 0.065;
-const CLOSER_FULL_TO = 3, CLOSER_NONE_FROM = 7;
+// From Normal up, the winner's time is set from a decent, clean run on each
+// course, measured in the game (raceReference.ts): just slower than that in
+// the first races, so a clean run wins narrowly, and faster in the big ones,
+// which take better gear from the shops. By the race's level, 1 to 10.
+// Never slower than the old times, though.
+// (Easy keeps the old times: a perfect run by the simple model, times `pace`.)
+const MARGIN = [1.03, 1.02, 0.99, 0.98, 0.96, 0.93, 0.91, 0.88, 0.87, 0.86];
 const START_REACH = 14;             // metres: this close to a start you can enter
 const OFF_COURSE = 70;              // metres from the line: out of the race
 const IDLE_LIMIT = 25;              // seconds standing still: out of the race
 const COUNTDOWN = 3.5;              // seconds from ENTER to GO
+const RETRY_COUNTDOWN = 0.6;        // ...and starting again with R: straight back into it
+const DAY_LEVEL = 6;                // the Run of the Day: from the races up to this level
 const START_CLEAR = 40;             // metres below the start with nothing to hit near the line
 const START_ROOM = 3;               // ...within this many metres of it (a lift tower, a tree, a hut)
 // The least average gradient (drop per metre) for each kind of race
@@ -281,10 +289,10 @@ export class ResortRaces {
         this.ghost = new Ghost(ground);
 
         // On screen: the clock (top), messages (bottom), the results board
-        const hudRoot = document.querySelector('#topSlot') ?? document.querySelector('#hud')!;
+        const hudRoot = document.querySelector('#hud')!;
         this.hud = document.createElement('div');
         this.hud.className = 'race-hud';
-        hudRoot.appendChild(this.hud);
+        (document.querySelector('#topSlot') ?? hudRoot).appendChild(this.hud);     // (in the top column: hud.ts)
         this.hint = document.createElement('div');
         this.hint.className = 'race-hint';
         hudRoot.appendChild(this.hint);
@@ -310,6 +318,15 @@ export class ResortRaces {
             if ((event.target as HTMLElement).closest('.race-quit')) this.quitting = true;
         });
 
+        this.results.addEventListener('click', event => {
+            const share = (event.target as HTMLElement).closest<HTMLElement>('[data-share]');
+            if (share) void this.shareDay(share);
+        });
+        registerDayCourse(() => {
+            const day = this.today();
+            return day ? `${DISCIPLINE_NAMES[day.race.slot.discipline].toUpperCase()} · ${escapeText(day.race.name.toUpperCase())}` : '';
+        });
+
         registerRaces({
             rows: () => this.races.map(r => this.row(r)),
             go: id => {
@@ -333,8 +350,9 @@ export class ResortRaces {
         const elite = 1 - ELITE_PACE * Math.max(0, level - TOP_RACE_LEVEL);
         for (const race of this.races) {
             const e = race.slot.level >= ELITE_FROM ? elite : 1;
-            const fade = Math.max(0, Math.min(1, (CLOSER_NONE_FROM - race.slot.level) / (CLOSER_NONE_FROM - CLOSER_FULL_TO)));
-            const closer = this.difficulty === 'easy' ? 1 : 1 - CLOSER * fade;
+            const perfect = race.ideal[race.ideal.length - 1];
+            const closer = this.difficulty === 'easy' ? 1
+                : Math.min(1, decentRun(race.id, race.slot.discipline) * perfect * MARGIN[Math.min(MARGIN.length, race.slot.level) - 1] / race.field[0].base);
             for (const f of race.field) f.time = f.base * k * e * closer;
         }
     }
@@ -349,6 +367,126 @@ export class ResortRaces {
             level: r.slot.level,
             board: r.field
         };
+    }
+
+    // ---------- THE RUN OF THE DAY (runOfTheDay.ts) ----------
+    // The day's course as a race of its own: the medals are its field, so
+    // the splits and the live gap are against gold
+
+    private day: { key: string; race: Race; from: Race; conditions: Conditions } | null = null;
+
+    private today(): NonNullable<ResortRaces['day']> | null {
+        if (this.day?.key === dayKey()) return this.day;
+        if (this.day && this.race === this.day.race) return this.day;       // (midnight during a run: finish it first)
+        const list = this.races.filter(r => r.slot.level <= DAY_LEVEL);
+        if (!list.length) return null;
+        const pick = pickToday(list.map(r => r.id));
+        const from = list.find(r => r.id === pick.id)!;
+        const perfect = this.reference(from);
+        const field = ([3, 2, 1] as const).map(m => ({ name: MEDAL_NAMES[m], nation: '', time: perfect * MEDAL_PACE[m], base: perfect * MEDAL_PACE[m] }));
+        const key = dayKey();
+        // (only the day's own ghost and splits are kept: yesterday's go)
+        try {
+            for (const k of Object.keys(localStorage)) if (k.includes('day-2') && k.startsWith('alpine.') && !k.includes(`day-${key}`)) localStorage.removeItem(k);
+        } catch { /* no storage */ }
+        this.day = { key, from, conditions: pick.conditions, race: { ...from, id: `day-${key}`, field, gates: from.gates.map(g => ({ ...g })), solidPosts: [], course: null, dye: null } };
+        return this.day;
+    }
+
+    // A decent, clean run on this course, in seconds
+    private reference(race: Race): number {
+        const id = race === this.day?.race ? this.day.from.id : race.id;
+        return decentRun(id, race.slot.discipline) * race.ideal[race.ideal.length - 1];
+    }
+
+    private isDay(race: Race | null): boolean {
+        return !!race && race === this.day?.race;
+    }
+
+    startRunOfTheDay(): boolean {
+        const day = this.today();
+        if (!day) return false;
+        this.abandon('');
+        this.begin(day.race, 'field');
+        return true;
+    }
+
+    // The day's light, weather, snow and standard skis, while you race it
+    private holdDay(on: boolean) {
+        const c = this.day?.conditions;
+        if (on && c) {
+            if (clockHeld()) return;
+            holdClock(c.minutes);
+            holdWeather(c);
+            useStandardGear(true);
+        } else if (clockHeld()) {
+            holdClock(null);
+            holdWeather(null);
+            useStandardGear(false);
+        }
+    }
+
+    private finishDay(race: Race, time: number) {
+        const perfect = this.reference(race);
+        const medal = medalFor(time, perfect);
+        // each part of the course (between the splits) on its own: whose pace?
+        const sections = this.sections(race, time).map(s => medalFor(s.yours, s.ideal * perfect));
+        const { best, result } = dayFinished(time, medal, sections);
+        const missed = race.gates.filter(g => g.result === 'missed').length;
+        if (!missed) this.recorder.saveIfBest(race.id, time);
+        const next = medal < 3 ? race.field[2 - medal] : null;
+        const board = race.field.map(f => `<div class="race-board-row"><span class="race-board-place"></span><span class="race-board-name">${f.name}</span><span class="race-board-nation"></span><span class="race-board-time">${formatTime(f.time)}</span><span class="race-board-gap">${time <= f.time ? '✓' : `+${(time - f.time).toFixed(2)}`}</span></div>`).join('');
+        this.results.innerHTML = `
+            <div class="race-results-title">RUN OF THE DAY · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
+            <div class="race-results-piste">${race.name}</div>
+            <div class="race-results-place place-${medal ? 4 - medal : 4}">${medal ? MEDAL_NAMES[medal] : 'NO MEDAL YET'}</div>
+            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${best && result.tries > 1 ? '<span> · YOUR BEST TODAY</span>' : ''}</div>
+            ${this.closeLines(race, time, next ? `${(time - next.time).toFixed(2)} S FROM ${next.name}` : 'GOLD: CAN YOUR FRIENDS DO IT?')}
+            <div class="race-board">${board}</div>
+            <div class="race-results-prize">TRY ${result.tries} TODAY · BEST ${formatTime(result.best)}</div>
+            <button class="race-share" data-share>COPY RESULT TO SHARE</button>
+            <div class="race-results-keys">R TRY AGAIN  ·  X CLOSE</div>`;
+        this.hud.classList.remove('open');
+        this.results.classList.add('open');
+    }
+
+    private async shareDay(button: HTMLElement) {
+        if (await copyShareText()) { button.textContent = 'COPIED · PASTE IT ANYWHERE'; return; }
+        // (the browser won't copy: shown to copy by hand)
+        const box = document.createElement('textarea');
+        box.className = 'race-share-text';
+        box.readOnly = true;
+        box.value = shareText();
+        button.replaceWith(box);
+        box.focus();
+        box.select();
+    }
+
+    // ---------- HOW CLOSE, AND WHERE ----------
+
+    // Each part of the course between two timing points: your time for it,
+    // and how much of a perfect run it is (0..1)
+    private sections(race: Race, total: number): { yours: number; ideal: number }[] {
+        const marks = [...this.splitLog.map((s, k) => ({ at: this.splitAt[k], time: s.time })), { at: race.length, time: total }];
+        let time = 0, share = 0;
+        return marks.map(m => {
+            const to = this.idealShare(race, Math.min(m.at, race.length));
+            const part = { yours: m.time - time, ideal: to - share };
+            time = m.time;
+            share = to;
+            return part;
+        });
+    }
+
+    // Two lines for the results: the gap to the next one up, and the part
+    // of the course where the most time went (against the winner's pace)
+    private closeLines(race: Race, time: number, gap: string): string {
+        const lead = race.field[0].time;
+        const lost = this.sections(race, time).map((s, k) => ({ k, by: s.yours - s.ideal * lead }));
+        const worst = lost.slice().sort((a, b) => b.by - a.by)[0];
+        const where = ['THE TOP', 'THE MIDDLE', 'THE BOTTOM'][lost.length < 3 ? (worst?.k ? 2 : 0) : worst.k === 0 ? 0 : worst.k === lost.length - 1 ? 2 : 1];
+        const line = worst && worst.by > 0.05 ? `MOST TIME LOST: ${where} OF THE COURSE (PART ${worst.k + 1} OF ${lost.length}, +${worst.by.toFixed(2)} S)` : '';
+        return `<div class="race-close">${gap ? `<b>${gap}</b>` : ''}${line ? `<span>${line}</span>` : ''}</div>`;
     }
 
     // A challenge link: straight to its start, their time (and ghost) to beat
@@ -793,13 +931,15 @@ export class ResortRaces {
         }
 
         if (race && keys.restart && this.state !== 'idle') {
-            this.begin(race, this.mode);
+            this.begin(race, this.mode, true);
             return;
         }
         // (just out of a race: R starts it again)
         this.retryTimer -= dt;
+        // (out of the Run of the Day, and not starting it again: your own time and weather)
+        if (this.state === 'idle' && this.retryTimer <= 0) this.holdDay(false);
         if (this.state === 'idle' && keys.restart && this.retry && this.retryTimer > 0) {
-            this.begin(this.retry, this.retryMode);
+            this.begin(this.retry, this.retryMode, true);
             return;
         }
 
@@ -819,6 +959,7 @@ export class ResortRaces {
                 this.state = 'running';
                 this.time = 0;
                 player.speed = 4;           // (the push out of the start)
+                if (this.isDay(race)) countTry();
                 this.recorder.reset();
             }
             this.showClock(0);
@@ -898,7 +1039,7 @@ export class ResortRaces {
                 return;
             }
             if (keys.enter) return this.begin(race, 'field');
-            if (keys.duel) return this.begin(race, 'duel');
+            if (keys.duel && !this.isDay(race)) return this.begin(race, 'duel');
             if (keys.grudge && this.grudgeRival(race)) return this.begin(race, 'grudge');
             const far = Math.hypot(player.x - race.line[race.line.length - 1][0], player.z - race.line[race.line.length - 1][1]) > 250;
             if (keys.close || far) this.close();
@@ -980,9 +1121,9 @@ export class ResortRaces {
         const box = this.hud.querySelector<HTMLDivElement>('.race-hud-splitbox');
         if (!box) return;
         const sign = (d: number) => `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`;
-        const who = this.mode === 'field' ? 'LEADER' : this.rival.name.toUpperCase();
+        const who = this.isDay(race) ? 'GOLD' : this.mode === 'field' ? 'LEADER' : this.rival.name.toUpperCase();
         const gap = ref === null ? `<span class="split-gap good">${who} IS OUT</span>` : `<span class="split-gap ${time < ref ? 'good' : 'bad'}">${sign(time - ref)}</span><span class="split-who">VS ${who}</span>`;
-        const place = this.mode === 'field' ? `<span class="split-rank">${placeName(rank).toUpperCase()}</span>` : '';
+        const place = this.isDay(race) ? `<span class="split-rank">${rank > 3 ? 'NO MEDAL' : MEDAL_NAMES[(4 - rank) as Medal]} PACE</span>` : this.mode === 'field' ? `<span class="split-rank">${placeName(rank).toUpperCase()}</span>` : '';
         const pb = best !== null ? `<div class="split-pb ${time < best ? 'good' : 'bad'}">YOUR BEST ${sign(time - best)}</div>` : '';
         if (ref !== null) markReplay(`SPLIT ${n + 1}  ·  ${formatTime(time)}  ·  ${sign(time - ref)}${this.mode === 'field' ? `  ·  ${placeName(rank).toUpperCase()}` : ''}`, time < ref);
         box.innerHTML = `<div class="split-head">SPLIT ${n + 1} OF ${this.splitAt.length}  ·  ${formatTime(time)}</div><div class="split-main">${gap}${place}</div>${pb}`;
@@ -998,7 +1139,7 @@ export class ResortRaces {
         let text = '', kind = '';
         if (ref !== null) {
             const d = this.time + this.penalty - ref;
-            text = `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}  ${this.mode === 'field' ? 'LEADER' : this.rival.name.toUpperCase()}`;
+            text = `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}  ${this.isDay(race) ? 'GOLD' : this.mode === 'field' ? 'LEADER' : this.rival.name.toUpperCase()}`;
             kind = d < 0 ? 'good' : 'bad';
         }
         if (text === this.lastLive) return;
@@ -1007,8 +1148,9 @@ export class ResortRaces {
         el.className = `race-hud-live ${kind}`;
     }
 
-    private begin(race: Race, mode: Mode) {
+    private begin(race: Race, mode: Mode, again = false) {
         this.podium.stop();
+        this.holdDay(this.isDay(race));
         this.afterReplay = null;
         if (this.race && this.race !== race) this.takeDownCourse(this.race);
         this.race = race;
@@ -1044,7 +1186,7 @@ export class ResortRaces {
         resetSkiTracks();
         snapCamera();
         this.state = 'countdown';
-        this.time = 0;
+        this.time = again ? COUNTDOWN - RETRY_COUNTDOWN : 0;
         this.penalty = 0;
         this.progress = 0;
         this.lateral = 0;
@@ -1062,7 +1204,7 @@ export class ResortRaces {
         this.results.classList.remove('open');
         this.hud.classList.add('open');
         this.hud.innerHTML = `
-            <div class="race-hud-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'grudge' ? ` · GRUDGE MATCH VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.friend?.id === race.id ? ` · BEAT ${escapeText(this.friend.name.toUpperCase())} ${formatTime(this.friend.score)}` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
+            <div class="race-hud-title">${this.isDay(race) ? 'RUN OF THE DAY' : race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}${mode === 'grudge' ? ` · GRUDGE MATCH VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : mode === 'duel' ? ` · 1V1 VS ${this.rival.name.toUpperCase()} (${this.rival.nation})` : this.friend?.id === race.id ? ` · BEAT ${escapeText(this.friend.name.toUpperCase())} ${formatTime(this.friend.score)}` : this.ghostTime ? ` · YOUR GHOST ${formatTime(this.ghostTime)}` : ''}</div>
             <div class="race-hud-clock">0:00.00</div>
             <div class="race-hud-live"></div>
             <div class="race-hud-gates"></div>
@@ -1096,6 +1238,7 @@ export class ResortRaces {
     }
 
     private close() {
+        hideOffer();
         this.podium.stop();
         this.afterReplay = null;
         this.takeDownCourse(this.race);
@@ -1148,6 +1291,7 @@ export class ResortRaces {
         this.state = 'finished';
         this.fans.cheerFinish();
         this.finishTime = time;
+        if (this.isDay(race)) return this.finishDay(race, time);
         const board = [...race.field.map(r => ({ ...r, you: false })), { name: raceName(), nation: profile().nation, time, you: true }]
             .sort((a, b) => a.time - b.time);
         const place = board.findIndex(r => r.you) + 1;
@@ -1206,7 +1350,12 @@ export class ResortRaces {
         // a friend's challenge: how you did against them; and send yours on
         const friend = this.friend?.id === race.id && this.mode === 'field' ? this.friend : null;
         const friendLine = friend ? `<div class="duel-result ${time < friend.score ? 'won' : 'lost'}"><div class="duel-title">${time < friend.score ? `YOU BEAT ${escapeText(friend.name.toUpperCase())}` : `${escapeText(friend.name.toUpperCase())} WAS FASTER`}</div><div class="duel-line">${formatTime(time)} vs ${formatTime(friend.score)} · ${time < friend.score ? '−' : '+'}${Math.abs(time - friend.score).toFixed(2)}${forTimeOnly ? ' · ABOVE YOUR LEVEL: NO PRIZE' : ''}</div></div>` : '';
-        offerChallenge({ kind: 'race', id: race.id, name: '', score: time, ghost: missedAny ? null : this.recorder.recorded }, 30);
+        // (the button comes up with the results board, not over the replay)
+        const mine = missedAny ? null : this.recorder.recorded;
+        const showBoard = () => {
+            this.results.classList.add('open');
+            offerChallenge({ kind: 'race', id: race.id, name: '', score: time, ghost: mine }, 30);
+        };
         if (this.splitLog.length === this.splitAt.length) saveSplitsIfBest(race.id, time, this.splitLog.map(s => s.time));
         const sign = (d: number) => `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}`;
         const winnerGap = time - (this.mode === 'field' ? race.field[0].time : this.rival.crashed ? time : this.rival.time);
@@ -1214,6 +1363,10 @@ export class ResortRaces {
             <div class="race-results-splits">${this.splitLog.map((s, k) => `<span class="${s.diff < 0 ? 'good' : 'bad'}">SPLIT ${k + 1} ${sign(s.diff)}${this.mode === 'field' ? ` (${placeName(s.rank).toUpperCase()})` : ''}</span>`).join('')}<span class="${winnerGap < 0 ? 'good' : 'bad'}">FINISH ${sign(winnerGap)}</span></div>` : '';
 
         const missed = race.gates.filter(g => g.result === 'missed').length;
+        // so close: the gap to the next one up (and to the podium)
+        const above = place > 1 ? board[place - 2] : null;
+        const podiumGap = place > 4 ? ` · ${(time - board[2].time).toFixed(2)} S FROM THE PODIUM` : '';
+        const closeLine = this.closeLines(race, time, above ? `${(time - above.time).toFixed(2)} S BEHIND ${above.name.toUpperCase()} IN ${placeName(place - 1).toUpperCase()}${podiumGap}` : '');
         const winner = board[0].time;
         const rows = board.map((r, k) => `
             <div class="race-board-row${r.you ? ' you' : ''}">
@@ -1227,11 +1380,11 @@ export class ResortRaces {
             <div class="race-results-title">${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline].toUpperCase()}</div>
             <div class="race-results-piste">${race.name}</div>
             <div class="race-results-place place-${Math.min(place, 4)}">${place === 1 ? 'WINNER' : placeName(place).toUpperCase()}</div>
-            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${splitLine}${duel}${friendLine}
+            <div class="race-results-time">${formatTime(time)}${missed ? `<span> incl. ${missed} missed gate${missed > 1 ? 's' : ''} (+${(missed * MISSED_GATE).toFixed(2)})</span>` : ''}${beatBest ? '<span> · NEW PERSONAL BEST</span>' : ''}${ghostSaved ? '<span> · GHOST SAVED</span>' : ''}</div>${splitLine}${duel}${friendLine}${closeLine}
             ${season ? `<div class="season-line">${season}</div>` : ''}
             <div class="race-board">${rows}</div>
             <div class="race-results-prize">+${formatChf(chf)}  ·  +${rep} REP${pay !== 1 ? `  ·  ${DIFFICULTY[settings.raceDifficulty].label.toUpperCase()}: PRIZES ×${pay}` : ''}${repeat === 0 ? ' (already won: racing for time)' : repeat < 1 ? ' (repeat: half prize)' : ''}</div>
-            <div class="race-results-keys">ENTER RACE AGAIN  ·  Y CHALLENGE A FRIEND  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
+            <div class="race-results-keys">R RACE AGAIN  ·  Y CHALLENGE A FRIEND  ·  2 DUEL VS ${this.opponent(race).name.toUpperCase()}${this.grudgeRival(race) ? '  ·  3 GRUDGE MATCH' : ''}  ·  X CLOSE</div>`;
         this.hud.classList.remove('open');
         // for the replay: the finish
         markReplay(`FINISH  ·  ${formatTime(time)}  ·  ${place === 1 ? 'IN THE LEAD' : placeName(place).toUpperCase()}`, place === 1, true);
@@ -1243,9 +1396,9 @@ export class ResortRaces {
                 const l = Math.hypot(bx - ax, bz - az) || 1;
                 this.podium.start({ x: bx, z: bz, dx: (bx - ax) / l, dz: (bz - az) / l }, board.slice(0, 3),
                     `${race.slot.title} · ${DISCIPLINE_NAMES[race.slot.discipline]}`.toUpperCase(),
-                    () => this.fans.cheerFinish(), () => this.results.classList.add('open'), wait);
+                    () => this.fans.cheerFinish(), showBoard, wait);
             } else {
-                this.results.classList.add('open');
+                showBoard();
             }
         };
         // first, a moment later, the TV replay of your run
@@ -1265,7 +1418,7 @@ export class ResortRaces {
         const clock = this.hud.querySelector('.race-hud-clock');
         if (clock) clock.textContent = formatTime(seconds);
         const gates = this.hud.querySelector('.race-hud-gates');
-        if (gates) gates.textContent = `GATE ${Math.min(this.nextGate + 1, race.gates.length)} / ${race.gates.length}   ·   TO BEAT ${formatTime(race.field[0].time)}`;
+        if (gates) gates.textContent = `GATE ${Math.min(this.nextGate + 1, race.gates.length)} / ${race.gates.length}   ·   ${this.isDay(race) ? 'GOLD' : 'TO BEAT'} ${formatTime(race.field[0].time)}`;
         if (this.splitTimer <= 0) {
             const split = this.hud.querySelector<HTMLDivElement>('.race-hud-split');
             if (split && split.textContent) split.textContent = '';

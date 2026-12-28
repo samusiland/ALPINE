@@ -2284,11 +2284,11 @@ body.hub-scenery #hud {
 
 /* the map data's credits, small under the main menu */
 .menu-credits {
-    margin-top: 6px;
-    font-size: 9px;
-    letter-spacing: 0.5px;
+    margin-top: 8px;
+    font-size: 11px;
+    letter-spacing: 0.3px;
     text-align: center;
-    opacity: 0.45;
+    color: rgba(255, 255, 255, 0.7);
 }
 
 /* Speed traps and jump zones: the result card (resort/challenges.ts) */
@@ -3088,3 +3088,77 @@ body.ski-room #hud {
     opacity: 0.8;
     text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.8);
 }
+
+/* ---------- THE FIRST MINUTE (firstSteps.ts) ---------- */
+.welcome {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7vh 0 5vh;
+    color: #fff;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+    background: linear-gradient(to top, rgba(8, 14, 22, 0.8), rgba(8, 14, 22, 0) 34%);
+}
+body.welcoming #hud { visibility: hidden; }
+.welcome-card { text-align: center; }
+.welcome-title { font-size: 46px; font-weight: 900; letter-spacing: 8px; }
+.welcome-title span { color: #f5bd35; }
+.welcome-line { margin-top: 6px; font-size: 14px; font-weight: 700; letter-spacing: 2px; }
+.welcome-keys { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 20px; font-size: 12px; font-weight: 700; letter-spacing: 1.5px; }
+.welcome-keys b { padding: 2px 7px; margin-right: 6px; border: 1px solid rgba(255, 255, 255, 0.6); border-radius: 4px; background: rgba(12, 20, 30, 0.5); }
+.welcome-go {
+    margin-top: 18px;
+    padding: 14px 34px;
+    font: inherit;
+    font-size: 18px;
+    font-weight: 900;
+    letter-spacing: 3px;
+    color: #141414;
+    background: #f5bd35;
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.welcome-go:hover { background: #ffd35a; }
+.welcome-small { margin-top: 10px; font-size: 11px; letter-spacing: 1.5px; opacity: 0.75; }
+.career-offer {
+    position: absolute;
+    left: 50%;
+    bottom: 20px;          /* (below the skier) */
+    transform: translateX(-50%);
+    width: min(440px, 86vw);
+    padding: 14px 18px 16px;
+    background: rgba(12, 20, 30, 0.86);
+    border-top: 3px solid #f5bd35;
+    border-radius: 4px;
+    color: #fff;
+    text-align: center;
+    pointer-events: auto;
+    z-index: 16;
+}
+.career-offer-title { font-size: 18px; font-weight: 900; letter-spacing: 2px; }
+.career-offer-line { margin-top: 6px; font-size: 13px; line-height: 1.5; color: #dfe7f1; }
+.career-offer-buttons { margin-top: 12px; display: flex; justify-content: center; gap: 10px; }
+.career-offer-buttons button { padding: 9px 16px; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: 1.5px; border-radius: 4px; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.4); background: transparent; color: #fff; }
+.career-offer-open { background: #f5bd35 !important; color: #141414 !important; border-color: #f5bd35 !important; }
+
+/* ---------- RUN OF THE DAY, SO CLOSE ---------- */
+.race-close { margin-top: 10px; font-size: 12px; font-weight: 700; letter-spacing: 1px; line-height: 1.6; }
+.race-close b { display: block; font-size: 14px; color: #f5bd35; }
+.race-close span { color: #dfe7f1; }
+.race-share, .hub-share { margin-top: 12px; padding: 9px 16px; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: 1.5px; color: #141414; background: #f5bd35; border: 0; border-radius: 4px; cursor: pointer; pointer-events: auto; }
+.hub-share { color: #fff; background: transparent; border: 1px solid rgba(255, 255, 255, 0.4); }
+.race-share-text { margin-top: 12px; width: 100%; height: 66px; box-sizing: border-box; font: 12px monospace; color: #fff; background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 4px; pointer-events: auto; }
+
+.replay-clip { margin-top: 10px; padding: 7px 14px; font: inherit; font-size: 12px; font-weight: 800; letter-spacing: 1.5px; color: #141414; background: #f5bd35; border: 0; border-radius: 4px; cursor: pointer; }
+.hub-grid:has(.hub-next) { flex-wrap: wrap; }
+.hub-next { flex: 0 0 100%; box-sizing: border-box; margin-bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; border-left: 4px solid #f5bd35; }
+.hub-next .hub-go { margin-top: 0; width: auto; padding: 9px 22px; }
+
+.menu-credits summary { cursor: pointer; }
+.menu-credits p { margin: 6px 0 0; line-height: 1.5; }
+.menu-credits a { color: #f5bd35; }

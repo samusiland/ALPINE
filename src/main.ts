@@ -9,7 +9,9 @@ import { updateYardSale } from './yardSale';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { updateSkillChain } from './skillChain';
-import { updateFirstSteps } from './firstSteps';
+import { updateFirstSteps, updateFirstMinute, firstSteps, showWelcome, welcomeShowing, offerCareer } from './firstSteps';
+import { earnSpin } from './rewardSpins';
+import { earn, hubPageHtml } from './career';
 import { applyGraphics, updateGraphics } from './graphicsQuality';
 import { updateDaily } from './dailyChallenges';
 import { offPisteAmount } from './world/heightfield';
@@ -23,12 +25,13 @@ import { readInput } from './input';
 import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
 import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
 import { initCamera, updateCamera, snapCamera } from './camera';
-import { initMenu, isMenuOpen, openHub } from './menu';
+import { initMenu, isMenuOpen, openHub, onRunOfTheDay } from './menu';
 import { applyEquippedSkis } from './skiDesign';
 import { updateAudio, audioLevels } from './audio';
 import { isPhotoMode, updatePhotoMode } from './photoMode';
 import { isReplay, onReplayRefused, recordReplay, updateReplay } from './replay';
 import { challengeFromAddress } from './challengeLink';
+import { TODAY_HASH } from './runOfTheDay';
 
 // --------------------------------------------------
 // ALPINE - main entry point
@@ -101,8 +104,20 @@ try { localStorage.setItem(STEPS_KEY, String(stepsDone)); } catch { /* private m
 loading.remove();
 // Opened from a friend's challenge link: straight to its start. Otherwise
 // the career hub first, where the world has one (the resort)
+// (brand new: a one-click welcome instead, and straight onto the snow;
+// the career is offered after the first run: firstSteps.ts)
 const challenge = await challengeFromAddress();
-if (!(challenge && world.startChallenge?.(challenge))) openHub();
+// (a shared Run of the Day link: straight into it)
+onRunOfTheDay(() => world.startRunOfTheDay?.() ?? false);
+// (a link opened in a tab that already has the game: load it again)
+window.addEventListener('hashchange', () => { if (/^#(beat=|today$)/.test(location.hash)) location.reload(); });
+const today = location.hash === `#${TODAY_HASH}`;
+if (today) history.replaceState(null, '', location.pathname + location.search);
+const brandNew = firstSteps() === 0 && (career.stats?.metres ?? 0) < 1;
+if (!(challenge && world.startChallenge?.(challenge)) && !(today && world.startRunOfTheDay?.())) {
+    if (brandNew && hubPageHtml() !== null) showWelcome(() => snapCamera());
+    else openHub();
+}
 loadTimes.push(`${stepName} ${Math.round(performance.now() - stepAt)}`);
 console.log(`ALPINE: world built in ${Math.round(performance.now() - buildStart)} ms (${loadTimes.join(' · ')})`);
 
@@ -150,6 +165,15 @@ app.on('update', (dt: number) => {
     // The piste map pauses the game too; it moves the camera itself
     if (world.mapOpen()) {
         world.updateMap(dt);
+        updateAudio(dt, null);
+        return;
+    }
+
+    // the first welcome: the skier waits at the top of the first run
+    if (welcomeShowing()) {
+        safely('the skier model', () => updateSkierModel(dt, 0, false, false));       // (standing ready, not a heap of joints)
+        updateCamera(dt, false);
+        safely('the paused world', () => world.whilePaused?.());
         updateAudio(dt, null);
         return;
     }
@@ -248,6 +272,21 @@ app.on('update', (dt: number) => {
         onPiste: !!piste,
         kmh: player.speed * 3.6
     }, text => showTrick(text, 4));
+    // the first minute: a jump to try, a reward for landing it, and the
+    // career offered after the first run
+    updateFirstMinute(dt, {
+        skiing: !onRide && !player.onFoot && !player.indoors && !player.sledding && player.crashTimer <= 0,
+        airborne: player.airborne,
+        landed: frame.landedThisFrame,
+        crashed: player.crashTimer > 0
+    }, text => showTrick(text, 4), {
+        firstJump: () => {
+            showTrick('YOUR FIRST JUMP! +CHF 50 AND A FREE REWARD SPIN', 4);
+            earn(50, 20, 'FIRST JUMP');
+            earnSpin('YOUR FIRST JUMP');
+        },
+        firstRun: () => offerCareer(() => openHub())
+    });
     updateDaily(dt);
     safely('the replay', () => recordReplay(dt));
     showAltitude(player.y + world.altitudeOffset, dt);

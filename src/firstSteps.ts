@@ -56,6 +56,102 @@ export function setCoachQuiet(when: () => boolean) {
     quiet = when;
 }
 
+// ---------- THE FIRST MINUTE ----------
+// A few seconds into your first run: try a jump. The first one you land
+// pays a little and gives a reward spin. At the end of the first run
+// (AT_HOME metres) the career is offered: races, jobs, better skis.
+const JUMP_TIP_AFTER = 7;           // seconds of skiing
+const JUMP_TIP_EVERY = 18;
+const MIN_AIR = 0.3;                // seconds in the air that count as a jump
+const JUMPED_KEY = 'alpine.firstJump';
+let skiedFor = 0;
+let jumpTipIn = 0;
+let airFor = 0;
+let wasStep: FirstSteps | -1 = -1;
+let jumped = (() => { try { return !!localStorage.getItem(JUMPED_KEY); } catch { return false; } })();
+
+export interface FirstStepEvents {
+    firstJump(): void;              // landed your first jump
+    firstRun(): void;               // skied your first run's worth (the career is offered)
+}
+
+export function updateFirstMinute(dt: number, state: { skiing: boolean; airborne: boolean; landed: boolean; crashed: boolean }, say: (text: string) => void, events: FirstStepEvents) {
+    const step = firstSteps();
+    if (wasStep !== -1 && wasStep < 2 && step === 2 && !quiet()) events.firstRun();
+    wasStep = step;
+    if (jumped || step >= 2) return;
+    if (state.airborne) airFor += dt;
+    if (state.landed) {
+        if (airFor >= MIN_AIR && !state.crashed) {
+            jumped = true;
+            try { localStorage.setItem(JUMPED_KEY, '1'); } catch { /* private mode */ }
+            events.firstJump();
+        }
+        airFor = 0;
+    }
+    if (!state.airborne && !state.landed) airFor = 0;
+    if (!state.skiing || quiet()) return;
+    skiedFor += dt;
+    jumpTipIn -= dt;
+    if (skiedFor > JUMP_TIP_AFTER && jumpTipIn <= 0) {
+        say('TRY A JUMP: HOLD SPACE, THEN LET GO');
+        jumpTipIn = JUMP_TIP_EVERY;
+    }
+}
+
+// ---------- THE WELCOME ----------
+// A brand-new player sees this instead of the career hub: one click (or
+// ENTER) and you're skiing. The career comes after the first run.
+let welcome: HTMLDivElement | null = null;
+
+export function welcomeShowing(): boolean {
+    return !!welcome;
+}
+
+export function showWelcome(onStart: () => void) {
+    const el = welcome = document.createElement('div');
+    el.className = 'welcome';
+    // (nothing else on screen yet: style.css hides the HUD)
+    document.body.classList.add('welcoming');
+    el.innerHTML = `<div class="welcome-title">ALPINE<span>.</span></div>
+    <div class="welcome-card">
+        <div class="welcome-line">YOUR FIRST RUN: A GENTLE BLUE PISTE TO GET THE FEEL OF IT</div>
+        <div class="welcome-keys"><span><b>W</b> TUCK</span><span><b>A D</b> TURN</span><span><b>S</b> BRAKE</span><span><b>SPACE</b> JUMP</span></div>
+        <button class="welcome-go">START SKIING ›</button>
+        <div class="welcome-small">ENTER TO START · ESC FOR THE MENU LATER</div>
+    </div>`;
+    const go = () => {
+        if (!welcome) return;
+        welcome.remove();
+        welcome = null;
+        document.body.classList.remove('welcoming');
+        window.removeEventListener('keydown', onKey, true);
+        onStart();
+    };
+    const onKey = (event: KeyboardEvent) => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); go(); }
+        else if (event.key === 'Escape') event.stopPropagation();       // (the menu waits until you're skiing)
+    };
+    el.querySelector('.welcome-go')!.addEventListener('click', go);
+    window.addEventListener('keydown', onKey, true);
+    document.body.appendChild(el);
+    (el.querySelector('.welcome-go') as HTMLButtonElement).focus();
+}
+
+// After the first run: the career, offered (not forced)
+export function offerCareer(open: () => void) {
+    const el = document.createElement('div');
+    el.className = 'career-offer';
+    el.innerHTML = `<div class="career-offer-title">NICE FIRST RUN!</div>
+        <div class="career-offer-line">Your career is waiting: races against rivals, jobs on the mountain, better skis from the shops.</div>
+        <div class="career-offer-buttons"><button class="career-offer-open">OPEN THE CAREER HUB</button><button class="career-offer-later">KEEP SKIING</button></div>`;
+    const close = () => el.remove();
+    el.querySelector('.career-offer-open')!.addEventListener('click', () => { close(); open(); });
+    el.querySelector('.career-offer-later')!.addEventListener('click', close);
+    window.setTimeout(close, 20000);
+    (document.querySelector('#hud') ?? document.body).appendChild(el);
+}
+
 export function updateFirstSteps(dt: number, state: { skiing: boolean; onPiste: boolean; kmh: number }, say: (text: string) => void) {
     offTipIn -= dt;
     fastTipIn -= dt;

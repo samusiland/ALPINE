@@ -1,5 +1,5 @@
 import { clockMinutes, clockTotal, sunDirection } from './dayClock';
-import { weatherAt, freshSnow, snowSinceGrooming } from './weatherCycle';
+import { weatherAt, freshSnow, snowSinceGrooming, weatherHeld } from './weatherCycle';
 import { surfaceHeight, offPisteAmount, pisteAt, mogulAt } from './world/ground';
 import { SimplexNoise } from './world/noise';
 import type { Weather } from './settings';
@@ -166,7 +166,7 @@ function work(x: number, z: number, now: number): SnowHere {
     // ---- on a piste ----
     // how skied-off it is: the lifts have been running for a while
     // (behind a snowcat this evening: fresh again)
-    const groomed = groomedHere(x, z);
+    const groomed = weatherHeld() ? 0 : groomedHere(x, z);      // (the Run of the Day: the same snow for everyone)
     // (moguls are never fresh: skied all day, never groomed)
     const moguls = mogulAt(x, z);
     const skiing = Math.max(pisteWear(minuteOfDay) * (1 - groomed), moguls);

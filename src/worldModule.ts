@@ -28,6 +28,8 @@ export interface World {
     // A friend's challenge link (challengeLink.ts): go to its start; false
     // if this world hasn't got that course (optional)
     startChallenge?(c: Challenge): boolean;
+    // The Run of the Day (runOfTheDay.ts; optional)
+    startRunOfTheDay?(): boolean;
     // Extra things test scripts can reach in `npm run dev`
     devHelpers: Record<string, unknown>;
 }
