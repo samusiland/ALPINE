@@ -646,9 +646,10 @@ body {
     inset: 0;
 }
 
-/* Only the map is shown while it's open */
+/* Only the map is shown while it's open (!important: the hint boxes
+   are switched on by the game itself, in their own style) */
 body.piste-map-open #hud > :not(.piste-map):not(.screen-fade) {
-    display: none;
+    display: none !important;
 }
 
 .piste-map-panel {
@@ -3188,6 +3189,40 @@ body.welcoming #hud { visibility: hidden; }
 .pin-hud.open { display: block; }
 .pin-hud b { color: #ff6d9c; letter-spacing: 1.5px; }
 .pin-arrow { display: inline-block; margin-right: 9px; color: #ff6d9c; font-size: 15px; }
+/* (the way there: what to do now, and next: resort/directions.ts) */
+.way-now { margin-top: 4px; font-size: 15px; font-weight: 800; color: #fff; }
+.way-then { display: block; margin-top: 2px; font-size: 11px; color: #a9b6c6; }
+.way-dot {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin: 0 6px 0 3px;
+    border-radius: 50%;
+    border: 1.5px solid #fff;
+    vertical-align: -1px;
+}
+.resort-map-way {
+    display: none;
+    position: absolute;
+    top: 30px;
+    right: 35px;
+    width: 300px;
+    max-height: calc(100vh - 100px);
+    overflow-y: auto;
+    padding: 18px 20px;
+    box-sizing: border-box;
+    background: rgba(12, 18, 26, 0.86);
+    border-radius: 6px;
+    text-shadow: none;
+    font-size: 12px;
+    letter-spacing: 0.8px;
+}
+.resort-map-way.open { display: block; }
+.resort-map-way b { display: block; font-size: 14px; letter-spacing: 1.5px; color: #ff6d9c; }
+.resort-map-way > span { display: block; margin-top: 3px; color: #a9b6c6; font-weight: 700; }
+.resort-map-way ol { margin: 12px 0 0; padding-left: 22px; }
+.resort-map-way li { margin: 7px 0; line-height: 1.45; font-weight: 700; color: #fff; }
+.resort-map-way em { font-style: normal; color: #a9b6c6; white-space: nowrap; }
 .legend-pin {
     width: 12px;
     height: 12px;

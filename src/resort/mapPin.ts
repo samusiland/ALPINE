@@ -4,6 +4,7 @@ import { player } from '../player';
 import { showTrick } from '../hud';
 import { MeshBuilder } from '../meshBuilder';
 import type { ResortGround } from './resortGround.ts';
+import type { Directions } from './directions.ts';
 
 // --------------------------------------------------
 // YOUR PIN
@@ -11,7 +12,8 @@ import type { ResortGround } from './resortGround.ts';
 // or click open ground). Until you get there it shows you the way: a big
 // pin and a thin column of light over the spot, an arrow with the
 // distance at the top of the screen, and a dot on the mini map (on its
-// rim while it's further off). In your helicopter, G flies you to it
+// rim while it's further off). On skis or on foot it also tells you the
+// way, by lifts and pistes, step by step (directions.ts). In your helicopter, G flies you to it
 // (resortHeli.ts). Kept in the browser, so it's still there next time.
 // --------------------------------------------------
 
@@ -23,6 +25,7 @@ const COLOUR: [number, number, number] = [232, 44, 104];
 
 export class MapPin {
     private readonly ground: ResortGround;
+    private readonly directions: Directions;
     private pin: Pin | null = null;
     private y = 0;
     private readonly marker: pc.Entity;
@@ -31,8 +34,9 @@ export class MapPin {
     private readonly hud: HTMLDivElement;
     private shownHud = '';
 
-    constructor(ground: ResortGround) {
+    constructor(ground: ResortGround, directions: Directions) {
         this.ground = ground;
+        this.directions = directions;
         this.marker = createPinModel('Your pin', COLOUR);
         const m = this.beamMaterial = new pc.StandardMaterial();
         m.diffuse = new pc.Color(0, 0, 0);
@@ -62,10 +66,21 @@ export class MapPin {
     set(pin: Pin | null) {
         this.pin = pin;
         if (pin) this.y = this.ground.surfaceHeight(pin.x, pin.z);
+        // (the way there is worked out when it's needed: update, the map)
+        this.directions.aim(null);
+        this.aimed = false;
         try {
             if (pin) localStorage.setItem(SAVE_KEY, JSON.stringify(pin));
             else localStorage.removeItem(SAVE_KEY);
         } catch { /* (full: just not kept) */ }
+    }
+
+    // The way there, as it is now (null: no pin)
+    private aimed = false;
+    way(): Directions | null {
+        if (!this.pin) return null;
+        if (!this.aimed) { this.aimed = true; this.directions.aim(this.pin); }
+        return this.directions;
     }
 
     // How far it is and how much higher or lower, for people
@@ -78,7 +93,7 @@ export class MapPin {
     }
 
     // (busy: a race is on, and the race's own signs are what counts)
-    update(busy: boolean) {
+    update(dt: number, busy: boolean) {
         const pin = this.pin;
         const show = !!pin && !busy && !player.indoors;
         this.marker.enabled = this.beam.enabled = show;
@@ -103,9 +118,15 @@ export class MapPin {
         this.beamMaterial.opacity = Math.min(0.4, 0.08 + d / 400);
         this.beamMaterial.update();
 
-        this.setHud(`<span class="pin-arrow">▲</span><b>YOUR PIN</b>${pin.label ? ` ${escape(pin.label.toUpperCase())}` : ''} · ${this.describe()}`);
+        // the way there, unless you're flying (then it's straight to it)
+        const flying = player.inHeli || player.gliding || player.wingsuit;
+        const way = flying ? null : this.way();
+        this.directions.update(dt);
+        const steps = way?.nowHtml() ?? '';
+        this.setHud(`<span class="pin-arrow">▲</span><b>YOUR PIN</b>${pin.label ? ` ${escape(pin.label.toUpperCase())}` : ''} · ${this.describe()}${steps ? ` · ${way!.minutes} MIN` : ''}${steps}`);
         // (which way, seen from where you're facing; heading 0 = +z, left is positive)
-        const angle = Math.atan2(dx, dz) - player.heading * Math.PI / 180;
+        const to = (steps && way!.ahead) || pin;
+        const angle = Math.atan2(to.x - player.x, to.z - player.z) - player.heading * Math.PI / 180;
         const arrow = this.hud.querySelector<HTMLSpanElement>('.pin-arrow');
         if (arrow) arrow.style.transform = `rotate(${(-angle * 180 / Math.PI).toFixed(1)}deg)`;
     }

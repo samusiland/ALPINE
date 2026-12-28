@@ -956,7 +956,9 @@ export function updateSkierModel(
 
     const powder = onSnow && player.onRock < 0.5 ? offPisteAmount(player.x, player.z) : 0;
     powderFloat = approach(powderFloat, 1 - Math.exp(-player.speed / 6), 2, dt);
-    const sinkTarget = powder * powderDepth() * (SINK_FLOATING + (SINK_STANDING - SINK_FLOATING) * (1 - powderFloat)
+    // (touring, the wide skins keep the skis on top of the snow, the tips
+    // well clear of its little bumps: you can see where you put them)
+    const sinkTarget = player.skinning ? -0.035 : powder * powderDepth() * (SINK_FLOATING + (SINK_STANDING - SINK_FLOATING) * (1 - powderFloat)
         + SINK_TURNING * Math.abs(steering) * powderFloat);
     powderSink = approach(powderSink, sinkTarget, sinkTarget > powderSink ? 3 : 5, dt);
 
@@ -1030,7 +1032,7 @@ export function updateSkierModel(
     const skiRadians = (facingHeading + hockeyTwist) * Math.PI / 180;
     const skiSlope = slopeAlong(player.x, player.z, Math.sin(skiRadians), Math.cos(skiRadians));
     // (floating in powder the tips plane up out of the snow)
-    const tipsUp = 6 * powder * powderFloat;
+    const tipsUp = player.skinning ? 2 : 6 * powder * powderFloat;
     const targetSkiPitch = player.riding ? 0 : onSnow ? -Math.atan(skiSlope) * 180 / Math.PI - tipsUp : skiPitch * 0.98;
     skiPitch += (targetSkiPitch - skiPitch) * Math.min(1, dt * (onSnow || player.riding ? 12 : 2));
 
@@ -1540,18 +1542,19 @@ export function eyePoint(out: pc.Vec3): pc.Vec3 {
 // invisible, not switched off, so the joints still move and whatever hangs
 // on them keeps its place). Only the skis stay: their tips show at the
 // bottom of the view (a sled you're on stays too: it isn't part of you)
-let bodyHidden = false;
+let bodyHidden: 'no' | 'all' | 'head' = 'no';
 const hidden: pc.MeshInstance[] = [];
-export function hideBody(hide: boolean) {
-    if (hide === bodyHidden || !lowerBody) return;
-    bodyHidden = hide;
-    if (!hide) {
-        for (const meshInstance of hidden) meshInstance.visible = true;
-        hidden.length = 0;
-        return;
-    }
-    const parts = lowerBody.find(node => !!(node as pc.Entity).render && node.name !== 'Ski') as pc.Entity[];
-    for (const node of skier.children) if (node.name === 'Jacket' || node.name === 'Pants' || node.name === 'Clothing Details') parts.push(node as pc.Entity);
+// (`headOnly`: you're looking down at yourself or off to the side, from your
+// real eyes: only the head and helmet round them are hidden)
+export function hideBody(hide: boolean, headOnly = false) {
+    const how = !hide ? 'no' : headOnly ? 'head' : 'all';
+    if (how === bodyHidden || !lowerBody) return;
+    bodyHidden = how;
+    for (const meshInstance of hidden) meshInstance.visible = true;
+    hidden.length = 0;
+    if (!hide) return;
+    const parts = (headOnly ? neck : lowerBody).find(node => !!(node as pc.Entity).render && node.name !== 'Ski') as pc.Entity[];
+    if (!headOnly) for (const node of skier.children) if (node.name === 'Jacket' || node.name === 'Pants' || node.name === 'Clothing Details') parts.push(node as pc.Entity);
     for (const part of parts) for (const meshInstance of part.render!.meshInstances) {
         if (!meshInstance.visible) continue;
         meshInstance.visible = false;

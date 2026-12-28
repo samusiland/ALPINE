@@ -21,6 +21,7 @@ import { pisteAt, setNoSnow, noSnowAt } from '../world/ground';
 import type { Point } from './types.ts';
 import { MiniMap } from './miniMap.ts';
 import { MapPin } from './mapPin.ts';
+import { Directions } from './directions.ts';
 import { ResortRailways } from './resortRailways.ts';
 import { ResortCarpets } from './resortCarpets';
 import { PisteMarkers } from './resortMarkers.ts';
@@ -306,7 +307,7 @@ export function createResortWorld(slug: string): World {
             map.setProperties(properties);
             map.setTaxis(() => taxis.mapTaxis());
             map.setChallenges(() => challenges.mapList());
-            pin = new MapPin(ground);
+            pin = new MapPin(ground, new Directions(ground, lifts, railways));
             map.setPin(pin);
             miniMap = new MiniMap(map);
             onProgress('Sending skiers up the lifts');
@@ -476,7 +477,6 @@ export function createResortWorld(slug: string): World {
             // (busy by day, empty at night)
             const busy = slopeCrowd();
             skiers.setTimeOfDay(busy.crowd, busy.classes);
-            lifts.setRiders(busy.crowd);
             skiers.update(dt);
             queues.update(dt);
             jobs.update(dt, racing);
@@ -510,7 +510,7 @@ export function createResortWorld(slug: string): World {
             taxis.update(dt, racing);
             challenges.update(dt, racing);
             traffic.update(dt, cameraEntity.getPosition());
-            pin.update(racing || player.skiJumper);
+            pin.update(dt, racing || player.skiJumper);
             miniMap.update(dt);
         },
 

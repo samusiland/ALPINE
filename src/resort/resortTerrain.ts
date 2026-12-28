@@ -81,12 +81,14 @@ export class ResortTerrain {
         }
     }
 
-    // The area the terrain covers (the backdrop is hidden underneath it)
+    // The area the terrain covers (the backdrop is hidden underneath it):
+    // exactly as far as the detailed map goes. (The big squares reach up to
+    // 780 m further south and east. Drawn there, they had no rock, snow or
+    // light of their own: the map's last row was smeared down the
+    // mountains. So their points stop at the edge, see build.)
     get extent() {
         const g = this.ground.resort.terrain;
-        const across = Math.ceil(((g.columns - 1) * g.spacing) / ROOT_SIZE) * ROOT_SIZE;
-        const down = Math.ceil(((g.rows - 1) * g.spacing) / ROOT_SIZE) * ROOT_SIZE;
-        return { minX: g.minX, minZ: g.minZ, maxX: g.minX + across, maxZ: g.minZ + down };
+        return { minX: g.minX, minZ: g.minZ, maxX: g.minX + (g.columns - 1) * g.spacing, maxZ: g.minZ + (g.rows - 1) * g.spacing };
     }
 
     private makeNode(x0: number, z0: number, size: number): TerrainNode {
@@ -224,11 +226,15 @@ export class ResortTerrain {
             : (x: number, z: number) => ground.landHeight(x, z) + ground.builtAt(x, z);
 
         // Heights with a ring of extra points around (for the lighting)
+        // (no point past the edge of the map: those there all stop on it)
         const ring = n + 2;
         const heights = new Float32Array(ring * ring);
+        const { maxX, maxZ } = this.extent;
+        const xAt = (i: number) => Math.min(maxX - 0.01, node.x0 + i * spacing);
+        const zAt = (j: number) => Math.min(maxZ - 0.01, node.z0 + j * spacing);
         for (let j = 0; j < ring; j++) {
             for (let i = 0; i < ring; i++) {
-                heights[j * ring + i] = heightAt(node.x0 + (i - 1) * spacing, node.z0 + (j - 1) * spacing);
+                heights[j * ring + i] = heightAt(xAt(i - 1), zAt(j - 1));
             }
         }
 
@@ -244,14 +250,15 @@ export class ResortTerrain {
         for (let j = 0; j < n; j++) {
             for (let i = 0; i < n; i++) {
                 const v = j * n + i;
-                const x = node.x0 + i * spacing, z = node.z0 + j * spacing;
+                const x = xAt(i), z = zAt(j);
                 const y = heights[(j + 1) * ring + i + 1];
                 positions[v * 3] = x; positions[v * 3 + 1] = y; positions[v * 3 + 2] = z;
 
                 // Normal from the neighbours' heights
                 const hx = heights[(j + 1) * ring + i + 2] - heights[(j + 1) * ring + i];
                 const hz = heights[(j + 2) * ring + i + 1] - heights[j * ring + i + 1];
-                let nx = -hx, ny = 2 * spacing, nz = -hz;
+                const wx = Math.max(0.01, xAt(i + 1) - xAt(i - 1)), wz = Math.max(0.01, zAt(j + 1) - zAt(j - 1));
+                let nx = -hx / wx, ny = 1, nz = -hz / wz;
                 const length = Math.hypot(nx, ny, nz);
                 nx /= length; ny /= length; nz /= length;
                 normals[v * 3] = nx; normals[v * 3 + 1] = ny; normals[v * 3 + 2] = nz;

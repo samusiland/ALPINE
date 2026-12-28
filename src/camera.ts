@@ -94,7 +94,7 @@ const LOOK_STICK = 150;         // degrees a second, the right stick pushed all 
 const LOOK_WAIT = 1.0;          // let go this long, and the view swings back behind you...
 const LOOK_RETURN = 2.2;        // ...this quickly
 const ORBIT_LOW = -14, ORBIT_HIGH = 55;     // degrees the chase camera can go down or up from its usual height
-const HEAD_TURN = 120, HEAD_DOWN = 55, HEAD_UP = 45;    // how far your head turns in the helmet cam
+const HEAD_TURN = 85, HEAD_DOWN = 50, HEAD_UP = 45;     // how far your head turns in the helmet cam (not right round: it's a neck)
 let lookYaw = 0;                // + to the left (degrees)
 let lookPitch = 0;              // + looking down (degrees)
 let lookIdle = 99;              // seconds since you last looked around
@@ -132,12 +132,14 @@ const HELMET_CROUCH = 0.35;     // how much of the skier's crouch the view sinks
 const HELMET_BACK = 0.5;        // how far behind your boots the camera sits (m): on top of the
                                 // helmet of a skier standing over their skis, so the ski tips
                                 // show at the bottom of the view (the body leans further forward)
+const HELMET_SLED_TILT = 11;    // ...that much more on the sled: your legs and its front in view
 const HELMET_FLY_TILT = 13;     // flying: degrees below the horizon it looks (the ground you're coming to)
 const HELMET_FLY_LEAN = 0.62;   // ...how much of the bank tips the view
 const HELMET_AHEAD = 6;         // degrees your head turns into a turn, looking where you're going
 const HELMET_SHAKE = 0.22;      // degrees the view shakes at full speed on the snow
 const HELMET_NEAR = 0.14;       // metres: the nearest it draws
 let farNear = 0;                // ...and, meanwhile, what the other cameras use (0: they're on)
+let helmetPeek = 0;             // 0 = looking ahead, 1 = down at your legs or off to the side
 let helmetFly = 0;              // 0 = on the snow, 1 = flying (wing, parachute, wingsuit)
 let helmetTurn = 0;             // the head turned into the turn (degrees)
 let helmetDip = 0;              // the knees giving on a landing (m)
@@ -365,6 +367,9 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         // you and bobs up and down over the bumps, but the body crouches
         // deep when skiing and the eyes go only part of the way down with it
         eyePoint(eye);
+        // (your own eyes, just clear of the collar: they go round with your head)
+        const headTurn = hy + lookYaw * Math.PI / 180;
+        const ownX = eye.x - hx * 0.085 + Math.sin(headTurn) * 0.2, ownY = eye.y + 0.09, ownZ = eye.z - hz * 0.085 + Math.cos(headTurn) * 0.2;
         const flyX = eye.x + hx * 0.08, flyY = eye.y, flyZ = eye.z + hz * 0.08;
         const crouch = Math.max(0, Math.min(0.9, feet.y + HELMET_EYE - eye.y));
         eye.y += crouch * (1 - HELMET_CROUCH);
@@ -387,6 +392,15 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         eye.x += (flyX - eye.x) * flown;
         eye.y += (flyY - eye.y) * flown;
         eye.z += (flyZ - eye.z) * flown;
+        // (looking down at yourself or off to the side: from your own eyes,
+        // and you see your jacket, legs and boots on the skis; see hideBody.
+        // On the sled always: your legs are out in front of you)
+        const peekTo = player.sledding ? 1 : Math.max((lookPitch - 4) / 16, (Math.abs(lookYaw) - 20) / 25);
+        helmetPeek = approach(helmetPeek, Math.max(0, Math.min(1, peekTo)), 12, dt === 0 ? 1 : dt);
+        const peek = easeInOut(helmetPeek);
+        eye.x += (ownX - eye.x) * peek;
+        eye.y += (ownY - eye.y) * peek;
+        eye.z += (ownZ - eye.z) * peek;
 
         const here = surfaceHeight(eye.x, eye.z);
         const slope = Math.atan2(surfaceHeight(eye.x + hx * 8, eye.z + hz * 8) - here, 8) * 180 / Math.PI;
@@ -410,7 +424,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
         const shakeSide = shake * 0.6 * Math.sin(helmetClock * 53 + 2);
 
         const look = (helmetYaw + helmetTurn + lookYaw + shakeSide) * Math.PI / 180;
-        const tilt = (HELMET_TILT * (player.onFoot ? 0.5 : 1)) * (1 - flown) + HELMET_FLY_TILT * flown;
+        const tilt = (HELMET_TILT * (player.onFoot ? 0.5 : 1) + (player.sledding ? HELMET_SLED_TILT : 0)) * (1 - flown) + HELMET_FLY_TILT * flown;
         const pitch = Math.max(-85, Math.min(80, helmetSlope - tilt - lookPitch + shakeUp)) * Math.PI / 180;
         helmetTarget.set(
             eye.x + Math.sin(look) * Math.cos(pitch) * 10,
@@ -418,7 +432,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
             eye.z + Math.cos(look) * Math.cos(pitch) * 10);
         // your gloves, sleeves and poles, where your body faces (not your head)
         bodyTurn.setFromEulerAngles(-(helmetSlope - tilt), helmetYaw, helmetRoll * 0.8);
-        updateHelmetView(dt, menuOpen || !inHelmet || (indoorView !== null) ? 0 : helmet, eye, bodyTurn, player.carvingLean / -12);
+        updateHelmetView(dt, menuOpen || !inHelmet || helmetPeek > 0.5 || (indoorView !== null) ? 0 : helmet, eye, bodyTurn, player.carvingLean / -12);
         chasePosition.lerp(chasePosition, eye, helmet);
         chaseTarget.lerp(chaseTarget, helmetTarget, helmet);
     } else updateHelmetView(dt, 0, eye, bodyTurn, 0);
@@ -476,7 +490,7 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     }
 
     // ---------- COMBINE ----------
-    hideBody(helmet > 0.6 && mix < 0.4);
+    hideBody(helmet > 0.6 && mix < 0.4, helmetPeek > 0.5);
     finalPosition.lerp(chasePosition, showcasePosition, mix);
     finalTarget.lerp(chaseTarget, showcaseTarget, mix);
 

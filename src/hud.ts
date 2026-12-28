@@ -259,7 +259,7 @@ const RIDE_CONTROLS: Record<RideKind, Control[]> = {
     train: [SPEED_UP, ['E', 'SKIP TO THE NEXT STOP · GET OFF AT A STATION']],
     lift: [SPEED_UP, SKIP],
     taxi: [['W', 'HOLD TO HURRY'], ['E', 'SKIP TO THE END OF THE RIDE']],
-    heli: [['W', 'HOLD TO FLY FASTER'], ['E', 'SKIP TO THE LANDING'], ['G', 'FLY IT YOURSELF']],
+    heli: [['E', 'SKIP TO THE LANDING'], ['G', 'FLY IT YOURSELF']],
     pilot: [
         ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
         ['A D / ← →', 'TURN'],

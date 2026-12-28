@@ -44,8 +44,9 @@ import { inItaly } from './border.ts';
 import { buyInternational, hasInternational, INTERNATIONAL_PRICE } from '../liftPass';
 import { formatChf } from '../career';
 import { settings } from '../settings';
-import { buildRiders } from './resortSkiers.ts';
-import { liftHours, isOpen, closedHint, type Hours } from './liftHours.ts';
+import { buildSeated, seatedY, ADULT_OUTFITS, OUTFITS, type Seat } from './resortSkiers.ts';
+import { liftHours, isOpen, closedHint, slopeCrowd, type Hours } from './liftHours.ts';
+import { clockMinutes, TIME_SPEEDS } from '../dayClock';
 
 // ---------- MEASUREMENTS ----------
 
@@ -67,6 +68,7 @@ const CHAIR_SPEED = 5;              // metres per second
 const TBAR_SPEED = 3;
 const TBAR_SPACING = 14;            // metres of cable between bars
 const FAST_FORWARD = 10;            // ride speed-up while holding W
+export const QUEUE_HURRY = 3;       // ...and of the queue, waiting in it
 
 const CHAIR_LOAD_AT = 6;            // metres from the bottom wheel: where the chair picks you up
 const TBAR_LOAD_AT = 3;             // ...and where the T-bar does
@@ -132,6 +134,8 @@ export interface QueueLink {
     leave(): void;
     spot(): { x: number; z: number; heading: number; ahead: number } | null;
     hurry: boolean;
+    // has this chair (or bar) been given to people walking up to it?
+    taken(line: LiftLine, mover: number): boolean;
 }
 
 interface NetSegment { ax: number; az: number; bx: number; bz: number }
@@ -231,7 +235,7 @@ interface Support { a: number; y: number; tower: boolean }
 
 interface RopePoint { x: number; y: number; z: number; heading: number }
 
-class LiftLine {
+export class LiftLine {
     readonly name: string;
     readonly kind: Kind;
     readonly bx: number; readonly bz: number;
@@ -259,6 +263,18 @@ class LiftLine {
     // the people riding (chairs and gondolas): a few loads (one person,
     // half full, full), each drawn many times like the chairs
     riders: { matrices: Float32Array; buffer: pc.VertexBuffer; instance: pc.MeshInstance; shown: number }[] = [];
+    // where people sit on a chair (or in a cabin), and who sits where in
+    // each of those loads (their outfits: resortSkiers.ts)
+    seatList: Seat[] = [];
+    loadPeople: { seat: number; outfit: number }[][] = [];
+    // which load each chair carries, decided once each time it comes
+    // round (`rounds`: the round it was decided for)
+    readonly loads: Int8Array;
+    readonly rounds: Int32Array;
+    // people get on here one by one, where you can see it (liftQueues.ts)
+    held = false;
+    // the bars someone is being pulled up by, drawn there instead
+    readonly towing = new Set<number>();
     // the middle of the line (to know when it is near the camera)
     readonly midX: number; readonly midZ: number;
 
@@ -296,6 +312,8 @@ class LiftLine {
         this.spacing = kind === 'chair' ? Math.max(14, this.seats * 7) : kind === 'gondola' ? GONDOLA_SPACING : TBAR_SPACING;
         this.loop = 2 * this.length + Math.PI * this.gauge;
         this.count = kind === 'tram' ? 2 : Math.max(1, Math.floor(this.loop / this.spacing));
+        this.loads = new Int8Array(this.count);
+        this.rounds = new Int32Array(this.count).fill(-1);
 
         // The towers on the map, measured along the line
         const towerAt: number[] = [];
@@ -1394,8 +1412,20 @@ export class ResortLifts {
     private setRiderBar(kind: Kind) {
         this.riderBarKind = kind;
         if (this.riderBar.render) this.riderBar.removeComponent('render');
-        const bar = new MeshBuilder(); buildHangerBar(bar, kind);
-        this.riderBar.addComponent('render', { meshInstances: [new pc.MeshInstance(bar.toMesh(app.graphicsDevice), liftMaterial)] });
+        this.riderBar.addComponent('render', { meshInstances: [new pc.MeshInstance(this.barMesh(kind), liftMaterial)] });
+    }
+
+    // (one of each kind, yours and everyone else's)
+    private readonly barMeshes = new Map<Kind, pc.Mesh>();
+    private barMesh(kind: Kind): pc.Mesh {
+        let mesh = this.barMeshes.get(kind);
+        if (!mesh) {
+            const bar = new MeshBuilder(); buildHangerBar(bar, kind);
+            mesh = bar.toMesh(app.graphicsDevice);
+            mesh.incRefCount();
+            this.barMeshes.set(kind, mesh);
+        }
+        return mesh;
     }
 
     // ---------- THE ACCESS AREA (chairlifts) ----------
@@ -1634,7 +1664,7 @@ export class ResortLifts {
         for (let i = 0; i < line.count; i++) {
             const distance = this.chairGap(line, i);
             const seconds = distance / line.speed;
-            if (distance > remaining + 0.5 && remaining / seconds <= CARPET_MAX_SPEED && distance < bestDistance) {
+            if (distance > remaining + 0.5 && remaining / seconds <= CARPET_MAX_SPEED && distance < bestDistance && !this.queues?.taken(line, i)) {
                 best = i;
                 bestDistance = distance;
             }
@@ -1913,6 +1943,105 @@ export class ResortLifts {
         return { x: p.x, z: p.z, backX: -line.dirX, backZ: -line.dirZ, abreast: 1, open };
     }
 
+    // ---------- FOR THE PEOPLE GETTING ON AND OFF (liftQueues.ts) ----------
+
+    // Seat `seat` of a chair `s` metres round the loop: where somebody in
+    // `outfit` sits there
+    seatSpot(line: LiftLine, s: number, seat: number, outfit: number): { x: number; y: number; z: number; heading: number } {
+        line.ropePoint(s, this.point);
+        const at = line.seatList[seat];
+        const p = this.chairMatrix(this.point).transformPoint(this.position.set(at.x, seatedY(at, outfit), at.z), this.position);
+        return { x: p.x, y: p.y, z: p.z, heading: this.point.heading };
+    }
+
+    // The way from place `column` in the front row to where chair seat
+    // `seat` scoops you up: through the gate, onto the carpet
+    wayToSeat(line: LiftLine, column: number, seat: number): [number, number][] {
+        const out: [number, number][] = [];
+        const to = (along: number, side: number) => { const p = line.at(along, side); out.push([p.x, p.z]); };
+        const access = this.accesses.find(a => a.line === line);
+        const side = line.gauge / 2 - line.seatList[seat].x;        // (local -x is the outside)
+        if (access) {
+            const lane = access.lanes[Math.min(column, access.lanes.length - 1)];
+            to(lane, access.gateOut + 0.7);
+            to(lane, access.gateOut - 0.5);
+            to(Math.min(lane + 0.6, line.loadAt - 0.3), side);
+        }
+        to(line.loadAt + 0.35, side);
+        return out;
+    }
+
+    // Into the station building (or out of it): the doorway's middle, from
+    // inside to outside; and a spot behind the wall beside it, out of sight
+    doorway(line: LiftLine, top: boolean): { behind: [number, number]; inside: [number, number]; outside: [number, number]; floor: number } {
+        const a = top ? line.length - line.loadAt : line.loadAt, wall = this.stationWidth(line) / 2;
+        const i = line.at(a, wall - 1.2), o = line.at(a, wall + 3.4), b = line.at(a + (top ? 3.6 : -3.6), wall - 1.2);
+        return { behind: [b.x, b.z], inside: [i.x, i.z], outside: [o.x, o.z], floor: line.ropeY(top ? line.length : 0) - line.spec.stationHeight };
+    }
+
+    // Where people ski off from at the top, clear of the station
+    topClear(line: LiftLine): { x: number; z: number } {
+        if (line.spec.enclosed) return line.at(line.length - line.loadAt, this.stationWidth(line) / 2 + 5);
+        if (line.kind === 'chair') return line.at(line.length - 1, line.gauge / 2 + 6.5);
+        return line.at(line.length - 5, line.gauge / 2 + 3);
+    }
+
+    // Is a spot in a station, in some netting or on a drag lift's track?
+    // (nobody skis through those)
+    inTheWay(x: number, z: number): boolean {
+        for (const line of this.lines) {
+            const dx = x - line.bx, dz = z - line.bz;
+            const along = dx * line.dirX + dz * line.dirZ, out = dx * line.rightX + dz * line.rightZ;
+            const half = line.gauge / 2, L = line.length;
+            if (along < -14 || along > L + 14 || Math.abs(out) > 16) continue;
+            const end = Math.min(along, L - along);             // (negative: behind the wheel)
+            if (line.spec.enclosed) {
+                if (end < 14 && Math.abs(out) < this.stationWidth(line) / 2 + 1) return true;
+            } else if (line.kind === 'chair') {
+                if (end > -5 && end < STATION_LENGTH + 3 && Math.abs(out) < half + 3) return true;
+            } else if (end > -2 && Math.abs(out) < half + 1.4) return true;
+        }
+        for (const net of this.nets) {
+            const nx = net.bx - net.ax, nz = net.bz - net.az;
+            const t = Math.max(0, Math.min(1, ((x - net.ax) * nx + (z - net.az) * nz) / (nx * nx + nz * nz)));
+            if (Math.hypot(x - net.ax - nx * t, z - net.az - nz * t) < 1.8) return true;
+        }
+        return false;
+    }
+
+    // The chair or bar that's yours (-1: none), and whether you're on your
+    // way to it
+    yours(line: LiftLine): number {
+        return this.ride === line ? this.mover : this.carpet?.line === line ? this.carpetChair : -1;
+    }
+
+    youLoading(line: LiftLine): boolean {
+        return this.walkIn?.access.line === line || this.carpet?.line === line || (this.ride === line && this.waiting);
+    }
+
+    // A bar with somebody on it: its own copy, stretched down to them
+    makeTow(line: LiftLine): pc.Entity {
+        const tow = new pc.Entity('Tow bar');
+        for (const mesh of [this.riderHanger.render!.meshInstances[0].mesh, this.riderPole.render!.meshInstances[0].mesh, this.barMesh(line.kind)]) {
+            const part = new pc.Entity('part');
+            part.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh!, liftMaterial)], castShadows: false });
+            tow.addChild(part);
+        }
+        app.root.addChild(tow);
+        return tow;
+    }
+
+    placeTow(line: LiftLine, tow: pc.Entity, s: number, snow: number) {
+        const spot = line.at(s, line.gauge / 2), cableY = line.ropeY(s);
+        const length = Math.max(0.3, cableY - 0.6 - snow - 0.72);
+        tow.setPosition(spot.x, cableY, spot.z);
+        tow.setEulerAngles(0, line.heading, 0);
+        const [, pole, bar] = tow.children;
+        pole.setLocalPosition(0, -0.6, 0);
+        pole.setLocalScale(1, length, 1);
+        bar.setLocalPosition(0, -0.6 - length, -0.22);
+    }
+
     // Where to stand to get on a lift
     loadingSpot(line: LiftLine): { x: number; z: number } {
         if (line.kind === 'tram') {
@@ -1947,8 +2076,10 @@ export class ResortLifts {
         for (const line of this.lines) {
             // (holding W also hurries the wait for a cable car cabin)
             const fast = line === this.ride && input.accelerate && (!this.waiting || line.kind === 'tram');
+            // (...and the chairs come faster while you hurry the queue)
+            const hurried = player.queued && !!this.queues?.hurry && line === (this.queuedAt?.line ?? this.queuedLine);
             // (a cable car's `travel` is a clock in seconds, the others' metres of rope)
-            line.travel += (line.kind === 'tram' ? 1 : line.speed) * (fast ? FAST_FORWARD : 1) * dt;
+            line.travel += (line.kind === 'tram' ? 1 : line.speed) * (fast ? FAST_FORWARD : hurried ? QUEUE_HURRY : 1) * dt;
             const near = Math.hypot(line.midX - camera.x, line.midZ - camera.z) < VISIBLE_DISTANCE + line.length / 2 + 200;
             line.movers.enabled = near;
             if (near) {
@@ -1993,38 +2124,39 @@ export class ResortLifts {
     // few ride a gondola back down). Which chair is full changes each
     // time round the loop.
 
-    private riderShare = 0.6;
-
-    // How busy the slopes are now (0..1: liftHours.ts slopeCrowd)
-    setRiders(crowd: number) {
-        // (the menu's "Other skiers": none means empty chairs too)
-        this.riderShare = settings.npcs <= 0 ? 0 : crowd * Math.min(1, 0.45 + settings.npcs * 0.12);
-    }
-
     private buildRiders(line: LiftLine, device: pc.GraphicsDevice, meshes: Map<string, pc.Mesh>) {
         const cabin = line.kind === 'gondola';
         // where people sit: along the chair's seats, or on the cabin's two
         // benches facing each other
-        let seats: { x: number; y: number; z: number; heading: number }[];
+        const seats: Seat[] = [];
         if (cabin) {
-            seats = [];
             for (const x of [-0.55, 0, 0.55]) {
                 seats.push({ x: CABIN_CENTRE + x, y: -2.725, z: -0.8, heading: 0 });
                 seats.push({ x: CABIN_CENTRE - x, y: -2.725, z: 0.8, heading: 180 });
             }
         } else {
             const half = (line.seats * 0.5 + 0.2) / 2;
-            seats = Array.from({ length: line.seats }, (_, i) => ({ x: CHAIR_CENTRE - half + 0.35 + i * 0.5, y: -2.35, z: -0.04, heading: 0 }));
+            for (let i = 0; i < line.seats; i++) seats.push({ x: CHAIR_CENTRE - half + 0.35 + i * 0.5, y: -2.35, z: -0.04, heading: 0 });
         }
+        line.seatList = seats;
         // three loads: one person, about half full, full
         const loads = cabin
             ? [[0, 3], [0, 1, 2, 5], seats.map((_, i) => i)]
             : [[Math.floor(line.seats / 2)], seats.map((_, i) => i).filter(i => i % 2 === 0), seats.map((_, i) => i)];
         loads.forEach((load, v) => {
+            // (different clothes for each; some are kids)
+            let n = (v * 31 + line.seats) * 7 + 3;
+            const random = () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
+            random();
+            const people = load.map(seat => {
+                const kid = random() < 0.15;
+                return { seat, outfit: kid ? ADULT_OUTFITS + Math.floor(random() * (OUTFITS.length - ADULT_OUTFITS)) : Math.floor(random() * ADULT_OUTFITS) };
+            });
+            line.loadPeople.push(people);
             const key = `${line.kind}${line.seats}/${v}`;
             let mesh = meshes.get(key);
             if (!mesh) {
-                mesh = buildRiders(load.map(i => seats[i]), cabin, v * 31 + line.seats).toMesh(device);
+                mesh = buildSeated(people.map(p => seats[p.seat]), people.map(p => p.outfit), cabin).toMesh(device);
                 meshes.set(key, mesh);
             }
             const matrices = new Float32Array(line.count * 16);
@@ -2040,22 +2172,52 @@ export class ResortLifts {
         line.movers.addChild(entity);
     }
 
-    // Who's on chair `i`, at `s` metres round the loop: a load (0..2) or -1
-    private riderLoad(line: LiftLine, i: number, s: number, open: boolean): number {
-        if (!line.riders.length || !open) return -1;
+    // Which round a chair is on (counted twice: once going up, once down)
+    private roundOf(line: LiftLine, i: number, s: number): number {
+        const lap = Math.floor((i * line.spacing + line.travel) / line.loop);
+        return lap * 2 + (s > line.length + Math.PI * line.gauge / 4 ? 1 : 0);
+    }
+
+    // Who's on chair (or bar) `i`, at `s` metres round the loop: a load
+    // (0..2) or -1. Decided once, as it leaves the bottom, and kept until
+    // the top: nobody comes or goes on the way. Where you can see people
+    // getting on it's up to them (liftQueues.ts: setLoad).
+    loadOf(line: LiftLine, i: number, s = line.moverAt(i)): number {
         const L = line.length, arc = Math.PI * line.gauge / 2;
-        const up = s > line.loadAt + 1 && s < L - line.spec.unload;
+        const up = s > line.loadAt && s < L + arc / 2;
         const down = line.kind === 'gondola' && s > L + arc + line.loadAt && s < 2 * L + arc - line.spec.unload;
         if (!up && !down) return -1;
-        // (a new mix each time round)
-        const lap = Math.floor((i * line.spacing + line.travel) / line.loop);
-        let h = (i * 374761393 + lap * 668265263 + line.count * 2246822519) | 0;
+        const round = this.roundOf(line, i, s);
+        if (line.rounds[i] !== round) {
+            line.rounds[i] = round;
+            line.loads[i] = up && line.held && s < line.loadAt + 4 ? -1 : this.guessLoad(line, i, round, s, down);
+        }
+        return line.loads[i];
+    }
+
+    setLoad(line: LiftLine, i: number, load: number) {
+        line.rounds[i] = this.roundOf(line, i, line.moverAt(i));
+        line.loads[i] = load;
+    }
+
+    // (the clock was set, or the menu's crowd changed: everyone anew)
+    forgetLoads() {
+        for (const line of this.lines) line.rounds.fill(-1);
+    }
+
+    private guessLoad(line: LiftLine, i: number, round: number, s: number, down: boolean): number {
+        // how busy it was when this chair left, and whether the lift was open
+        const gone = down ? s - line.length - Math.PI * line.gauge / 2 : s;
+        const left = clockMinutes() - gone / line.speed / 60 * (TIME_SPEEDS[settings.timeSpeed] ?? TIME_SPEEDS.normal);
+        if (settings.npcs <= 0 || !isOpen(this.hoursOf(line), left)) return -1;
+        const share = Math.max(slopeCrowd(left).crowd, slopeCrowd().crowd) * Math.min(1, 0.45 + settings.npcs * 0.12);
+        let h = (i * 374761393 + round * 668265263 + line.count * 2246822519) | 0;
         h = Math.imul(h ^ (h >>> 13), 1274126177);
         const a = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
         const b = ((Math.imul(h, 2654435761) >>> 0) % 1000) / 1000;
-        if (a >= this.riderShare * (up ? 0.9 : 0.2)) return -1;
+        if (a >= share * (down ? 0.2 : 0.9)) return -1;
         // (a full morning rush fills the chairs)
-        const full = 0.15 + this.riderShare * 0.25;
+        const full = 0.15 + share * 0.25;
         return b < full ? 2 : b < full + 0.4 ? 1 : 0;
     }
 
@@ -2064,18 +2226,18 @@ export class ResortLifts {
     private placeMovers(line: LiftLine, camera: pc.Vec3) {
         let shown = 0;
         for (const r of line.riders) r.shown = 0;
-        const open = line.riders.length > 0 && this.openNow(line);
         const far2 = VISIBLE_DISTANCE * VISIBLE_DISTANCE;
         for (let i = 0; i < line.count; i++) {
             if (line === this.ride && i === this.mover && !line.spec.seated && !this.waiting) continue;  // (drawn by riderHanger)
             if (line === this.ride && i === this.mover && line.kind === 'chair') continue;              // (drawn by riderChair)
+            if (line.towing.has(i)) continue;                                                            // (drawn with who's holding it)
             line.ropePoint(line.moverAt(i), this.point);
             const dx = this.point.x - camera.x, dz = this.point.z - camera.z;
             if (dx * dx + dz * dz > far2) continue;
             const matrix = this.chairMatrix(this.point).data;
             line.matrices.set(matrix, shown * 16);
             shown++;
-            const load = dx * dx + dz * dz < RIDERS_DISTANCE * RIDERS_DISTANCE ? this.riderLoad(line, i, line.moverAt(i), open) : -1;
+            const load = line.riders.length && dx * dx + dz * dz < RIDERS_DISTANCE * RIDERS_DISTANCE ? this.loadOf(line, i) : -1;
             if (load >= 0) {
                 const r = line.riders[load];
                 r.matrices.set(matrix, r.shown * 16);
@@ -2106,7 +2268,13 @@ export class ResortLifts {
             // (a chairlift with gates: only through them, in the queue)
             if (this.accesses.some(a => a.line === line)) continue;
             const spot = this.boardingSpot(line);
-            const d = Math.hypot(player.x - spot.x, player.z - spot.z);
+            let d = Math.hypot(player.x - spot.x, player.z - spot.z);
+            // (people waiting: from the back of their queue too)
+            const rows = d < 50 ? this.queues?.rows(line) ?? 0 : 0;
+            if (rows > 0) {
+                const q = this.queueAt(line), back = rows * 1.7 + 2;
+                d = Math.min(d, Math.hypot(player.x - q.x - q.backX * back, player.z - q.z - q.backZ * back));
+            }
             if (d < bestD) { bestD = d; best = line; }
         }
         // in front of a chairlift's gates: the way on

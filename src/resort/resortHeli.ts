@@ -44,7 +44,6 @@ const JUMP_HEIGHT = 120;            // metres above the ground to jump out in th
 const DOOR = 14;                    // metres from the helicopter to get in
 const GIVE_UP = 180;                // seconds it waits for you
 const WALKED_OFF = 300;             // metres from the pickup: cancelled
-const HURRY = 3;
 const SPIN_UP = 0.5;                // share of full rotor speed per second (2 s: the engine is kept warm)
 
 // You at the controls (see pilot())
@@ -313,7 +312,7 @@ export class ResortHeli {
                 const seconds = (f.along[f.along.length - 1] - f.distance) / CRUISE + 8;
                 const eta = seconds > 60 ? `${Math.ceil(seconds / 60)} MIN` : `${Math.ceil(seconds)} S`;
                 this.setHint(`YOUR HELICOPTER IS ON ITS WAY · ${eta} · E TO SKIP THE WAIT · H TO CANCEL`);
-                if (this.fly(dt, 1)) {
+                if (this.fly(dt)) {
                     this.phase = 'waiting';
                     this.waited = 0;
                     showTrick('YOUR HELICOPTER HAS LANDED', 2);
@@ -390,14 +389,14 @@ export class ResortHeli {
                     snapCamera();
                 }
                 // (it lifts off once the rotor is up to speed)
-                const landed = this.spin >= 0.98 && this.fly(dt, input.accelerate ? HURRY : 1);
+                const landed = this.spin >= 0.98 && this.fly(dt);
                 this.sit();
                 const left = f.along[f.along.length - 1] - f.distance;
                 if (this.spin < 0.98) this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
-                else if (this.rescue.active) this.setHint(`AUTOPILOT TO ${this.rescue.phase === 'toBase' ? 'THE HELIPORT' : 'THE PATIENT'} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · G TO FLY IT YOURSELF`);
-                else if (this.pinned) this.setHint(`AUTOPILOT TO YOUR PIN · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP · G TO FLY IT YOURSELF`);
+                else if (this.rescue.active) this.setHint(`AUTOPILOT TO ${this.rescue.phase === 'toBase' ? 'THE HELIPORT' : 'THE PATIENT'} · ${(left / 1000).toFixed(1)} KM · G TO FLY IT YOURSELF`);
+                else if (this.pinned) this.setHint(`AUTOPILOT TO YOUR PIN · ${(left / 1000).toFixed(1)} KM · E TO SKIP · G TO FLY IT YOURSELF`);
                 else if (this.rental) this.setHint(`AUTOPILOT BACK TO THE HELIPORT · ${(left / 1000).toFixed(1)} KM · ${this.meter()}${this.broke ? '' : ' · G TO FLY IT YOURSELF'}`);
-                else this.setHint(`AUTOPILOT TO ${this.drop!.name.toUpperCase()} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP · G TO FLY IT YOURSELF`);
+                else this.setHint(`AUTOPILOT TO ${this.drop!.name.toUpperCase()} · ${(left / 1000).toFixed(1)} KM · E TO SKIP · G TO FLY IT YOURSELF`);
                 if (landed && this.rescue.active) {
                     // (there: you take over, hovering over the patient or landed at the base)
                     this.phase = 'piloting';
@@ -430,7 +429,7 @@ export class ResortHeli {
                 break;
             case 'returning':
                 if (call && !racing && this.free()) openHeli();
-                if (this.phase === 'returning' && this.flight && this.fly(dt, 1)) {
+                if (this.phase === 'returning' && this.flight && this.fly(dt)) {
                     this.phase = 'parked';
                     this.heading = this.pad.heading;
                     this.place();
@@ -811,7 +810,7 @@ export class ResortHeli {
     }
 
     // Along the flight; true when it has landed at the end
-    private fly(dt: number, hurry: number): boolean {
+    private fly(dt: number): boolean {
         const f = this.flight!;
         const total = f.along[f.along.length - 1];
         // which piece it's on: going straight up or down near the ground is slow
@@ -820,11 +819,11 @@ export class ResortHeli {
         const a = f.points[i - 1], b = f.points[i];
         const vertical = Math.abs(b.y - a.y) > 0.9 * (f.along[i] - f.along[i - 1]);
         const left = total - f.distance;
-        let top = vertical ? CLIMB : CRUISE * hurry;
+        let top = vertical ? CLIMB : CRUISE;
         // slowing down in time for the end of the flight (and its last,
         // slow, straight-down piece)
         top = Math.min(top, Math.sqrt(2 * ACCELERATION * Math.max(0, left - HOVER)) + CLIMB);
-        f.speed = f.speed < top ? Math.min(top, f.speed + ACCELERATION * hurry * dt) : top;
+        f.speed = f.speed < top ? Math.min(top, f.speed + ACCELERATION * dt) : top;
         f.distance = Math.min(total, f.distance + f.speed * dt);
         this.move(dt);
         if (f.distance >= total - 0.01) {

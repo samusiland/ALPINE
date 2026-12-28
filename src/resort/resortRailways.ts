@@ -331,6 +331,10 @@ interface Railway {
     stops: Stop[];          // in order up the line
 }
 
+// One ride somebody can take: from the first point to the last
+export interface TrainRide { name: string; kind: 'rack' | 'funicular'; to: string; points: Point[]; seconds: number }
+const RAIL_PACE = 6;                // m/s, about, with the stops on the way
+
 // ---------- FINDING THE LINES IN THE MAP DATA ----------
 
 // The rack railways: every railway piece joined into one network; for
@@ -1179,6 +1183,30 @@ export class ResortRailways {
             trains.service.visible = near && !clash;
             if (near && !clash) trains.service.place(track, front, direction);
         }
+    }
+
+    // Every ride there is, for finding the way (routeFinder.ts): up from
+    // any stop, and down from the top one; a funicular both ways
+    rides(): TrainRide[] {
+        const rides: TrainRide[] = [];
+        for (const { name, kind, track, stops } of this.railways) {
+            const ride = (from: Stop, to: Stop) => {
+                const points: Point[] = [[from.x, from.z]];
+                if (track) {
+                    const a = Math.round(from.at / STEP), b = Math.round(to.at / STEP), way = b > a ? 6 : -6;
+                    for (let i = a; (b - i) * way > 0; i += way) points.push([track.xs[i], track.zs[i]]);
+                }
+                points.push([to.x, to.z]);
+                rides.push({ name, kind, to: to.name, points, seconds: track ? Math.abs(to.at - from.at) / RAIL_PACE : 5 });
+            };
+            const last = stops.length - 1;
+            stops.forEach((from, i) => {
+                if (kind === 'rack') for (let j = i + 1; j <= last; j++) ride(from, stops[j]);
+                else if (i === 0) ride(from, stops[last]);
+                if (i < last) ride(stops[last], from);
+            });
+        }
+        return rides;
     }
 
     // Near a platform or a funicular's door: offer a ride (E)

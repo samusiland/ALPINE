@@ -309,6 +309,75 @@ function pick<T>(list: T[], random: () => number): T {
     return list[Math.floor(random() * list.length) % list.length];
 }
 
+// ---------- Who wears what ----------
+// A handful of outfits, shared by many people: 8 for adults, then one for
+// each colour of kid. Somebody keeps the same clothes on the piste, in a
+// lift queue, sitting on the chair and skiing off at the top.
+
+export const ADULT_OUTFITS = 8;
+interface Outfit { look: Look; kid: boolean }
+export const OUTFITS: Outfit[] = (() => {
+    let seed = 12345;
+    // (small repeatable random numbers: the same outfits every time)
+    const random = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    const list: Outfit[] = [];
+    for (let i = 0; i < ADULT_OUTFITS; i++) {
+        list.push({ kid: false, look: {
+            jacket: JACKETS[i % JACKETS.length], pants: pick(PANTS, random),
+            helmet: pick(HELMETS, random), skis: pick(JACKETS, random), poles: true
+        } });
+    }
+    for (let i = 0; i < KID_JACKETS.length; i++) {
+        list.push({ kid: true, look: {
+            jacket: KID_JACKETS[i], pants: pick(PANTS, random), helmet: pick(KID_JACKETS, random),
+            skis: pick(KID_JACKETS, random), bib: BIBS[i % BIBS.length], poles: false
+        } });
+    }
+    return list;
+})();
+
+export interface Seat { x: number; y: number; z: number; heading: number }
+
+// Where a seated figure's own middle goes, so its bottom is on the seat
+// (0.86 m up in the figure)
+export function seatedY(seat: Seat, outfit: number): number {
+    return seat.y - 0.86 * (OUTFITS[outfit].kid ? KID_SCALE : 1);
+}
+
+// People in known outfits sitting in a chair or a cabin, as one shape
+export function buildSeated(seats: Seat[], outfits: number[], cabin: boolean): MeshBuilder {
+    const all = new MeshBuilder();
+    seats.forEach((seat, i) => {
+        const { look, kid } = OUTFITS[outfits[i]];
+        const scale = kid ? KID_SCALE : 1;
+        const figure = buildFigure({ ...look, poles: false, seated: cabin ? 'cabin' : 'chair' });
+        all.append(figure, new pc.Mat4().setTRS(new pc.Vec3(seat.x, seatedY(seat, outfits[i]), seat.z),
+            new pc.Quat().setFromEulerAngles(0, seat.heading, 0), new pc.Vec3(scale, scale, scale)));
+    });
+    return all;
+}
+
+// ---------- Appearing and disappearing ----------
+// People only come and go where you can't see it: far away, behind the
+// camera, or behind a hill.
+
+const FAR_AWAY = 200;             // m: further than this a person is a dot
+const CLOSE_BY = 25;              // m: nearer than this never, you may turn round
+export function outOfSight(ground: ResortGround, x: number, z: number, y = ground.baseHeight(x, z)): boolean {
+    const camera = cameraEntity.getPosition(), forward = cameraEntity.forward;
+    const dx = x - camera.x, dy = y + 1 - camera.y, dz = z - camera.z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d > FAR_AWAY) return true;
+    if (d < CLOSE_BY || Math.hypot(x - player.x, z - player.z) < CLOSE_BY) return false;
+    // (outside the picture, with some to spare)
+    if ((dx * forward.x + dy * forward.y + dz * forward.z) / d < 0.45) return true;
+    // (a hill in between)
+    for (let t = 0.1; t < 0.95; t += 0.1) {
+        if (ground.baseHeight(camera.x + dx * t, camera.z + dz * t) > camera.y + dy * t + 2.5) return true;
+    }
+    return false;
+}
+
 // ---------- One person ----------
 
 type Kind = 'adult' | 'instructor' | 'kid';
@@ -331,6 +400,33 @@ export class Person {
     private fallSide = 1;
 
     readonly kind: Kind;
+    outfit = -1;                      // which of OUTFITS (-1: something else)
+    private readonly instance: pc.MeshInstance;
+
+    // Another shape: sitting on a chair, or standing again
+    wear(mesh: pc.Mesh) {
+        if (this.instance.mesh !== mesh) this.instance.mesh = mesh;
+    }
+
+    // Standing still, turning slowly to face `heading`
+    stand(heading: number, dt: number) {
+        const turn = ((heading - this.heading) % 360 + 540) % 360 - 180;
+        this.heading += turn * (1 - Math.exp(-3 * dt));
+        this.pace = 0; this.turnRate = 0;
+        this.lean *= Math.exp(-LEAN_SMOOTHING * dt);
+    }
+
+    // Sitting on something that moves: exactly there, not on the snow
+    placeAt(x: number, y: number, z: number, heading: number) {
+        this.x = x; this.y = y; this.z = z;
+        this.heading = heading;
+        this.lean = 0; this.turnRate = 0; this.pace = 0; this.pitch = NaN;
+        this.root.setPosition(x, y, z);
+        this.root.setEulerAngles(0, heading, 0);
+        this.tilt.setLocalEulerAngles(0, 0, 0);
+        this.body.setLocalEulerAngles(0, 0, 0);
+        this.body.setLocalPosition(0, 0, 0);
+    }
 
     // Gone (the menu asked for fewer people). The figure's mesh is shared,
     // so it must stay (see the constructor of ResortSkiers)
@@ -340,8 +436,9 @@ export class Person {
 
     constructor(kind: Kind, mesh: pc.Mesh) {
         this.kind = kind;
+        this.instance = new pc.MeshInstance(mesh, vertexColorMaterial);
         this.body.addComponent('render', {
-            meshInstances: [new pc.MeshInstance(mesh, vertexColorMaterial)],
+            meshInstances: [this.instance],
             castShadows: true,
             receiveShadows: true
         });
@@ -429,8 +526,9 @@ export class Person {
     }
 
     // Put the model where the person is
-    place(ground: ResortGround, dt: number) {
-        this.y = ground.surfaceHeight(this.x, this.z);
+    // (`raised`: standing this far above the snow, on a station's floor)
+    place(ground: ResortGround, dt: number, raised = 0) {
+        this.y = ground.surfaceHeight(this.x, this.z) + raised;
         const rad = this.heading * Math.PI / 180;
         const fx = Math.sin(rad), fz = Math.cos(rad);
         // slope under the skis: rise per metre ahead → nose down/up
@@ -457,7 +555,7 @@ export class Person {
 
 // ---------- Somebody skiing a piste line ----------
 
-class Rider {
+export class Rider {
     line: Line | null = null;
     at = 0;                       // metres along the line
     speed = 10;                   // m/s along the line
@@ -560,7 +658,7 @@ function continuation(line: Line, lines: Line[]): { line: Line; at: number } | n
     return best;
 }
 
-interface Adult { person: Person; rider: Rider }
+interface Adult { person: Person; rider: Rider; finished: boolean }
 
 interface SkiClass {
     instructor: Person;
@@ -578,7 +676,6 @@ export class ResortSkiers {
     private readonly links: Line[] = [];        // ...and the short pieces between them
     private readonly adults: Adult[] = [];
     private readonly classes: SkiClass[] = [];
-    private seed = 12345;
     private started = false;      // false until the first update
     private lastX = 0;
     private lastZ = 0;
@@ -588,6 +685,7 @@ export class ResortSkiers {
     private readonly adultMeshes: pc.Mesh[] = [];
     private readonly kidMeshes: pc.Mesh[] = [];
     private readonly instructorMesh: pc.Mesh;
+    private slider = -1;
     private crowd = -1;               // the crowd (adults, classes) the people were made for
 
     constructor(ground: ResortGround) {
@@ -619,22 +717,9 @@ export class ResortSkiers {
         }
 
         const device = app.graphicsDevice;
-        const random = () => this.random();
-        // a handful of outfits, shared by many people
-        const adultMeshes = this.adultMeshes;
-        for (let i = 0; i < 8; i++) {
-            adultMeshes.push(buildFigure({
-                jacket: JACKETS[i % JACKETS.length], pants: pick(PANTS, random),
-                helmet: pick(HELMETS, random), skis: pick(JACKETS, random), poles: true
-            }).toMesh(device));
-        }
-        const kidMeshes = this.kidMeshes;
-        for (let i = 0; i < KID_JACKETS.length; i++) {
-            kidMeshes.push(buildFigure({
-                jacket: KID_JACKETS[i], pants: pick(PANTS, random), helmet: pick(KID_JACKETS, random),
-                skis: pick(KID_JACKETS, random), bib: BIBS[i % BIBS.length], poles: false
-            }).toMesh(device));
-        }
+        // (shared by many people: see OUTFITS)
+        const { adultMeshes, kidMeshes } = this;
+        for (const { look, kid } of OUTFITS) (kid ? kidMeshes : adultMeshes).push(buildFigure(look).toMesh(device));
         this.instructorMesh = buildFigure({
             jacket: INSTRUCTOR_JACKET, pants: [20, 20, 25], helmet: [20, 20, 22], skis: [230, 230, 230], poles: true
         }).toMesh(device);
@@ -650,13 +735,21 @@ export class ResortSkiers {
         const full = CROWDS[step];
         // (fewer early and late, and nobody at night: see liftHours.ts)
         const want = { adults: Math.round(full.adults * this.dayCrowd), classes: Math.round(full.classes * this.dayClasses) };
+        // (too many: they go one by one, while you aren't looking; all at
+        // once if you've just changed the menu's slider)
+        const now = this.slider !== step;
+        this.slider = step;
+        for (let i = this.adults.length - 1; i >= 0 && this.adults.length > want.adults; i--) {
+            const { person } = this.adults[i];
+            if (!now && person.root.enabled && !outOfSight(this.ground, person.x, person.z)) continue;
+            person.remove();
+            this.adults.splice(i, 1);
+        }
         const key = want.adults * 1000 + want.classes;
         if (key === this.crowd) return;
         this.crowd = key;
-        while (this.adults.length > want.adults) this.adults.pop()!.person.remove();
         while (this.adults.length < want.adults) {
-            const i = this.adults.length;
-            this.adults.push({ person: new Person('adult', this.adultMeshes[i % this.adultMeshes.length]), rider: new Rider() });
+            this.adults.push({ person: this.makeAdult(this.adults.length), rider: new Rider(), finished: false });
         }
         while (this.classes.length > want.classes) {
             const group = this.classes.pop()!;
@@ -681,7 +774,45 @@ export class ResortSkiers {
 
     // Someone waiting in a lift queue (liftQueues.ts)
     makeAdult(i: number): Person {
-        return new Person('adult', this.adultMeshes[i % this.adultMeshes.length]);
+        const person = new Person('adult', this.adultMeshes[i % this.adultMeshes.length]);
+        person.outfit = i % this.adultMeshes.length;
+        return person;
+    }
+
+    // Somebody in one of the OUTFITS, and that outfit's shape standing and
+    // sitting (a chairlift's riders: liftQueues.ts)
+    makePerson(outfit: number): Person {
+        if (!OUTFITS[outfit].kid) return this.makeAdult(outfit);
+        const person = this.makeKid(outfit - ADULT_OUTFITS);
+        person.outfit = outfit;
+        return person;
+    }
+
+    standing(outfit: number): pc.Mesh {
+        return OUTFITS[outfit].kid ? this.kidMeshes[outfit - ADULT_OUTFITS] : this.adultMeshes[outfit];
+    }
+
+    private readonly seatedMeshes: pc.Mesh[] = [];
+    seated(outfit: number): pc.Mesh {
+        if (!this.seatedMeshes[outfit]) {
+            const mesh = buildFigure({ ...OUTFITS[outfit].look, poles: false, seated: 'chair' }).toMesh(app.graphicsDevice);
+            mesh.incRefCount();
+            this.seatedMeshes[outfit] = mesh;
+        }
+        return this.seatedMeshes[outfit];
+    }
+
+    // Somebody has skied to the bottom of a piste: does a lift want them?
+    // Then they go there (liftQueues.ts), and somebody else comes in their
+    // place, on another piste
+    private toLift: ((person: Person) => Person | null) | null = null;
+    setLiftGoers(toLift: (person: Person) => Person | null) {
+        this.toLift = toLift;
+    }
+
+    // The pistes people ski, the short pieces between them too
+    get pisteLinks(): Line[] {
+        return this.links;
     }
 
     // A ski-school kid of your own (for the ski-school job)
@@ -692,12 +823,6 @@ export class ResortSkiers {
     // For tests
     get people(): Person[] {
         return [...this.adults.map(a => a.person), ...this.classes.flatMap(g => [g.instructor, ...g.kids])];
-    }
-
-    private random(): number {
-        // small repeatable random numbers (the same outfits every time)
-        this.seed = (this.seed * 16807) % 2147483647;
-        return (this.seed - 1) / 2147483646;
     }
 
     // Choose a spot on a piste some distance from the player
@@ -737,6 +862,7 @@ export class ResortSkiers {
             const d = Math.hypot(p.x - px, p.z - pz);
             if (d < closest || d > SPAWN_FAR) continue;
             if (this.closed?.(p.x, p.z)) continue;
+            if (this.started && !outOfSight(this.ground, p.x, p.z)) continue;
             rider.line = line;
             rider.at = at;
             rider.stopped = false;
@@ -754,13 +880,8 @@ export class ResortSkiers {
     // never pile up there
     private restedAtBottom(rider: Rider, person: Person): boolean {
         if (!rider.stopped) return false;
-        if (this.farFromPlayer(person.x, person.z, 150)) return true;
-        if (rider.stoppedFor < REST_TIME) return false;
-        const camera = cameraEntity.getPosition(), forward = cameraEntity.forward;
-        const dx = person.x - camera.x, dz = person.z - camera.z;
-        const d = Math.hypot(dx, dz) || 1;
-        const seen = (dx * forward.x + dz * forward.z) / (d * (Math.hypot(forward.x, forward.z) || 1)) > 0.45;
-        return !seen || d > 90;
+        if (this.farFromPlayer(person.x, person.z, 250)) return true;
+        return rider.stoppedFor >= REST_TIME && outOfSight(this.ground, person.x, person.z);
     }
 
     private farFromPlayer(x: number, z: number, distance: number): boolean {
@@ -780,7 +901,18 @@ export class ResortSkiers {
     }
 
     private updateAdult(adult: Adult, dt: number) {
-        const { person, rider } = adult;
+        const { rider } = adult;
+        // (at the bottom: into the lift's queue, if there is one here)
+        if (rider.stopped && rider.line && !adult.finished && adult.person.down <= 0 && adult.person.standing >= 1) {
+            adult.finished = true;
+            const other = this.toLift?.(adult.person);
+            if (other) {
+                adult.person = other;
+                other.root.enabled = false;
+                rider.line = null;
+            }
+        }
+        const { person } = adult;
         const needsPlace = !rider.line || (this.farFromPlayer(person.x, person.z, RECYCLE_DISTANCE) && person.down <= 0)
             || this.restedAtBottom(rider, person) || !!this.closed?.(person.x, person.z);
         if (needsPlace) {
@@ -791,6 +923,7 @@ export class ResortSkiers {
             const p = rider.step(0, this.links)!;
             person.snap(p.x, p.z, this.lineHeading(rider));
             person.down = 0; person.standing = 1;
+            adult.finished = false;
         }
 
         if (!person.updateDown(dt) && person.standing >= 1) {

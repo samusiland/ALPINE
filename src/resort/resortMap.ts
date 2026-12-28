@@ -34,7 +34,7 @@ export interface MapTaxi { x: number; z: number; heading: number; yours: boolean
 // names along them and, closer still, the shops, restaurants and hotels.
 // --------------------------------------------------
 
-const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e', sled: '#8a3fb0' };
+export const COLORS: Record<Difficulty, string> = { green: '#2aa84a', blue: '#2f6fe8', red: '#e0352a', black: '#151515', park: '#f28a1e', route: '#f2b21e', sled: '#8a3fb0' };
 const LEVEL_NAMES: Partial<Record<Difficulty, string>> = { green: 'BEGINNER', blue: 'EASY', red: 'INTERMEDIATE', black: 'DIFFICULT', route: 'SKI ROUTE (UNGROOMED)', park: 'SNOWPARK', sled: 'SLED RUN' };
 const LIFT_NAMES: Record<string, string> = {
     cable_car: 'Cable car', gondola: 'Gondola', mixed_lift: 'Gondola & chairs', chair_lift: 'Chairlift',
@@ -133,6 +133,7 @@ export class ResortMap {
                 </div>
                 <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A TRAP OR JUMP TO TRY IT<br>CLICK A HOUSE TO GO TO IT<br><b>RIGHT-CLICK TO PIN ANY SPOT</b><br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
             </div>
+            <div class="resort-map-way"></div>
             <div class="resort-map-tag"></div>
         `;
         document.querySelector('#hud')!.appendChild(this.overlay);
@@ -559,6 +560,7 @@ export class ResortMap {
             this.drawChallenges(1.2);
             this.drawGuide(1.3);
             this.drawJob(1.3);
+            this.drawWay(true);
             this.drawPin(true);
         });
     }
@@ -614,6 +616,7 @@ export class ResortMap {
         this.drawGuide();
         this.drawJump();
         this.drawJob();
+        this.drawWay();
         this.drawPin();
         this.drawPlayer();
         this.drawHover();
@@ -1154,8 +1157,47 @@ export class ResortMap {
         ctx.restore();
     }
 
-    // Your pin: on the big map with a dashed line to it from you; on the
-    // mini map a dot, on the rim while it's further off
+    // The way to your pin (directions.ts): along the pistes, dashed up the
+    // lifts, dotted where there's neither; flying, straight there. On the
+    // big map the steps are written down beside it too.
+    private wayShown = '';
+    private drawWay(mini = false) {
+        const pin = this.pin?.target;
+        const flying = player.inHeli || player.gliding || player.wingsuit;
+        const way = pin && !flying ? this.pin!.way() : null;
+        if (!mini) {
+            const html = way?.listHtml() ?? '';
+            if (html !== this.wayShown) {
+                this.wayShown = html;
+                const box = this.overlay.querySelector<HTMLDivElement>('.resort-map-way')!;
+                box.innerHTML = html;
+                box.classList.toggle('open', !!html);
+            }
+        }
+        if (!pin || (mini && !way)) return;
+        const ctx = this.ctx, size = mini ? 1.5 : 1;
+        const lines: { kind: string; points: Point[] }[] = way
+            ? way.lines().map(l => ({ kind: l.leg.kind, points: l.points }))
+            : [{ kind: 'off', points: [[player.x, player.z], [pin.x, pin.z]] }];
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // (all the white edges first, so they never cut across the line)
+        for (const pass of [0, 1]) {
+            for (const { kind, points } of lines) {
+                if (points.length < 2) continue;
+                this.pathLine(points);
+                ctx.setLineDash(kind === 'piste' ? [] : kind === 'off' ? [1, 9 * size] : [11 * size, 9 * size]);
+                ctx.lineWidth = (pass ? 5 : 9) * size;
+                ctx.strokeStyle = pass ? PIN_COLOUR : '#fff';
+                ctx.stroke();
+            }
+        }
+        ctx.restore();
+    }
+
+    // Your pin: on the big map a pin; on the mini map a dot, on the rim
+    // while it's further off
     private drawPin(mini = false) {
         const pin = this.pin?.target;
         if (!pin) return;
@@ -1174,20 +1216,7 @@ export class ResortMap {
             ctx.stroke();
             return;
         }
-        const [x, y] = this.toScreen(player.x, player.z);
         ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(sx, sy);
-        ctx.setLineDash([3, 9]);
-        ctx.lineCap = 'round';
-        ctx.lineWidth = 6;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.stroke();
-        ctx.lineWidth = 3.5;
-        ctx.strokeStyle = PIN_COLOUR;
-        ctx.stroke();
-        ctx.setLineDash([]);
         ctx.translate(sx, sy);
         ctx.beginPath();
         ctx.moveTo(0, 0);
