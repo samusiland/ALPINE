@@ -73,6 +73,7 @@ export const BUCKET_TOP = 0.36;     // ice fishing: sat on an upturned bucket (r
 const FISH_HIP_Y = BUCKET_TOP + 0.1;
 const FISH_HIP_Z = -0.06;           // (the seat a little behind the feet' line)
 const FISH_FOOT_Z = 0.3;            // the boots out in front, flat on the ice
+const DRILL_STEP = 0.52;            // drilling: this far towards the hole
 
 // ---------- HELPERS ----------
 
@@ -493,8 +494,8 @@ let pushCycle = 0;
 let poleplantTimer = 0;
 let poleplantSide = 1;
 let lastSteering = 0;
-let reelTurn = 0;           // ice fishing: where the hand is round the reel's turn (0..1)
-const ROD_ANGLE = -58;     // ...the rod held out, its tip this far in front of straight down
+let fishStand = 0;          // ice fishing: stood close over the drill (0..1)
+let fishSit = 0;            // ...sat on the bucket (0..1)
 
 // ---------- TAKING THE SKIS OFF / PUTTING THEM ON ----------
 // Off: crouch, hands to the heel bindings, step out, pick the skis up,
@@ -638,7 +639,11 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
     if (player.fishing) {
         poleplantTimer = 0;
         lastSteering = 0;
-        if (player.fishing === 'drill') return { ankle: 10, thighBack: 16, spine: 30, armForward: 52, armOut: 4, elbow: 46, poleAngle: 0 };
+        // (the drill sinks into the ice: you bend further down after it)
+        if (player.fishing === 'drill') {
+            const down = player.fishDrill;
+            return { ankle: 12 + 14 * down, thighBack: 20 + 38 * down, spine: 32 + 28 * down, armForward: 52, armOut: 4, elbow: 46, poleAngle: 0 };
+        }
         return { ankle: 12, thighBack: 92, spine: 26, armForward: 36, armOut: 8, elbow: 58, poleAngle: 0 };
     }
 
@@ -1094,10 +1099,18 @@ export function updateSkierModel(
     // On a sled: sitting on the seat, legs out in front, the heels on
     // the runners' fronts; steering, the inside heel drags in the snow
     sledSteer = approach(sledSteer, player.sledding ? steering : 0, 6, dt);
-    if (player.fishing === 'sit') {
-        hipY = FISH_HIP_Y - bodyDrop;
-        hipZ = FISH_HIP_Z;
-        legs.forEach((_, i) => { footZ[i] = FISH_FOOT_Z; footLift[i] = 0; });
+    // Ice fishing: drilling, stood close to the hole, one foot a little in
+    // front; then sitting down on the bucket
+    fishStand = approach(fishStand, player.fishing === 'drill' ? 1 : 0, 5, dt);
+    fishSit = approach(fishSit, player.fishing === 'sit' ? 1 : 0, player.fishing ? 4 : 12, dt);
+    if (fishStand > 0.01) {
+        hipZ += DRILL_STEP * fishStand;
+        legs.forEach((leg, i) => { footZ[i] += (DRILL_STEP + 0.09 * leg.side) * fishStand; });
+    }
+    if (fishSit > 0.01) {
+        hipY += (FISH_HIP_Y - bodyDrop - hipY) * fishSit;
+        hipZ += (FISH_HIP_Z - hipZ) * fishSit;
+        legs.forEach((_, i) => { footZ[i] += (FISH_FOOT_Z - footZ[i]) * fishSit; footLift[i] *= 1 - fishSit; });
     }
     if (player.sledding) {
         hipY = SLED_HIP_Y - bodyDrop;
@@ -1150,7 +1163,8 @@ export function updateSkierModel(
     upperTwist = approach(upperTwist, twistTarget, 4, dt);
 
     upperBody.setLocalPosition(0, hipY, hipZ);
-    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist + walkTwist, onSnow ? -lean * 0.55 : 0);
+    // (drilling: the right shoulder turned in behind the crank)
+    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist + walkTwist + 24 * fishStand, onSnow ? -lean * 0.55 : 0);
 
     // Gentle breathing movement when standing still
     idleTime += dt;
@@ -1171,7 +1185,6 @@ export function updateSkierModel(
 
     // ---------- ARMS AND POLES ----------
     grabAmount = approach(grabAmount, player.grabbing ? 1 : 0, 14, dt);
-    reelTurn = (reelTurn + dt * 2.2 * player.fishReel) % 1;
 
     for (const arm of arms) {
         let armForward = current.armForward;
@@ -1278,22 +1291,6 @@ export function updateSkierModel(
             poleAngle = 0;
         }
 
-        // Ice fishing: drilling, both hands on the auger's handle; sat on
-        // the bucket, the right hand holds the rod out over the hole and
-        // the left turns the reel (in little circles, reeling in)
-        if (player.fishing === 'drill') {
-            armForward = 54; armOut = 2 - arm.side * 4; armSpread = 0; elbow = 44; poleAngle = 0;
-        } else if (player.fishing === 'sit') {
-            armSpread = 0;
-            if (arm.side < 0) {
-                armForward = 34; armOut = 6; elbow = 50; poleAngle = ROD_ANGLE;
-            } else {
-                const turn = reelTurn * Math.PI * 2;
-                const k = Math.min(1, player.fishReel * 3 + 0.25);
-                armForward = 40 + 8 * Math.sin(turn) * k; armOut = -6; elbow = 70 + 12 * Math.cos(turn) * k; poleAngle = 0;
-            }
-        }
-
         // Towing the akja: a hand on each handle, down by the hips and
         // a little behind, elbows nearly straight
         if (player.akja && !player.airborne) {
@@ -1312,6 +1309,96 @@ export function updateSkierModel(
         const poleTilt = poleAngle - current.spine + armForward + elbow;
         arm.pole.setLocalEulerAngles(poleTilt, 0, -arm.side * armOut * 0.6);
     }
+
+    // Hands holding something: they go exactly where it is. (The right
+    // one first: the left may be on something the right one holds.)
+    for (const side of [-1, 1]) holdOn(arms.find(a => a.side === side)!, dt);
+}
+
+// ---------- HANDS ON THINGS ----------
+// A hand on a drill's handle or a reel's crank has to be exactly there,
+// however it turns: the shoulder and the elbow are worked out from where
+// the hand must be, instead of from the pose's angles.
+
+// Says where the thing is (called every frame, just before drawing):
+// `point` the middle of the fist, `along` the way the grip runs through
+// it (thumb end), `front` where the fingers point (filled in with the
+// forearm's own direction; change it for a grip that needs another)
+export type Grip = (point: pc.Vec3, along: pc.Vec3, front: pc.Vec3) => void;
+interface Hold {
+    grip: Grip | null;
+    elbow: pc.Vec3;              // which way the elbow points, seen from the body (+x left, y up, +z ahead)
+    amount: number;              // 0 = the pose's arm, 1 = holding on
+    swap: number;                // 0..1: moving over from the last thing it held
+    from: pc.Vec3;
+    point: pc.Vec3;
+}
+const newHold = (): Hold => ({ grip: null, elbow: new pc.Vec3(), amount: 0, swap: 1, from: new pc.Vec3(), point: new pc.Vec3() });
+const holds: Record<number, Hold> = { [-1]: newHold(), [1]: newHold() };
+
+// Take hold of something with a hand (side +1 = left), or let go (null)
+export function holdWith(side: number, grip: Grip | null, elbow: Vec3Tuple = [side, -1, -0.3]) {
+    const hold = holds[side];
+    if (grip && hold.grip) { hold.from.copy(hold.point); hold.swap = 0; }
+    hold.grip = grip;
+    if (grip) hold.elbow.set(...elbow);
+}
+
+const REACH_ARM = FOREARM_LENGTH + 0.04;        // from the elbow to the middle of the fist
+const holdTo = new pc.Vec3(), holdAcross = new pc.Vec3(), holdSide = new pc.Vec3();
+const holdAlong = new pc.Vec3(), holdFront = new pc.Vec3();
+const holdPosed = new pc.Quat(), holdTurn = new pc.Quat();
+const worldFrame = new pc.Mat4(), armFrame = new pc.Mat4();
+
+// (a turn whose own x, y, z axes point these ways)
+function frameOf(m: pc.Mat4, x: pc.Vec3, y: pc.Vec3, z: pc.Vec3) {
+    m.set([x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, 0, 0, 0, 1]);
+}
+const armA = new pc.Vec3(), armP = new pc.Vec3(), armC = new pc.Vec3();
+
+function holdOn(arm: (typeof arms)[number], dt: number) {
+    const hold = holds[arm.side];
+    hold.amount = Math.max(0, Math.min(1, hold.amount + (hold.grip ? 3.5 : -5) * dt));
+    if (!hold.grip) return;         // (let go: the pose's arm again)
+    hold.swap = Math.min(1, hold.swap + dt * 2);
+    hold.grip(hold.point, holdAlong, holdFront.set(0, 0, 0));
+    if (hold.swap < 1) hold.point.lerp(hold.from, hold.point, smoothStep(hold.swap));
+
+    // the triangle: shoulder, elbow, fist
+    holdTo.sub2(hold.point, arm.shoulder.getPosition());
+    const far = Math.max(0.08, Math.min(UPPER_ARM_LENGTH + REACH_ARM - 0.003, holdTo.length()));
+    holdTo.normalize();
+    const inside = (UPPER_ARM_LENGTH ** 2 + REACH_ARM ** 2 - far * far) / (2 * UPPER_ARM_LENGTH * REACH_ARM);
+    const bend = Math.PI - Math.acos(Math.max(-1, Math.min(1, inside)));
+    // that triangle as the arm's own joints see it (bent forward at the elbow)...
+    armA.set(0, -(UPPER_ARM_LENGTH + REACH_ARM * Math.cos(bend)), REACH_ARM * Math.sin(bend)).normalize();
+    armP.set(0, -armA.z, armA.y);            // (square to it, on the elbow's side)
+    if (armP.y * -UPPER_ARM_LENGTH < 0) armP.mulScalar(-1);
+    armC.cross(armA, armP);
+    frameOf(armFrame, armA, armP, armC);
+    // ...and as it must be in the world, the elbow out the way asked
+    skier.getWorldTransform().transformVector(hold.elbow, holdAcross);
+    holdAcross.sub(holdSide.copy(holdTo).mulScalar(holdAcross.dot(holdTo))).normalize();
+    holdSide.cross(holdTo, holdAcross);
+    frameOf(worldFrame, holdTo, holdAcross, holdSide);
+    worldFrame.mul(armFrame.transpose());
+    const k = smoothStep(hold.amount);
+    holdPosed.copy(arm.shoulder.getRotation());
+    holdTurn.setFromMat4(worldFrame);
+    arm.shoulder.setRotation(holdPosed.slerp(holdPosed, holdTurn, k));
+    holdPosed.copy(arm.elbow.getLocalRotation());
+    holdTurn.setFromEulerAngles(-bend * 180 / Math.PI, 0, 0);
+    arm.elbow.setLocalRotation(holdPosed.slerp(holdPosed, holdTurn, k));
+
+    // the fist closed round the grip
+    if (holdFront.lengthSq() < 0.01) holdFront.sub2(arm.pole.getPosition(), arm.elbow.getPosition());
+    holdAlong.normalize();
+    holdFront.sub(holdSide.copy(holdAlong).mulScalar(holdFront.dot(holdAlong))).normalize();
+    holdSide.cross(holdAlong, holdFront);
+    frameOf(worldFrame, holdSide, holdAlong, holdFront);
+    holdPosed.copy(arm.pole.getRotation());
+    holdTurn.setFromMat4(worldFrame);
+    arm.pole.setRotation(holdPosed.slerp(holdPosed, holdTurn, k));
 }
 
 // ---------- SKIS OFF (in a gondola or cable car cabin) ----------
@@ -1454,12 +1541,22 @@ export function eyePoint(out: pc.Vec3): pc.Vec3 {
 // on them keeps its place). Only the skis stay: their tips show at the
 // bottom of the view (a sled you're on stays too: it isn't part of you)
 let bodyHidden = false;
+const hidden: pc.MeshInstance[] = [];
 export function hideBody(hide: boolean) {
     if (hide === bodyHidden || !lowerBody) return;
     bodyHidden = hide;
+    if (!hide) {
+        for (const meshInstance of hidden) meshInstance.visible = true;
+        hidden.length = 0;
+        return;
+    }
     const parts = lowerBody.find(node => !!(node as pc.Entity).render && node.name !== 'Ski') as pc.Entity[];
     for (const node of skier.children) if (node.name === 'Jacket' || node.name === 'Pants' || node.name === 'Clothing Details') parts.push(node as pc.Entity);
-    for (const part of parts) for (const meshInstance of part.render!.meshInstances) meshInstance.visible = !hide;
+    for (const part of parts) for (const meshInstance of part.render!.meshInstances) {
+        if (!meshInstance.visible) continue;
+        meshInstance.visible = false;
+        hidden.push(meshInstance);
+    }
 }
 
 // The hip joint (the harness hangs on it)

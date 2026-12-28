@@ -13,6 +13,7 @@ import type { Race, ResortRaces } from './resortRaces.ts';
 import { formatChf, formatTime, placeName, career } from '../career';
 import { allProperties, ownsProperty, type Property } from '../properties';
 import type { ResortProperties } from './resortProperties.ts';
+import type { MapPin } from './mapPin.ts';
 
 
 // A taxi as the map shows it
@@ -27,7 +28,8 @@ export interface MapTaxi { x: number; z: number; heading: number; yours: boolean
 //   - every piste in its colour with its number, every lift, the peaks
 //   - you, as an arrow pointing where you ski
 // Drag to move it, scroll to zoom, click a piste to ski it from there
-// or a lift to go to its top station. Zoomed in on the village it turns
+// or a lift to go to its top station. Right-click anywhere (or click open
+// ground) to pin a spot: then the game shows you the way (mapPin.ts). Zoomed in on the village it turns
 // into a town plan: every street and house drawn sharp, the streets'
 // names along them and, closer still, the shops, restaurants and hotels.
 // --------------------------------------------------
@@ -39,6 +41,8 @@ const LIFT_NAMES: Record<string, string> = {
     drag_lift: 'Drag lift', t_bar: 'T-bar', j_bar: 'Drag lift', platter: 'Platter lift', rope_tow: 'Rope tow',
     magic_carpet: 'Magic carpet', railway: 'Railway', funicular: 'Funicular'
 };
+
+const PIN_COLOUR = '#e82c68';
 
 const MIN_SCALE = 0.04;     // screen pixels per metre: whole resort
 const MAX_SCALE = 8;        // close up (a street plan)
@@ -52,6 +56,7 @@ type Hover =
     | { kind: 'lift'; lift: Lift; x: number; z: number }
     | { kind: 'race'; race: Race; x: number; z: number }
     | { kind: 'jump'; x: number; z: number }
+    | { kind: 'pin'; x: number; z: number }
     | { kind: 'property'; property: Property; x: number; z: number }
     | { kind: 'challenge'; challenge: MapChallenge; x: number; z: number };
 
@@ -123,9 +128,10 @@ export class ResortMap {
                     <div><span class="legend-taxi"></span>TAXI</div>
                     <div><span class="legend-job"></span>YOUR JOB (J) · HELICOPTER (H)</div>
                     <div><span class="legend-guide"></span>MATTERHORN GUIDE</div>
+                    <div><span class="legend-pin"></span>YOUR PIN</div>
                     <div><span class="legend-you"></span>YOU ARE HERE</div>
                 </div>
-                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A TRAP OR JUMP TO TRY IT<br>CLICK A HOUSE TO GO TO IT<br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
+                <div class="piste-map-close">DRAG TO MOVE · SCROLL TO ZOOM<br>ZOOM IN FOR STREET NAMES<br>CLICK A PISTE TO SKI IT<br>CLICK A LIFT TO GO TO THE TOP<br>CLICK A FLAG TO GO TO A RACE<br>CLICK A TRAP OR JUMP TO TRY IT<br>CLICK A HOUSE TO GO TO IT<br><b>RIGHT-CLICK TO PIN ANY SPOT</b><br>M &nbsp;OR&nbsp; ESC &nbsp;TO CLOSE</div>
             </div>
             <div class="resort-map-tag"></div>
         `;
@@ -179,6 +185,44 @@ export class ResortMap {
         this.guidePoint = point;
     }
 
+    // Your pin: set on this map, shown in the world
+    private pin: MapPin | null = null;
+    setPin(pin: MapPin) {
+        this.pin = pin;
+    }
+
+    private dropPin(sx: number, sy: number) {
+        const [x, z] = this.toWorld(sx, sy);
+        const g = this.ground.resort.terrain;
+        if (x < g.minX + 50 || z < g.minZ + 50 || x > g.minX + (g.columns - 1) * g.spacing - 50 || z > g.minZ + (g.rows - 1) * g.spacing - 50) return;
+        this.pin?.set({ x, z, label: this.nameNear(x, z) });
+        this.hover = null;
+    }
+
+    // What a spot is called: the peak, lake, piste or lift station right there
+    private nameNear(x: number, z: number): string {
+        let name = '', best = 220;
+        for (const peak of this.ground.resort.peaks) {
+            const d = Math.hypot(peak.point[0] - x, peak.point[1] - z);
+            if (peak.name && d < best) { best = d; name = peak.name; }
+        }
+        best = Math.min(best, 110);
+        for (const lift of this.lifts) {
+            if (!lift.name) continue;
+            for (const [px, pz] of [lift.points[0], lift.points[lift.points.length - 1]]) {
+                const d = Math.hypot(px - x, pz - z);
+                if (d < best) { best = d; name = `${lift.name} lift`; }
+            }
+        }
+        best = Math.min(best, 60);
+        for (const shape of this.ground.shapes) {
+            if (shape.piste.area || !shape.info.name) continue;
+            const near = nearestOnLine(shape.points, x, z);
+            if (near && near.distance < best) { best = near.distance; name = shape.info.name; }
+        }
+        return name;
+    }
+
     isOpen(): boolean {
         return this.open;
     }
@@ -216,7 +260,14 @@ export class ResortMap {
         });
 
         const canvas = this.canvas;
+        // (right button, two fingers on a trackpad, or CTRL and click: a pin)
+        canvas.addEventListener('contextmenu', event => {
+            event.preventDefault();
+            this.dragging = false;
+            this.dropPin(event.clientX, event.clientY);
+        });
         canvas.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || event.ctrlKey) return;
             this.dragging = true;
             this.dragMoved = 0;
             this.lastPointer = [event.clientX, event.clientY];
@@ -234,10 +285,13 @@ export class ResortMap {
             canvas.style.cursor = this.dragging && this.dragMoved > 4 ? 'grabbing' : this.hover ? 'pointer' : 'grab';
         });
         canvas.addEventListener('pointerup', event => {
+            if (!this.dragging) return;
             this.dragging = false;
             if (this.dragMoved > 4) return;     // that was a drag, not a click
             const hit = this.findUnder(event.clientX, event.clientY);
-            if (hit) this.goTo(hit);
+            if (hit?.kind === 'pin') { this.pin?.set(null); this.hover = null; }
+            else if (hit) this.goTo(hit);
+            else this.dropPin(event.clientX, event.clientY);
         });
         canvas.addEventListener('wheel', event => {
             event.preventDefault();
@@ -267,6 +321,12 @@ export class ResortMap {
         const reach = HIT_PIXELS / this.scale;
         let best: Hover | null = null, bestDistance = reach;
 
+        // your pin (its head, above its tip) is on top of everything
+        const pin = this.pin?.target;
+        if (pin) {
+            const [px, py] = this.toScreen(pin.x, pin.z);
+            if (Math.hypot(px - sx, py - 16 - sy) < 13) return { kind: 'pin', x: pin.x, z: pin.z };
+        }
         // properties and race flags first: they sit on top
         for (const property of allProperties()) {
             const [px, py] = this.toScreen(property.x, property.z);
@@ -311,6 +371,7 @@ export class ResortMap {
     }
 
     private goTo(hit: Hover) {
+        if (hit.kind === 'pin') return;
         if (hit.kind === 'race') {
             this.races?.goToStart(hit.race);
             this.setOpen(false);
@@ -498,6 +559,7 @@ export class ResortMap {
             this.drawChallenges(1.2);
             this.drawGuide(1.3);
             this.drawJob(1.3);
+            this.drawPin(true);
         });
     }
 
@@ -552,6 +614,7 @@ export class ResortMap {
         this.drawGuide();
         this.drawJump();
         this.drawJob();
+        this.drawPin();
         this.drawPlayer();
         this.drawHover();
     }
@@ -1091,6 +1154,68 @@ export class ResortMap {
         ctx.restore();
     }
 
+    // Your pin: on the big map with a dashed line to it from you; on the
+    // mini map a dot, on the rim while it's further off
+    private drawPin(mini = false) {
+        const pin = this.pin?.target;
+        if (!pin) return;
+        const ctx = this.ctx;
+        let [sx, sy] = this.toScreen(pin.x, pin.z);
+        if (mini) {
+            const cx = this.canvas.width / 2, cy = this.canvas.height / 2;
+            const r = cx - 13, d = Math.hypot(sx - cx, sy - cy);
+            if (d > r) { sx = cx + (sx - cx) * r / d; sy = cy + (sy - cy) * r / d; }
+            ctx.beginPath();
+            ctx.arc(sx, sy, 10, 0, Math.PI * 2);
+            ctx.fillStyle = PIN_COLOUR;
+            ctx.fill();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#fff';
+            ctx.stroke();
+            return;
+        }
+        const [x, y] = this.toScreen(player.x, player.z);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(sx, sy);
+        ctx.setLineDash([3, 9]);
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.stroke();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = PIN_COLOUR;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.translate(sx, sy);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(-3, -6, -10, -10, -10, -18);
+        ctx.arc(0, -18, 10, Math.PI, 0);
+        ctx.bezierCurveTo(10, -10, 3, -6, 0, 0);
+        ctx.fillStyle = PIN_COLOUR;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -18, 3.8, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff';
+        ctx.fill();
+        ctx.font = 'bold 12px Arial, Helvetica, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 4;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(20, 20, 20, 0.85)';
+        ctx.fillStyle = '#fff';
+        const lines = [pin.label.toUpperCase(), this.pin!.describe()].filter(Boolean);
+        if (player.inHeli) lines.push('CLOSE THE MAP, THEN G: AUTOPILOT');
+        lines.forEach((line, i) => { ctx.strokeText(line, 0, 7 + i * 15); ctx.fillText(line, 0, 7 + i * 15); });
+        ctx.restore();
+    }
+
     private drawPeaks() {
         const ctx = this.ctx;
         ctx.font = 'bold 12px Arial, Helvetica, sans-serif';
@@ -1192,6 +1317,8 @@ export class ResortMap {
         if (hit.kind === 'piste') {
             const kind = LEVEL_NAMES[hit.shape.info.difficulty] ?? '';
             text = `<b>${hit.shape.info.name || 'Piste'}</b> <span>${kind}</span><br>CLICK TO SKI FROM HERE`;
+        } else if (hit.kind === 'pin') {
+            text = '<b>Your pin</b><br>CLICK TO TAKE IT AWAY';
         } else if (hit.kind === 'property') {
             const p = hit.property;
             const mine = ownsProperty(p.id);

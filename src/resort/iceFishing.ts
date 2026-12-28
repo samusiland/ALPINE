@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { player } from '../player';
-import { rodJoint, plantGear, BUCKET_TOP } from '../skier';
+import { rodJoint, plantGear, holdWith, BUCKET_TOP } from '../skier';
 import { looseGear } from '../yardSale';
 import { skiMaterial, poleMaterial } from '../materials';
 import { MeshBuilder } from '../meshBuilder';
@@ -14,29 +14,32 @@ import { LAKES } from './photoSpots.ts';
 import type { ResortGround } from './resortGround.ts';
 import { makeFish, type FishKind } from './fishModels.ts';
 import { loadFishLog, saveFishLog } from '../fishingLog';
+import { showCatchCard, hideCatchCard } from '../catchCard';
 
 // --------------------------------------------------
 // ICE FISHING
 // The lakes up here are frozen all winter, under half a metre of ice.
 // Stop out on one (on your skis or on foot, a few metres in from the
-// shore) and press E: you drill a hole with a hand auger, set a short
-// ice rod on its little stand over it and let the line down to the
-// bottom. Then you wait. The rod tip twitches when a fish noses the
+// shore) and press E: you drill a hole with a hand auger (one hand
+// pressing on its top, the other cranking it round), sit down on a
+// bucket with a short ice rod and let the line down to the bottom. Then you wait. The rod tip twitches when a fish noses the
 // bait; when it dips hard, that's the bite: E to strike, then W to reel
 // it up. When the fish runs, the line goes tight: ease off W and let it
 // take line, or the line snaps. E again packs up.
 //
 // The fish are the ones the Swiss fauna records (info fauna) have in
 // and around Zermatt's lakes: rainbow trout (stocked), brook trout,
-// brown trout and the little common minnow; each lake has its own mix
-// (no arctic char: none are recorded here). High-lake fish grow slowly
+// brown trout and the little common minnow; each lake has its own mix.
+// Now and then there's something rarer, of the kinds Swiss mountain
+// lakes are stocked with (arctic char, lake trout, tiger trout, golden
+// trout): real fish, but not on record for these very lakes. High-lake fish grow slowly
 // in the short summers, so they're small. As the Valais rules have it,
-// a trout under 24 cm goes back in the hole. Fish bite best in the low
+// a trout under 24 cm goes back in the hole (a char under 22). Fish bite best in the low
 // light of morning and evening. Lakes above 2,800 m have no fish at
 // all. Your biggest of each kind is kept (and the first of each kind
 // is worth some reputation; the career page's FISHING tab shows the log:
-// fishingLog.ts). The catch lies on the ice beside the hole
-// for a moment (resort/fishModels.ts).
+// fishingLog.ts). A card shows the catch (catchCard.ts) while it lies on
+// the ice beside the hole for a moment (resort/fishModels.ts).
 // --------------------------------------------------
 
 interface Fish {
@@ -52,26 +55,41 @@ const FISH: Record<FishKind, Fish> = {
     rainbow: { kind: 'rainbow', name: 'Rainbow trout', min: 20, max: 42, k: 1.1, legal: 24 },
     brook: { kind: 'brook', name: 'Brook trout', min: 15, max: 32, k: 1.0, legal: 24 },
     brown: { kind: 'brown', name: 'Brown trout', min: 18, max: 40, k: 1.05, legal: 24 },
-    minnow: { kind: 'minnow', name: 'Minnow', min: 5, max: 10, k: 0.85, legal: 0 }
+    minnow: { kind: 'minnow', name: 'Minnow', min: 5, max: 10, k: 0.85, legal: 0 },
+    char: { kind: 'char', name: 'Arctic char', min: 16, max: 38, k: 0.95, legal: 22 },
+    lake: { kind: 'lake', name: 'Lake trout', min: 32, max: 78, k: 1.0, legal: 0 },
+    tiger: { kind: 'tiger', name: 'Tiger trout', min: 22, max: 44, k: 1.05, legal: 24 },
+    golden: { kind: 'golden', name: 'Golden trout', min: 24, max: 46, k: 1.1, legal: 24 }
 };
 
-// What lives in which lake (info fauna's records in and around each);
-// the other lakes: a bit of everything
+// What lives in which lake (info fauna's records in and around each),
+// and a small chance of the rare ones; the other lakes: a bit of everything
 const IN_LAKE: Record<string, Partial<Record<FishKind, number>>> = {
-    riffelsee: { brook: 3, rainbow: 3, brown: 1, minnow: 2 },
-    stellisee: { rainbow: 3, minnow: 3 },
-    leisee: { rainbow: 3, minnow: 3 },
-    other: { minnow: 3, rainbow: 2, brook: 2, brown: 1 }
+    riffelsee: { brook: 3, rainbow: 3, brown: 1.5, minnow: 2, char: 1, lake: 0.6, tiger: 0.4 },
+    stellisee: { rainbow: 3, minnow: 2.5, char: 1.2, golden: 0.4 },
+    leisee: { rainbow: 3, minnow: 2.5, char: 1.2, golden: 0.4 },
+    other: { minnow: 2.5, rainbow: 2, brook: 2, brown: 1.5, char: 1, lake: 0.6, tiger: 0.4 }
 };
 const NO_FISH_ABOVE = 2800;      // metres: lakes higher than this have none
 
 const IN_FROM_SHORE = 3;         // metres in from the shore, at least (the ice is thin at the edge)
-const DRILL_TIME = 4;            // seconds to drill through
+const DRILL_TIME = 5;            // seconds to drill through
+const LIFT_TIME = 0.9;           // ...and to pull the drill out of the hole
+const CRANK_RATE = 330;          // degrees a second the drill is cranked round
+const DRILL_SINK = 0.42;         // how far it goes down (m)
 const BITE_WINDOW = 1.6;         // seconds to strike when it bites
 const REEL_SPEED = 1.3;          // metres of line a second, reeling in
 const HOLE_AHEAD = 0.95;         // the hole, this far in front of you (the rod's tip over it, sat on the bucket)
 const ROD_BELOW = 0.6;           // the rod: from the hand to the tip
 const ROD_ABOVE = 0.1;           // ...and the butt of the handle behind the hand
+const BLANK_FROM = 0.2;          // ...the thin, bending part starts this far from the hand
+const BLANK_PIECES = 5;
+const REEL_AT = 0.125;           // ...the reel, this far from the hand, hanging under the rod
+const CRANK_ARM = 0.045;         // the reel's crank: its length
+const REEL_TURNS = 1.7;          // ...turns a second, reeling in
+// The drill's two grips, metres above its tip: the knob on top (left
+// hand) and the crank's handle (right hand), out to the side
+const KNOB_Y = 1.2, CRANK_Y = 1.0, CRANK_OUT = 0.115;
 const BUCKET_Z = -HOLE_AHEAD - 0.06;     // the bucket under you (skier.ts: FISH_HIP_Z)
 
 type Stage = 'off' | 'drill' | 'wait' | 'bite' | 'fight';
@@ -129,6 +147,12 @@ export class IceFishing {
     private readonly root = new pc.Entity('Ice fishing');
     private readonly auger = new pc.Entity('Ice auger');
     private readonly rod = new pc.Entity('Ice rod');          // (held in the right hand: skier.ts rodJoint)
+    private readonly blank: pc.Entity[] = [];                 // its pieces, each on the end of the last (it bends)
+    private readonly crank = new pc.Entity('Reel crank');
+    private crankAngle = 0;                                    // (degrees)
+    private bend = 0;                                          // the rod's bend (degrees, tip against butt)
+    private raise = 0;                                         // 0 = waiting, 1 = the rod lifted, a fish on
+    private drillTurn = 0;
     private readonly lineHolder = new pc.Entity('Fishing line');
     private readonly lineEntity: pc.Entity;
     private readonly hole: pc.Entity;
@@ -164,21 +188,40 @@ export class IceFishing {
         this.shavings.addComponent('render', { meshInstances: [new pc.MeshInstance(buildShavings().toMesh(app.graphicsDevice), shavingsMat)], castShadows: false, receiveShadows: true });
         this.root.addChild(this.shavings);
 
-        // the hand auger (only while drilling): a steel shaft and spiral
-        // blade, a T handle (leant back a little towards you, as you lean on it)
-        piece(this.auger, 'cylinder', steel, [0, 0.55, 0], [0.035, 1.1, 0.035], true);
-        piece(this.auger, 'cylinder', steel, [0, 1.1, 0], [0.025, 0.5, 0.025], true).setLocalEulerAngles(0, 0, 90);
-        piece(this.auger, 'cylinder', red, [0, 0.1, 0], [0.13, 0.2, 0.13]);
+        // the hand auger: a spiral blade, a steel shaft, the crank near the
+        // top with its grip out to the side, and a knob on top to lean on
+        this.auger.addComponent('render', { meshInstances: [
+            new pc.MeshInstance(buildAuger().toMesh(app.graphicsDevice), painted(0.75)),
+        ], castShadows: true });
         this.root.addChild(this.auger);
 
-        // the ice rod, short and stiff: a cork handle in the hand, the reel
-        // under it, the blank out to a red tip (down the hand joint's -y)
-        piece(this.rod, 'cylinder', cork, [0, (ROD_ABOVE - 0.08) / 2, 0], [0.026, ROD_ABOVE + 0.08, 0.026], true);
-        piece(this.rod, 'cylinder', black, [0, -0.08 - (ROD_BELOW - 0.08) / 2, 0], [0.009, ROD_BELOW - 0.08, 0.009], true);
-        piece(this.rod, 'cylinder', red, [0, -ROD_BELOW + 0.012, 0], [0.011, 0.024, 0.011]);
-        const reel = piece(this.rod, 'cylinder', steel, [0, -0.11, 0.045], [0.05, 0.022, 0.05], true);
-        reel.setLocalEulerAngles(0, 0, 90);
-        piece(this.rod, 'cylinder', black, [0, -0.11, 0.02], [0.008, 0.04, 0.008]).setLocalEulerAngles(90, 0, 0);
+        // the ice rod, short: a cork handle in the hand, the reel under it,
+        // the thin blank out to a red tip (down the hand joint's -y; its +z
+        // is the rod's upper side)
+        piece(this.rod, 'cylinder', cork, [0, (ROD_ABOVE - 0.2) / 2, 0], [0.028, ROD_ABOVE + 0.2, 0.028], true);
+        let parent = this.rod;
+        const length = (ROD_BELOW - BLANK_FROM) / BLANK_PIECES;
+        for (let i = 0; i < BLANK_PIECES; i++) {
+            const joint = new pc.Entity('Rod piece');
+            joint.setLocalPosition(0, i ? -length : -BLANK_FROM, 0);
+            parent.addChild(joint);
+            const thick = 0.0095 - 0.0012 * i;
+            piece(joint, 'cylinder', black, [0, -length / 2, 0], [thick, length + 0.002, thick], true);
+            if (i === BLANK_PIECES - 1) piece(joint, 'cylinder', red, [0, -length + 0.014, 0], [0.009, 0.028, 0.009]);
+            this.blank.push(joint);
+            parent = joint;
+        }
+        // the reel: its foot, body and spool of line, and the crank on the left
+        piece(this.rod, 'cylinder', black, [0, -REEL_AT, -0.03], [0.012, 0.045, 0.012]).setLocalEulerAngles(90, 0, 0);
+        piece(this.rod, 'sphere', black, [0, -REEL_AT + 0.008, -0.058], [0.036, 0.046, 0.036], true);
+        piece(this.rod, 'cylinder', steel, [0, -REEL_AT - 0.034, -0.058], [0.046, 0.012, 0.046], true);
+        piece(this.rod, 'cylinder', lineMat, [0, -REEL_AT - 0.046, -0.058], [0.036, 0.016, 0.036]);
+        piece(this.rod, 'cylinder', steel, [0, -REEL_AT - 0.057, -0.058], [0.044, 0.008, 0.044]);
+        this.crank.setLocalPosition(0.02, -REEL_AT + 0.008, -0.058);
+        this.rod.addChild(this.crank);
+        piece(this.crank, 'cylinder', steel, [0.012, 0, 0], [0.009, 0.026, 0.009]).setLocalEulerAngles(0, 0, 90);
+        piece(this.crank, 'box', steel, [0.026, 0, CRANK_ARM / 2], [0.005, 0.01, CRANK_ARM + 0.01]);
+        piece(this.crank, 'cylinder', black, [0.055, 0, CRANK_ARM], [0.018, 0.06, 0.018]).setLocalEulerAngles(0, 0, 90);
         this.rod.enabled = false;
         // the line, from the rod's tip down into the hole
         this.root.addChild(this.lineHolder);
@@ -205,6 +248,7 @@ export class IceFishing {
 
         this.root.enabled = false;
         app.root.addChild(this.root);
+        app.on('prerender', () => this.placeLine());
     }
 
     private setHint(text: string) {
@@ -267,16 +311,23 @@ export class IceFishing {
         switch (this.stage) {
             case 'drill': {
                 const done = Math.min(1, this.time / DRILL_TIME);
-                this.auger.enabled = true;
-                this.auger.setLocalPosition(0, 0.15 - done * 0.15, 0);
-                // (leant back towards you; turning as you crank the handle round)
-                this.auger.setLocalEulerAngles(-22, this.time * 300, 0);
-                this.hole.setLocalScale(0.18 * done, 0.01, 0.18 * done);
+                const out = Math.max(0, this.time - DRILL_TIME) / LIFT_TIME;
+                const down = done * (1 - 0.8 * Math.min(1, out));
+                player.fishDrill = down;
+                // (cranked round clockwise, as a drill cuts; a little unevenly,
+                // each time the arm pushes round; then pulled up out of the hole)
+                if (done < 1) this.drillTurn -= CRANK_RATE * (1 + 0.18 * Math.sin(this.drillTurn * Math.PI / 180)) * dt;
+                this.auger.setLocalPosition(0, 0.02 - DRILL_SINK * down, 0);
+                this.auger.setLocalEulerAngles(0, this.drillTurn, 0);
+                const hole = 0.18 * Math.min(1, done * 5);
+                this.hole.setLocalScale(hole, 0.01, hole);
                 const pile = Math.min(1, done * 1.3);
                 this.shavings.setLocalScale(0.35 + 0.65 * pile, Math.max(0.01, pile), 0.35 + 0.65 * pile);
                 this.setHint(`DRILLING THROUGH THE ICE · ${Math.round(this.ice * 100 * done)} CM`);
-                if (done >= 1) {
-                    this.auger.enabled = false;
+                if (out >= 1) {
+                    // (stuck in the snow beside you, by the bucket)
+                    this.auger.setLocalPosition(-0.72, -0.1, BUCKET_Z + 0.1);
+                    this.auger.setLocalEulerAngles(5, 40, 7);
                     this.showRod(true);
                     showTrick(`THROUGH! ICE ${Math.round(this.ice * 100)} CM · LINE DOWN ${Math.round(this.depth)} M`, 2.5);
                     this.bait();
@@ -284,7 +335,7 @@ export class IceFishing {
                 break;
             }
             case 'wait': {
-                this.setHint(`${this.lakeName.toUpperCase()} · LINE DOWN ${Math.round(this.depth)} M · WAITING FOR A BITE · E TO PACK UP`);
+                this.setHint(`${this.lakeName.toUpperCase()} · ${Math.round(this.depth)} M DOWN · WAIT FOR A BITE · E TO PACK UP`);
                 if (this.time > this.nextTwitch) {
                     this.twitch = 0.25 + Math.random() * 0.35;
                     this.nextTwitch = this.time + 2 + Math.random() * 6;
@@ -333,7 +384,18 @@ export class IceFishing {
         // (skis and poles off and stuck in the snow; stood over the auger)
         plantGear(true);
         player.fishing = 'drill';
-        player.fishReel = 0;
+        player.fishDrill = 0;
+        this.drillTurn = 0;
+        // left hand on the knob, leaning on it; the right one cranks
+        const auger = this.auger;
+        holdWith(1, (point, along) => {
+            auger.getWorldTransform().transformPoint(point.set(0, KNOB_Y, 0), point);
+            along.set(0, 1, 0);
+        }, [1, 0.25, -0.2]);
+        holdWith(-1, (point, along) => {
+            auger.getWorldTransform().transformPoint(point.set(CRANK_OUT, CRANK_Y, 0), point);
+            along.set(0, 1, 0);
+        }, [-1, -0.35, -0.3]);
         this.stage = 'drill';
         this.time = 0;
         player.speed = 0;
@@ -348,7 +410,10 @@ export class IceFishing {
         this.setHint('');
         plantGear(false);
         player.fishing = '';
-        player.fishReel = 0;
+        player.fishDrill = 0;
+        holdWith(1, null);
+        holdWith(-1, null);
+        hideCatchCard();
     }
 
     // The rod in your hand (and you sat on the bucket), or put away
@@ -360,7 +425,26 @@ export class IceFishing {
         }
         this.rod.enabled = on;
         this.lineHolder.enabled = on;
-        if (on) player.fishing = 'sit';
+        if (!on) return;
+        player.fishing = 'sit';
+        this.raise = this.bend = 0;
+        // the right hand holds the rod, its tip over the hole (lifted when a
+        // fish is on)...
+        const root = this.root, tip = new pc.Vec3(), up = new pc.Vec3();
+        holdWith(-1, (point, along, front) => {
+            const m = root.getWorldTransform();
+            m.transformPoint(point.set(-0.15, 0.62 + 0.07 * this.raise, -0.5 - 0.03 * this.raise), point);
+            m.transformPoint(tip.set(0, 0.34 + 0.24 * this.raise, 0), tip);
+            along.sub2(point, tip);
+            front.copy(up.set(0, 1, 0));           // (the reel hanging underneath)
+        }, [-1, -0.9, -0.5]);
+        // ...and the left one the reel's crank, round and round with it
+        holdWith(1, (point, along, front) => {
+            const m = this.crank.getWorldTransform();
+            m.transformPoint(point.set(0.062, 0, CRANK_ARM), point);
+            m.transformVector(along.set(1, 0, 0), along);
+            front.set(0, 0, 0);
+        }, [1, -0.8, -0.3]);
     }
 
     // A fresh bait down: how long till a bite (fish bite best at dawn and dusk)
@@ -422,24 +506,25 @@ export class IceFishing {
         }
         if (this.line <= 0) { this.landed(fish); return; }
         const pull = this.running ? (reeling ? ' · IT\'S RUNNING! DON\'T HOLD W' : ' · IT\'S RUNNING') : '';
-        this.setHint(`FISH ON · HOLD W TO REEL · ${this.line.toFixed(1)} M TO GO · LINE TENSION ${Math.round(this.tension * 100)}%${pull}`);
+        this.setHint(`FISH ON · HOLD W TO REEL · ${this.line.toFixed(1)} M · TENSION ${Math.round(this.tension * 100)}%${pull}`);
     }
 
     private landed(fish: { kind: Fish; length: number; grams: number }) {
         const name = fish.kind.name;
         const cm = Math.round(fish.length);
-        const weight = fish.grams < 1000 ? `${Math.round(fish.grams)} G` : `${(fish.grams / 1000).toFixed(2)} KG`;
+        const weight = fish.grams < 1000 ? `${Math.round(fish.grams)} G` : `${(fish.grams / 1000).toFixed(1)} KG`;
         const best = this.log.best[name];
         this.log.caught++;
-        let note = '';
-        if (best === undefined) note = ' · YOUR FIRST';
-        else if (cm > best) note = ` · NEW BEST (WAS ${best} CM)`;
         if (best === undefined || cm > best) this.log.best[name] = cm;
         this.log.count = { ...this.log.count, [name]: (this.log.count?.[name] ?? 0) + 1 };
         saveFishLog(this.log);
         const undersize = fish.length < fish.kind.legal;
-        const keep = undersize ? ` · UNDER ${fish.kind.legal} CM: BACK IN THE HOLE` : fish.kind.kind === 'minnow' ? ' · BACK IT GOES' : '';
-        showTrick(`${name.toUpperCase()} · ${cm} CM · ${weight}${note}${keep}`, 4.5);
+        showCatchCard({
+            kind: fish.kind.kind, cm, weight,
+            badge: best === undefined ? 'YOUR FIRST' : cm > best ? 'NEW BEST' : '',
+            record: best === undefined ? '' : cm > best ? `WAS ${best} CM` : `YOUR BEST ${best} CM`,
+            back: undersize ? `UNDER ${fish.kind.legal} CM · BACK IN THE HOLE` : fish.kind.kind === 'minnow' ? 'TOO SMALL TO KEEP · BACK IT GOES' : ''
+        });
         if (best === undefined) earn(0, 25, `FIRST ${name.toUpperCase()}`);
         this.showCatch(fish.kind.kind, fish.length / 100, undersize || fish.kind.kind === 'minnow' ? 3 : 7);
         this.fish = null;
@@ -474,24 +559,65 @@ export class IceFishing {
 
     // The rod in your hand: its tip nods when a fish noses the bait, dips
     // on a bite and bends down with the line's pull; the line runs from
-    // the tip down into the hole. Reeling, your left hand turns the reel
+    // the tip down into the hole. Reeling, your left hand turns the crank
     private placeRod(dt: number) {
         if (!this.rod.enabled) return;
         this.twitch = Math.max(0, this.twitch - dt * (this.stage === 'wait' ? 2.5 : 0.5));
-        const nod = this.stage === 'wait' ? Math.sin(this.time * 18) * this.twitch * 4
-            : this.twitch * (9 + 3 * Math.sin(this.time * 25));
-        // (a tip pulled down: the rod turned down about the hand)
-        this.rod.setLocalEulerAngles(-nod, 0, 0);
-        this.rod.getWorldTransform().transformPoint(new pc.Vec3(0, -ROD_BELOW, 0), this.tip);
+        const pull = this.stage === 'wait' ? Math.max(0, Math.sin(this.time * 18)) * this.twitch * 16
+            : this.twitch * (34 + 7 * Math.sin(this.time * 25));
+        this.bend += (pull - this.bend) * Math.min(1, 22 * dt);
+        // (softer towards the tip)
+        this.blank.forEach((joint, i) => joint.setLocalEulerAngles(this.bend * 2 * (i + 1) / (BLANK_PIECES * (BLANK_PIECES + 1)), 0, 0));
+        this.raise += ((this.stage === 'fight' ? 1 : 0) - this.raise) * Math.min(1, 7 * dt);
+        this.reel = approach(this.reel, this.stage === 'fight' && this.reeling ? 1 : 0, dt * 6);
+        this.crankAngle = (this.crankAngle + 360 * REEL_TURNS * this.reel * dt) % 360;
+        this.crank.setLocalEulerAngles(this.crankAngle, 0, 0);
         this.root.getWorldTransform().transformPoint(new pc.Vec3(0, 0.01, 0), this.holePoint);
+    }
+
+    // (after the skier is posed, so it hangs from where the tip is now)
+    private placeLine() {
+        if (!this.rod.enabled) return;
+        const end = this.blank[BLANK_PIECES - 1];
+        end.getWorldTransform().transformPoint(this.tip.set(0, -(ROD_BELOW - BLANK_FROM) / BLANK_PIECES, 0), this.tip);
         this.lineHolder.setPosition(this.tip);
         this.lineHolder.lookAt(this.holePoint);
         const length = Math.max(0.01, this.tip.distance(this.holePoint));
         this.lineEntity.setLocalPosition(0, 0, -length / 2);
         this.lineEntity.setLocalScale(0.0025, length, 0.0025);
-        this.reel = approach(this.reel, this.stage === 'fight' && this.reeling ? 1 : 0, dt * 6);
-        player.fishReel = this.reel;
     }
+}
+
+function painted(gloss: number): pc.StandardMaterial {
+    const m = new pc.StandardMaterial();
+    m.diffuseVertexColor = true;
+    m.specular.set(0.3, 0.3, 0.3);
+    m.gloss = gloss;
+    m.update();
+    return m;
+}
+
+// The hand auger, standing on its tip at 0: the blade winds round the
+// shaft so that turning it clockwise cuts down
+function buildAuger(): MeshBuilder {
+    const m = new MeshBuilder();
+    const STEEL: [number, number, number] = [150, 154, 160], BLADE: [number, number, number] = [178, 34, 26], GRIP: [number, number, number] = [24, 24, 26];
+    const TURNS = 4.5, TOP = 0.58, ROWS = 90;
+    m.addBeam([0, 0, 0], [0, CRANK_Y - 0.09, 0], 0.013, STEEL, 12);
+    for (const face of [1, -1] as const) {
+        m.addSurface(ROWS, 3, (r, c) => {
+            const t = r / ROWS, a = t * TURNS * Math.PI * 2;
+            const radius = 0.012 + (0.076 * Math.min(1, t * 12 + 0.4)) * c / 3;
+            return [Math.cos(a) * radius, t * TOP + 0.01 + face * 0.0015, -Math.sin(a) * radius];
+        }, { facing: [0, face, 0], color: () => BLADE });
+    }
+    // the crank: out, up through the grip, back in, up to the knob
+    m.addTube([[0, CRANK_Y - 0.1, 0], [0, CRANK_Y - 0.075, 0], [CRANK_OUT * 0.5, CRANK_Y - 0.075, 0], [CRANK_OUT, CRANK_Y - 0.07, 0], [CRANK_OUT, CRANK_Y, 0],
+        [CRANK_OUT, CRANK_Y + 0.07, 0], [CRANK_OUT * 0.5, CRANK_Y + 0.075, 0], [0, CRANK_Y + 0.08, 0], [0, KNOB_Y, 0]], 0.011, 10, STEEL);
+    m.addBeam([CRANK_OUT, CRANK_Y - 0.055, 0], [CRANK_OUT, CRANK_Y + 0.055, 0], 0.018, GRIP, 14);
+    m.addBeam([0, KNOB_Y - 0.05, 0], [0, KNOB_Y + 0.04, 0], 0.018, GRIP, 14);
+    m.addEllipsoid([0, KNOB_Y + 0.055, 0], [0.034, 0.02, 0.034], { color: GRIP });
+    return m;
 }
 
 function approach(value: number, target: number, step: number): number {

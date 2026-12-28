@@ -30,7 +30,7 @@ const KEYS: Record<string, { group: Group; what: string }> = {
     X: { group: 'game', what: 'Quit a race · done' },
     R: { group: 'game', what: 'Restart the run' },
     C: { group: 'game', what: 'Helmet cam' },
-    M: { group: 'game', what: 'Piste map' },
+    M: { group: 'game', what: 'Piste map · right-click there: pin a spot' },
     J: { group: 'game', what: 'Jobs' },
     P: { group: 'game', what: 'Photo mode' },
     L: { group: 'game', what: 'Replay (the last 40 seconds)' },

@@ -14,10 +14,10 @@ import { cameraEntity } from '../engine';
 import { findTreeCollision } from '../world/obstacles';
 import { noSnowAt } from '../world/ground';
 import { app } from '../engine';
-import { MeshBuilder } from '../meshBuilder';
 import { toLocal } from './geo.ts';
 import { createHelicopter, createHelipad, repaintHelicopter, spinRotors, ROTOR_RADIUS, ROTOR_HEIGHT, type Helicopter } from './helicopter.ts';
 import { HeliRescue } from './heliRescue.ts';
+import { createPinModel } from './mapPin.ts';
 import type { Person } from './resortSkiers.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
@@ -59,6 +59,11 @@ const AT_DROP = 150;                // metres from the pin: landed at the drop
 const PIN_HEIGHT = 45;              // metres the pin floats above the drop
 const PILOT_SLIDE = 6;              // m/s² sideways (Q E)
 const HOVER_HOLD = 2.5;             // on a rescue: how quickly it comes to a hover with nothing pressed (per second)
+
+// Your pin on the piste map
+const AT_PIN = 250;                 // metres: already there (G flies you home)
+const PIN_LANDING = 220;            // how far from it a landing spot may be
+const PIN_HOVER = 45;               // nowhere to land: it hovers this high above it
 
 type Phase = 'parked' | 'starting' | 'toPickup' | 'waiting' | 'piloting' | 'flying' | 'dropping' | 'returning';
 
@@ -112,6 +117,11 @@ export class ResortHeli {
     private rental = false;
     private rentTime = 0;           // seconds in the air
     private broke = false;          // out of money: flying back
+    // your pin on the piste map (mapPin.ts): the autopilot flies you there
+    private mapPin: () => { x: number; z: number } | null = () => null;
+    private pinned: { x: number; z: number } | null = null;     // the one it's flying to
+    private homePin: string | null = null;                      // flying home: the pin there was then
+    private pinHover = false;       // (nowhere level there: it hovers above it)
     // a rescue flight with the winch (heliRescue.ts)
     readonly rescue: HeliRescue;
     private rescueCall = false;
@@ -247,6 +257,11 @@ export class ResortHeli {
         return '';
     }
 
+    // Your pin on the piste map
+    setMapPin(pin: () => { x: number; z: number } | null) {
+        this.mapPin = pin;
+    }
+
     // Where the rescue helicopter brings you (beside the heliport, on foot)
     rescueSpot(): { x: number; z: number; heading: number } {
         const h = this.pad.heading * Math.PI / 180;
@@ -257,7 +272,7 @@ export class ResortHeli {
     mapTarget(): { x: number; z: number } | null {
         if (this.rescue.active) return this.rescue.target(this.pad);
         if (this.phase === 'starting' || this.phase === 'toPickup' || this.phase === 'waiting') return this.pickup;
-        if (this.phase === 'flying' && this.drop) return this.drop;
+        if (this.phase === 'flying' && this.drop && !this.pinned) return this.drop;
         return null;
     }
 
@@ -345,6 +360,8 @@ export class ResortHeli {
                     this.flight = null;
                     this.velocity.set(Math.sin(this.heading * Math.PI / 180), 0, Math.cos(this.heading * Math.PI / 180)).mulScalar(this.lastSpeed);
                     this.phase = 'piloting';
+                    this.pinned = null;
+                    this.homePin = null;
                     if (this.rescue.active) {
                         setRideControls('rescue');
                     } else if (this.rental) {
@@ -354,6 +371,15 @@ export class ResortHeli {
                         setRideControls('pilot', `FLYING TO ${this.drop!.name}`);
                     }
                     break;
+                }
+                // (the pin moved on the map: there instead; taken away: you fly)
+                const pin = this.mapPin();
+                if (!this.pinned && this.homePin !== null && pin && `${pin.x},${pin.z}` !== this.homePin && !this.broke) {
+                    this.toPin(pin);            // (a new pin on the way home: there instead)
+                    setRideControls('heli', 'TO YOUR PIN');
+                } else if (this.pinned && (!pin || pin.x !== this.pinned.x || pin.z !== this.pinned.z)) {
+                    if (pin) this.toPin(pin);
+                    else { this.handOver(); break; }
                 }
                 const f = this.flight!;
                 if (skip && f.distance < f.along[f.along.length - 1] - 120) {
@@ -369,6 +395,7 @@ export class ResortHeli {
                 const left = f.along[f.along.length - 1] - f.distance;
                 if (this.spin < 0.98) this.setHint('THE ROTOR IS SPINNING UP · HOLD ON');
                 else if (this.rescue.active) this.setHint(`AUTOPILOT TO ${this.rescue.phase === 'toBase' ? 'THE HELIPORT' : 'THE PATIENT'} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · G TO FLY IT YOURSELF`);
+                else if (this.pinned) this.setHint(`AUTOPILOT TO YOUR PIN · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP · G TO FLY IT YOURSELF`);
                 else if (this.rental) this.setHint(`AUTOPILOT BACK TO THE HELIPORT · ${(left / 1000).toFixed(1)} KM · ${this.meter()}${this.broke ? '' : ' · G TO FLY IT YOURSELF'}`);
                 else this.setHint(`AUTOPILOT TO ${this.drop!.name.toUpperCase()} · ${(left / 1000).toFixed(1)} KM · HOLD W TO HURRY · E TO SKIP · G TO FLY IT YOURSELF`);
                 if (landed && this.rescue.active) {
@@ -378,6 +405,11 @@ export class ResortHeli {
                     this.yawRate = 0;
                     this.lastSpeed = 0;
                     setRideControls('rescue');
+                } else if (landed && this.pinned) {
+                    // (at your pin: get out, or fly on)
+                    const hover = this.pinHover;
+                    this.handOver();
+                    showTrick(hover ? 'ABOVE YOUR PIN · TOO STEEP TO LAND HERE' : 'LANDED AT YOUR PIN · E TO GET OUT', 3);
                 } else if (landed) this.getOut(!this.rental);
                 break;
             }
@@ -476,8 +508,13 @@ export class ResortHeli {
             }
         }
         if (this.rental && !rescue && ready && (auto || this.broke)) {
-            // the autopilot flies you home (and lands it at the heliport)
-            this.homeward();
+            // the autopilot flies you to your pin on the map, or else home
+            // (and lands it at the heliport)
+            const pin = this.broke ? null : this.mapPin();
+            if (pin && Math.hypot(pin.x - this.position.x, pin.z - this.position.z) > AT_PIN) {
+                this.toPin(pin);
+                setRideControls('heli', 'TO YOUR PIN');
+            } else this.homeward();
             return;
         }
         if (auto && ready && this.drop) {
@@ -598,7 +635,7 @@ export class ResortHeli {
                 else this.getOut(false);
             } else {
                 const high = Math.round(p.y - below);
-                this.setHint(`${landed ? 'LANDED · E TO GET OUT' : `${Math.round(p.y)} M · ${high} M ABOVE THE GROUND${high >= JUMP_HEIGHT ? ' · V TO JUMP OUT IN THE WINGSUIT' : ''}`} · ${this.meter()} · G: BACK TO THE HELIPORT`);
+                this.setHint(`${landed ? 'LANDED · E TO GET OUT' : `${Math.round(p.y)} M · ${high} M ABOVE THE GROUND${high >= JUMP_HEIGHT ? ' · V TO JUMP OUT IN THE WINGSUIT' : ''}`} · ${this.meter()} · G: ${this.pinAway() ? 'TO YOUR PIN' : 'FLY HOME'}`);
             }
             return;
         }
@@ -636,9 +673,47 @@ export class ResortHeli {
         this.rentTime += dt;
     }
 
+    // A pin on the map that you aren't already at?
+    private pinAway(): boolean {
+        const pin = this.mapPin();
+        return !!pin && Math.hypot(pin.x - this.position.x, pin.z - this.position.z) > AT_PIN;
+    }
+
+    // The autopilot to your pin on the map: it lands on the nearest open,
+    // level spot; where there's none, it hovers above the pin
+    private toPin(pin: { x: number; z: number }) {
+        const speed = this.flight?.speed ?? Math.hypot(this.velocity.x, this.velocity.z);
+        const spot = this.landingNear(pin.x, pin.z, PIN_LANDING);
+        this.pinHover = !spot;
+        const to = spot ?? { x: pin.x, z: pin.z, y: this.ground.surfaceHeight(pin.x, pin.z) + PIN_HOVER };
+        this.drop = { id: 'pin', name: 'your pin', x: to.x, z: to.z, y: to.y, heading: this.heading, vertical: 0 };
+        this.pinned = { x: pin.x, z: pin.z };
+        this.homePin = null;
+        this.flight = this.plan(this.position, to);
+        this.flight.speed = speed;
+        this.phase = 'flying';
+        this.autoWas = true;
+    }
+
+    // From the autopilot to you, where it is now
+    private handOver() {
+        const h = this.heading * Math.PI / 180, speed = this.flight?.speed ?? 0;
+        this.velocity.set(Math.sin(h), 0, Math.cos(h)).mulScalar(speed);
+        this.flight = null;
+        this.pinned = null;
+        this.drop = null;
+        this.yawRate = 0;
+        this.lastSpeed = speed;
+        this.skipWas = true;
+        this.phase = 'piloting';
+        setRideControls('rental');
+    }
+
     // The autopilot back to the heliport, landing it there
     private homeward() {
         const v = this.velocity;
+        const pin = this.mapPin();
+        this.homePin = pin ? `${pin.x},${pin.z}` : '';
         this.drop = { id: 'heliport', name: 'the heliport', x: this.pad.x, z: this.pad.z, y: this.pad.y, heading: this.pad.heading, vertical: 0 };
         this.flight = this.plan(this.position, this.pad);
         this.flight.speed = Math.hypot(v.x, v.z);
@@ -674,7 +749,7 @@ export class ResortHeli {
     // The pin over the drop (and its ring on the snow), while you're on your way
     private updatePin() {
         // (on a rescue: gone once you're over the patient, where it's in the way)
-        const show = (this.phase === 'piloting' || this.phase === 'flying') && !!this.drop && !(this.drop.id === 'rescue' && this.rescue.close);
+        const show = (this.phase === 'piloting' || this.phase === 'flying') && !!this.drop && !this.pinned && !(this.drop.id === 'rescue' && this.rescue.close);
         this.pin.enabled = show;
         if (!show) return;
         const d = this.drop!;
@@ -859,6 +934,7 @@ export class ResortHeli {
         if (this.rental) {
             showTrick(`OUT OF THE HELICOPTER · ${this.meter()} IN ALL`, 4);
             this.rental = false;
+            this.homePin = null;
             this.drop = null;
             this.run = null;
             this.phase = 'dropping';
@@ -943,6 +1019,8 @@ export class ResortHeli {
     private cancel(message: string) {
         if (message) showTrick(message, 3);
         this.rescueCall = false;
+        this.pinned = null;
+        this.homePin = null;
         this.pickup = null;
         this.drop = null;
         this.rental = false;
@@ -967,27 +1045,12 @@ export class ResortHeli {
     }
 }
 
-// The pin over a heli drop: a big orange map pin floating above it, and
-// a ring on the snow to land in. Drawn without shading, so it stands
-// out from far away.
+// The pin over a heli drop: a big orange map pin floating above it
 function createPin(): pc.Entity {
     const root = new pc.Entity('Heli pin');
-    const material = new pc.StandardMaterial();
-    material.useLighting = false;
-    material.diffuse = new pc.Color(0, 0, 0);
-    material.emissive = new pc.Color(1, 1, 1);
-    material.emissiveVertexColor = true;
-    material.useFog = false;            // (bright even far away, through the haze)
-    material.update();
-    const b = new MeshBuilder();
-    const ORANGE: [number, number, number] = [255, 120, 20], WHITE: [number, number, number] = [255, 255, 255];
-    // (the head: a ball with a white dot, the tip pointing down at the drop)
-    b.addEllipsoid([0, 7, 0], [4, 4, 4], { sides: 18, stacks: 10, color: ORANGE });
-    b.addEllipsoid([0, 7, 0], [1.7, 1.7, 4.15], { sides: 12, stacks: 6, color: WHITE });
-    b.addLoft([[0.01, 0], [1.2, 2], [3.3, 5.2], [0.01, 7]].map(([r, y]) => ({ x: 0, y, z: 0, w: r, d: r })), { sides: 18, color: () => ORANGE });
-    const head = new pc.Entity('Pin head');
-    head.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), material)], castShadows: false });
-    root.addChild(head);
+    const head = createPinModel('Pin head', [255, 120, 20]);
+    head.reparent(root);
+    head.enabled = true;
     root.enabled = false;
     app.root.addChild(root);
     return root;

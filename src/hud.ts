@@ -286,7 +286,7 @@ const RIDE_CONTROLS: Record<RideKind, Control[]> = {
         ['SPACE', 'CLIMB (AND LIFT OFF)'],
         ['SHIFT', 'GO DOWN (AND LAND)'],
         ['E', 'GET OUT (LANDED ON LEVEL SNOW)'],
-        ['G', 'AUTOPILOT BACK TO THE HELIPORT'],
+        ['G', 'AUTOPILOT TO YOUR PIN (M: PIN A SPOT), OR HOME'],
         ['V', 'JUMP OUT IN THE WINGSUIT (HIGH UP)']
     ]
 };

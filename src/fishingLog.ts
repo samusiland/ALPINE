@@ -31,8 +31,10 @@ export function saveFishLog(log: FishLog) {
 }
 
 // The fish (the names are the log's keys; where they live is what the
-// Swiss fauna records have, as resort/iceFishing.ts stocks the lakes)
-const SPECIES: { kind: FishKind; name: string; latin: string; where: string; about: string; rule: string }[] = [
+// Swiss fauna records have for the first four, as resort/iceFishing.ts
+// stocks the lakes; the last four are fish that mountain lakes in
+// Switzerland are stocked with: here, rare ones to find)
+export const SPECIES: { kind: FishKind; name: string; latin: string; where: string; about: string; rule: string }[] = [
     { kind: 'rainbow', name: 'Rainbow trout', latin: 'Oncorhynchus mykiss', where: 'Riffelsee, Stellisee, Leisee and the smaller lakes',
         about: 'From North America: the lakes are stocked with it for anglers. The pink band along its side gives it the name.', rule: 'Keep from 24 cm' },
     { kind: 'brook', name: 'Brook trout', latin: 'Salvelinus fontinalis', where: 'Riffelsee and the smaller lakes',
@@ -40,18 +42,28 @@ const SPECIES: { kind: FishKind; name: string; latin: string; where: string; abo
     { kind: 'brown', name: 'Brown trout', latin: 'Salmo trutta', where: 'Riffelsee and the smaller lakes',
         about: 'The Alps’ own trout: golden sides, black spots and red ones in pale rings. The wariest of them.', rule: 'Keep from 24 cm' },
     { kind: 'minnow', name: 'Minnow', latin: 'Phoxinus', where: 'Every lake below 2,800 m',
-        about: 'A little native fish that swims in shoals, found in lakes high up in the Alps. Rarely over 10 cm.', rule: 'Always goes back' }
+        about: 'A little native fish that swims in shoals, found in lakes high up in the Alps. Rarely over 10 cm.', rule: 'Always goes back' },
+    { kind: 'char', name: 'Arctic char', latin: 'Salvelinus alpinus', where: 'Now and then in every lake below 2,800 m',
+        about: 'A cold-water fish left in the Alps by the ice age. In winter its belly glows orange-red.', rule: 'Keep from 22 cm' },
+    { kind: 'lake', name: 'Lake trout', latin: 'Salvelinus namaycush', where: 'Rare: the deep Riffelsee and the smaller lakes',
+        about: 'The big one, from Canada: the Swiss call it namaycush. Stocked in cold mountain lakes, where it hunts other fish.', rule: 'The one that breaks lines' },
+    { kind: 'tiger', name: 'Tiger trout', latin: 'Salmo trutta × Salvelinus fontinalis', where: 'Very rare: Riffelsee and the smaller lakes',
+        about: 'A cross between a brown and a brook trout, striped like a tiger. It can have no young of its own.', rule: 'Keep from 24 cm' },
+    { kind: 'golden', name: 'Golden trout', latin: 'Oncorhynchus mykiss, golden form', where: 'Very rare: Stellisee and Leisee',
+        about: 'A rainbow trout bred for its golden colour, let into fishing lakes as a prize catch.', rule: 'Keep from 24 cm' }
 ];
 
 // A side view of the fish (head to the right), or its shadow
+// (`sharp`: drawn that many times bigger, for the catch's card)
 const pictures = new Map<string, string>();
-function picture(kind: FishKind, caught: boolean): string {
-    const key = `${kind}${caught ? '' : '-shadow'}`;
+export function picture(kind: FishKind, caught: boolean, sharp = 1): string {
+    const key = `${kind}${caught ? '' : '-shadow'}${sharp}`;
     const done = pictures.get(key);
     if (done) return done;
     const canvas = document.createElement('canvas');
-    canvas.width = 256; canvas.height = 96;
+    canvas.width = 256 * sharp; canvas.height = 96 * sharp;
     const g = canvas.getContext('2d')!;
+    g.scale(sharp, sharp);
     const len = 196, x0 = 44, cy = 46;
     const X = (t: number) => x0 + t * len;
     const top = (t: number) => cy - depth(t) * len;
@@ -91,7 +103,7 @@ function picture(kind: FishKind, caught: boolean): string {
         shade.addColorStop(0.5, 'rgba(255,255,255,0)');
         shade.addColorStop(1, 'rgba(0,0,0,0.25)');
         g.fillStyle = shade;
-        g.fillRect(0, 0, canvas.width, canvas.height);
+        g.fillRect(0, 0, 256, 96);
         g.restore();
         // the pectoral fin over the body, the eye
         g.fillStyle = finColour;

@@ -20,6 +20,7 @@ import { findTreeCollision } from '../world/obstacles';
 import { pisteAt, setNoSnow, noSnowAt } from '../world/ground';
 import type { Point } from './types.ts';
 import { MiniMap } from './miniMap.ts';
+import { MapPin } from './mapPin.ts';
 import { ResortRailways } from './resortRailways.ts';
 import { ResortCarpets } from './resortCarpets';
 import { PisteMarkers } from './resortMarkers.ts';
@@ -94,6 +95,7 @@ export function createResortWorld(slug: string): World {
     let forest: ResortForest;
     let map: ResortMap;
     let miniMap: MiniMap;
+    let pin: MapPin;
     let railways: ResortRailways;
     let markers: PisteMarkers;
     let skiers: ResortSkiers;
@@ -304,6 +306,8 @@ export function createResortWorld(slug: string): World {
             map.setProperties(properties);
             map.setTaxis(() => taxis.mapTaxis());
             map.setChallenges(() => challenges.mapList());
+            pin = new MapPin(ground);
+            map.setPin(pin);
             miniMap = new MiniMap(map);
             onProgress('Sending skiers up the lifts');
             await nextFrame();
@@ -328,6 +332,7 @@ export function createResortWorld(slug: string): World {
             onProgress('Fuelling the helicopter');
             await nextFrame();
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
+            heli.setMapPin(() => pin.target);
             // (now the helicopter can find a spot for your own helipad)
             properties.outside.refresh();
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot(), macro);
@@ -505,6 +510,7 @@ export function createResortWorld(slug: string): World {
             taxis.update(dt, racing);
             challenges.update(dt, racing);
             traffic.update(dt, cameraEntity.getPosition());
+            pin.update(racing || player.skiJumper);
             miniMap.update(dt);
         },
 
@@ -526,7 +532,7 @@ export function createResortWorld(slug: string): World {
         altitudeOffset: 0,
 
         get devHelpers() {
-            return { mogulContest, slopestyle, training, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, fishing, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
+            return { mogulContest, slopestyle, training, skiJump, nightSky, daylight, sounds, snowcats, ground, terrain, forest, skiers, queues, lifts, railways, carpets, miniMap, pin, village, streets, people, traffic, taxis, heli, avalanche, parks, sledRuns, fishing, palace, iglu, crevasses, restaurants, climb, wildlife, tours, rescue, border, jobs, encounters, terraces, streetLife, challenges, paragliders, snowmobiles, freeriders, races, shops, properties, map, noSnowAt, pisteAt, surfaceHeight: (x: number, z: number) => ground.surfaceHeight(x, z) };
         }
     };
 }

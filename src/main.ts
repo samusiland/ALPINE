@@ -24,7 +24,7 @@ import { player, updatePlayer, resetPlayer, restartRun, type PlayerFrame } from 
 import { readInput } from './input';
 import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
 import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
-import { initCamera, updateCamera, snapCamera } from './camera';
+import { initCamera, updateCamera, snapCamera, helmetOff } from './camera';
 import { initMenu, isMenuOpen, openHub, onRunOfTheDay } from './menu';
 import { applyEquippedSkis } from './skiDesign';
 import { updateAudio, audioLevels } from './audio';
@@ -189,6 +189,7 @@ app.on('update', (dt: number) => {
 
     // Photo mode (P): the game stops, the camera is free
     if (isPhotoMode()) {
+        helmetOff();
         safely('photo mode', () => updatePhotoMode(dt));
         updateGlider(0);
         updateAudio(dt, null);
@@ -197,6 +198,7 @@ app.on('update', (dt: number) => {
 
     // Replay (L): the game stops, the last stretch of skiing plays again
     if (isReplay()) {
+        helmetOff();
         safely('the replay', () => updateReplay(dt));
         updateGlider(0);
         updateAudio(dt, null);

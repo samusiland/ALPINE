@@ -5,9 +5,9 @@ import { canvasTexture } from '../liftTextures';
 
 // --------------------------------------------------
 // FISH (ice fishing: what you pull up through the hole)
-// The fish of the lakes round Zermatt, as the Swiss fauna records have
-// them: rainbow trout, brook trout, brown trout and the little common
-// minnow. One body shape (a trout's: deepest just behind the head,
+// The fish the Swiss fauna records have in the lakes round Zermatt:
+// rainbow trout, brook trout, brown trout and the little common minnow;
+// and rarer ones that Swiss mountain lakes are stocked with. One body shape (a trout's: deepest just behind the head,
 // narrow at the tail, flattened side to side), each with its own
 // markings painted on, as a winter fish looks:
 //   RAINBOW TROUT  olive-green back, silver sides, a pink band along the
@@ -19,10 +19,18 @@ import { canvasTexture } from '../liftTextures';
 //                  red ones in pale rings, cream belly
 //   MINNOW         olive-brown, a row of dark blotches, a gold line,
 //                  pale belly (5-10 cm: bait size)
+//   ARCTIC CHAR    blue-grey back, small pale spots, a glowing orange-red
+//                  belly, the fins edged white
+//   LAKE TROUT     (namaycush) dark grey-green, covered all over in pale
+//                  spots, a pale belly; the big one
+//   TIGER TROUT    (brown x brook trout) golden brown, all over in a
+//                  pale maze of stripes
+//   GOLDEN TROUT   the bred golden form of the rainbow trout: deep
+//                  yellow, an orange-pink band, hardly a spot
 // The model is 1 m long (scaled to the fish's length), head to +z.
 // --------------------------------------------------
 
-export type FishKind = 'rainbow' | 'brook' | 'brown' | 'minnow';
+export type FishKind = 'rainbow' | 'brook' | 'brown' | 'minnow' | 'char' | 'lake' | 'tiger' | 'golden';
 
 const W = 512, H = 128;
 
@@ -87,6 +95,35 @@ export function paintSkin(kind: FishKind): HTMLCanvasElement {
             spot(x, y, 4.5, 'rgba(235,225,190,0.8)');
             spot(x, y, 2.8, '#b8322a');
         }
+    } else if (kind === 'char') {
+        band([[0, '#2c3a40'], [0.3, '#4f6468'], [0.5, '#8c8d80'], [0.62, '#cf7a4c'], [0.78, '#d9502a'], [0.93, '#e2683a'], [1, '#ecb08c']]);
+        for (let i = 0; i < 130; i++) spot(random() * W, H * (0.16 + random() * 0.44), 1.3 + random() * 1.5, 'rgba(240,214,190,0.75)');
+    } else if (kind === 'lake') {
+        band([[0, '#2b332c'], [0.35, '#4d574a'], [0.6, '#7d8474'], [0.82, '#c3c4b4'], [1, '#efeee4']]);
+        for (let i = 0; i < 520; i++) {
+            const y = Math.pow(random(), 1.15) * H * 0.8;
+            spot(random() * W, y, 1.6 + random() * 2.4, `rgba(222,220,188,${0.75 - 0.4 * y / H})`);
+        }
+    } else if (kind === 'tiger') {
+        band([[0, '#4a3a1c'], [0.35, '#86662c'], [0.6, '#b98a3a'], [0.8, '#d9a658'], [0.93, '#eed9ac'], [1, '#f5ecd4']]);
+        // the pale maze: short bent strokes, running into each other
+        g.strokeStyle = 'rgba(238,214,148,0.9)'; g.lineCap = 'round'; g.lineJoin = 'round';
+        for (let i = 0; i < 190; i++) {
+            let x = random() * W, y = Math.pow(random(), 0.9) * H * 0.74, a = random() * Math.PI * 2;
+            g.lineWidth = 2 + random() * 1.3;
+            g.beginPath(); g.moveTo(x, y);
+            for (let k = 0; k < 4; k++) {
+                a += (random() - 0.5) * 2.4;
+                x += Math.cos(a) * 7; y += Math.sin(a) * 5;
+                g.lineTo(x, y);
+            }
+            g.stroke();
+        }
+    } else if (kind === 'golden') {
+        band([[0, '#c98a12'], [0.3, '#e6ab24'], [0.55, '#f0c04a'], [0.8, '#f6dc92'], [1, '#fbf3d6']]);
+        const pink = g.createLinearGradient(0, H * 0.36, 0, H * 0.62);
+        pink.addColorStop(0, 'rgba(226,96,62,0)'); pink.addColorStop(0.5, 'rgba(226,96,62,0.6)'); pink.addColorStop(1, 'rgba(226,96,62,0)');
+        g.fillStyle = pink; g.fillRect(W * 0.05, H * 0.36, W * 0.85, H * 0.26);
     } else {
         band([[0, '#3a3a22'], [0.35, '#6a6640'], [0.5, '#a89a5c'], [0.7, '#d8d2b4'], [1, '#efece0']]);
         g.fillStyle = 'rgba(205,170,80,0.6)'; g.fillRect(0, H * 0.4, W, H * 0.05);
@@ -113,7 +150,11 @@ export const FIN_COLOURS: Record<FishKind, [number, number, number]> = {
     rainbow: [0.55, 0.52, 0.42],
     brook: [0.85, 0.4, 0.18],
     brown: [0.62, 0.5, 0.3],
-    minnow: [0.6, 0.56, 0.4]
+    minnow: [0.6, 0.56, 0.4],
+    char: [0.82, 0.36, 0.2],
+    lake: [0.5, 0.48, 0.4],
+    tiger: [0.78, 0.55, 0.26],
+    golden: [0.93, 0.68, 0.26]
 };
 
 // The body's depth (half the height) along it: 0 the tail, 1 the snout
@@ -155,6 +196,9 @@ function meshes() {
     flat(s => [[0, depth(0.22 + s * 0.05) * 0.95, -0.28 + s * 0.05], [0, depth(0.22 + s * 0.05) + 0.025 * Math.sin(Math.PI * s), -0.29 + s * 0.05]], 4);
     flat(s => [[0, -depth(0.3 + s * 0.12) * 0.88, -0.2 + s * 0.12], [0, -depth(0.3 + s * 0.12) * 0.88 - 0.05 * Math.sin(Math.PI * s), -0.23 + s * 0.12]]);
     finMesh = fin.toMesh(app.graphicsDevice);
+    // (kept for the next fish: otherwise they'd be deleted with the last one drawn)
+    bodyMesh.incRefCount();
+    finMesh.incRefCount();
 
     eyeMaterial = new pc.StandardMaterial();
     eyeMaterial.diffuse.set(0.02, 0.02, 0.02);

@@ -223,7 +223,7 @@ export const player = {
     akja: false,              // towing the patrol's rescue sled: a hand on each handle, no poles (resort/skiPatrol.ts)
     sledding: false,          // sitting on a sled, skis on the back (resort/sledRuns.ts)
     fishing: '' as '' | 'drill' | 'sit',    // ice fishing (resort/iceFishing.ts): drilling the hole, or sat on the bucket
-    fishReel: 0,              // ...reeling in (0..1: how fast the hand turns the reel)
+    fishDrill: 0,             // ...how far through the ice the drill is (0..1)
     inCrevasse: false,        // fallen into a crevasse, until the rescue (resort/crevasses.ts moves you)
     rocketBurn: 0,            // seconds of the rocket's burn left (B; see rocket.ts for how it looks)
     rocketFlight: false,      // up on the rocket, until you land
