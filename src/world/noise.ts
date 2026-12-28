@@ -22,8 +22,14 @@ const GRADIENTS = [
     [1, 0], [-1, 0], [0, 1], [0, -1]
 ];
 
+// (the same as flat lists of numbers: this runs millions of times while
+// the world loads, and looking a number up is quicker than a pair)
+const GRADIENT_X = new Float64Array(GRADIENTS.map(g => g[0]));
+const GRADIENT_Y = new Float64Array(GRADIENTS.map(g => g[1]));
+
 const F2 = 0.5 * (Math.sqrt(3) - 1);
 const G2 = (3 - Math.sqrt(3)) / 6;
+const G2_TWICE = 2 * G2;
 
 export class SimplexNoise {
     private perm = new Uint8Array(512);
@@ -57,8 +63,8 @@ export class SimplexNoise {
 
         const x1 = x0 - i1 + G2;
         const y1 = y0 - j1 + G2;
-        const x2 = x0 - 1 + 2 * G2;
-        const y2 = y0 - 1 + 2 * G2;
+        const x2 = x0 - 1 + G2_TWICE;
+        const y2 = y0 - 1 + G2_TWICE;
 
         const ii = i & 255;
         const jj = j & 255;
@@ -67,23 +73,23 @@ export class SimplexNoise {
 
         let t0 = 0.5 - x0 * x0 - y0 * y0;
         if (t0 > 0) {
-            const g = GRADIENTS[perm[ii + perm[jj]] & 7];
+            const g = perm[ii + perm[jj]] & 7;
             t0 *= t0;
-            n += t0 * t0 * (g[0] * x0 + g[1] * y0);
+            n += t0 * t0 * (GRADIENT_X[g] * x0 + GRADIENT_Y[g] * y0);
         }
 
         let t1 = 0.5 - x1 * x1 - y1 * y1;
         if (t1 > 0) {
-            const g = GRADIENTS[perm[ii + i1 + perm[jj + j1]] & 7];
+            const g = perm[ii + i1 + perm[jj + j1]] & 7;
             t1 *= t1;
-            n += t1 * t1 * (g[0] * x1 + g[1] * y1);
+            n += t1 * t1 * (GRADIENT_X[g] * x1 + GRADIENT_Y[g] * y1);
         }
 
         let t2 = 0.5 - x2 * x2 - y2 * y2;
         if (t2 > 0) {
-            const g = GRADIENTS[perm[ii + 1 + perm[jj + 1]] & 7];
+            const g = perm[ii + 1 + perm[jj + 1]] & 7;
             t2 *= t2;
-            n += t2 * t2 * (g[0] * x2 + g[1] * y2);
+            n += t2 * t2 * (GRADIENT_X[g] * x2 + GRADIENT_Y[g] * y2);
         }
 
         return 70 * n;

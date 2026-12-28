@@ -1034,7 +1034,9 @@ body.piste-map-open .now-playing {
     font-weight: 800;
     letter-spacing: 3px;
     color: #f5bd35;
-    text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.7);
+    padding: 3px 10px;
+    border-radius: 4px;
+    background: rgba(20, 28, 38, 0.55);
 }
 
 .race-hud-clock {
@@ -3053,6 +3055,12 @@ body.ski-room #hud {
     text-align: center;
 }
 .challenge-offer.open { display: flex; }
+/* (under the results board, not over its last line) */
+#hud:has(.race-results.open) .challenge-offer { bottom: 62px; }
+/* the board higher up where the window is low, so both fit */
+@media (max-height: 760px) {
+    #hud:has(.race-results.open) .challenge-offer { bottom: 10px; }
+}
 .challenge-offer-button {
     padding: 9px 18px;
     font: inherit;

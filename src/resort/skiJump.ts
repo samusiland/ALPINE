@@ -291,9 +291,9 @@ export class ResortSkiJump {
             if (x < box[0] - 25 || x > box[2] + 25 || z < box[1] - 25 || z > box[3] + 25) continue;
             for (let i = 1; i < lift.points.length; i++) if (segmentDistance(x, z, lift.points[i - 1], lift.points[i]) < 25) return true;
         }
-        for (const b of r.buildings) {
-            const [bx, bz] = b.outline[0];
-            if (Math.abs(bx - x) < 40 && Math.abs(bz - z) < 40 && Math.hypot(bx - x, bz - z) < 22) return true;
+        const cells = buildingCells(r.buildings), cx = Math.floor(x / BUILDING_CELL), cz = Math.floor(z / BUILDING_CELL);
+        for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) {
+            for (const [bx, bz] of cells.get(i * 100000 + j) ?? []) if (Math.hypot(bx - x, bz - z) < 22) return true;
         }
         for (const { water, box } of boxes.water) {
             if (x < box[0] - 12 || x > box[2] + 12 || z < box[1] - 12 || z > box[3] + 12) continue;
@@ -1342,6 +1342,20 @@ function blockBoxes(lifts: { points: Point[]; underground?: boolean }[], water: 
         water: water.map(w => ({ water: w, box: box(w.outer) }))
     };
     return boxCache;
+}
+
+// The buildings (their first corner) in squares, to find the near ones at once
+const BUILDING_CELL = 40;
+let cellCache: Map<number, Point[]> | null = null;
+function buildingCells(buildings: { outline: Point[] }[]): Map<number, Point[]> {
+    if (cellCache) return cellCache;
+    cellCache = new Map();
+    for (const { outline } of buildings) {
+        const key = Math.floor(outline[0][0] / BUILDING_CELL) * 100000 + Math.floor(outline[0][1] / BUILDING_CELL);
+        const list = cellCache.get(key);
+        if (list) list.push(outline[0]); else cellCache.set(key, [outline[0]]);
+    }
+    return cellCache;
 }
 
 function segmentDistance(x: number, z: number, a: Point, b: Point): number {

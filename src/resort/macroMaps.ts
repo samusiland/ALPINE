@@ -65,16 +65,23 @@ export function createMacroMaps(ground: ResortGround, forest: Float32Array, ligh
             // Snow sticks up to about 40-50°: steeper faces show rock,
             // broken into outcrops and bands. Ridges (higher than their
             // surroundings) are blown clear by the wind more often.
-            const patchiness = noise.fractal(x * 0.004, z * 0.004, 4);
             const ridge = Math.max(0, at(c, r) - (at(c - 3, r) + at(c + 3, r) + at(c, r - 3) + at(c, r + 3)) / 4) / 12;
-            const limit = 0.73 + 0.07 * patchiness + Math.min(0.08, ridge * 0.08);
-            let rock = smoothStep((limit - ny) / 0.12);
-            // Snow lies on the ledges: bands that follow the height
-            // lines across the faces, broken up by gullies
-            const band = Math.sin(at(c, r) * 0.09 + noise.noise(x * 0.008, z * 0.008) * 4);
-            rock *= 1 - 0.35 * smoothStep((band - 0.55) / 0.3) * smoothStep((ny - 0.45) / 0.2);
-            // never on a groomed piste
-            rock *= 1 - ground.groomedAmount(x, z);
+            const blown = Math.min(0.08, ridge * 0.08);
+            let rock = 0;
+            // (only where it's steep enough for any rock at all: there are
+            // millions of points here, and most of them are gentle snow)
+            if (ny < 0.73 + 0.075 + blown) {
+                const patchiness = noise.fractal(x * 0.004, z * 0.004, 4);
+                rock = smoothStep((0.73 + 0.07 * patchiness + blown - ny) / 0.12);
+            }
+            if (rock > 0) {
+                // Snow lies on the ledges: bands that follow the height
+                // lines across the faces, broken up by gullies
+                const band = Math.sin(at(c, r) * 0.09 + noise.noise(x * 0.008, z * 0.008) * 4);
+                rock *= 1 - 0.35 * smoothStep((band - 0.55) / 0.3) * smoothStep((ny - 0.45) / 0.2);
+                // never on a groomed piste
+                rock *= 1 - ground.groomedAmount(x, z);
+            }
             const darkness = smoothStep((noise.noise(x * 0.012, z * 0.012) + 0.2) / 0.8);
             rockPixels[i * 4] = Math.round(rock * 255);
             rockAmounts[i] = rock;
