@@ -10,6 +10,7 @@ import { career, careerDuel, careerRace, earn, profile, raceName, formatChf, for
 import { addObstacle, findTreeCollision, removeObstacle, type TreeTrunk } from '../world/obstacles';
 import { RaceFans } from './raceFans.ts';
 import { prepareCrowd } from './raceCrowdSound.ts';
+import { RaceGates, type FlagPlace } from './raceGates.ts';
 import { RivalRacer, Ghost, GhostRecorder } from './raceOpponents.ts';
 import { RacePodium } from './racePodium.ts';
 import { markReplay, startRaceReplay } from '../replay';
@@ -225,7 +226,7 @@ interface Race {
     banners: pc.Entity;             // the START banner, the finish arch, the timing board: only up for your run
     posts: { x: number; z: number; radius: number; name: string }[];    // (their posts, solid while up)
     solidPosts: TreeTrunk[];
-    course: pc.Entity | null;       // the gates, put up for your run
+    course: RaceGates | null;       // the gates, put up for your run
     dye: pc.Entity | null;          // the racing line, put up with them
     house: TreeTrunk | null;        // (the start house, solid)
 }
@@ -786,40 +787,25 @@ export class ResortRaces {
     }
 
     // The gates: each two flags (an inner and an outer pole with a panel
-    // between them) either side of where you pass
+    // between them) either side of where you pass. You can ski into them
+    // (raceGates.ts)
     private putUpCourse(race: Race) {
         if (race.course) return;
         const g = this.ground;
-        const m = new MeshBuilder();
-        const RED: RGB = [214, 30, 34], BLUE: RGB = [26, 70, 190], POLE_TIP: RGB = [30, 30, 30];
+        const RED: RGB = [214, 30, 34], BLUE: RGB = [26, 70, 190];
         const big = race.slot.discipline !== 'gs';
+        const flags: FlagPlace[] = [];
         for (const gate of race.gates) {
-            const color = gate.red ? RED : BLUE;
             for (const side of [-1, 1]) {
                 const inner = gate.width / 2 * side, outer = inner + (big ? 1.0 : 0.75) * side;
                 const p = (off: number): Vec3Tuple => {
                     const x = gate.x + gate.rx * off, z = gate.z + gate.rz * off;
                     return [x, g.surfaceHeight(x, z), z];
                 };
-                const a = p(inner), b = p(outer);
-                for (const [x, y, z] of [a, b]) {
-                    m.addBeam([x, y - 0.2, z], [x, y + 1.75, z], 0.016, color, 6);
-                    m.addBeam([x, y + 1.75, z], [x, y + 1.85, z], 0.016, POLE_TIP, 6);
-                }
-                // the panel, stretched between the two poles
-                const top = Math.min(a[1], b[1]) + 1.65, bottom = top - (big ? 0.8 : 0.6);
-                for (const face of [1, -1]) {
-                    m.addSurface(1, 1, (r, c) => {
-                        const q = face > 0 ? (c ? b : a) : (c ? a : b);
-                        const ahead = 0.02 * face;     // (the two sides a hair apart)
-                        return [q[0] + dirX(gate) * ahead, r ? bottom : top, q[2] + dirZ(gate) * ahead];
-                    }, { color: () => color, facing: [dirX(gate) * face, 0, dirZ(gate) * face] });
-                }
+                flags.push({ a: p(inner), b: p(outer), tall: big ? 0.8 : 0.6, dirX: dirX(gate), dirZ: dirZ(gate), color: gate.red ? RED : BLUE });
             }
         }
-        race.course = new pc.Entity('Race course');
-        race.course.addComponent('render', { meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), this.plain)], castShadows: true, receiveShadows: true });
-        app.root.addChild(race.course);
+        race.course = new RaceGates(flags, this.plain);
         race.dye = this.buildDye(race);
         race.dye.enabled = settings.racingLine;
     }
@@ -962,6 +948,7 @@ export class ResortRaces {
             return;
         }
 
+        race?.course?.update(dt);
         if (this.state === 'countdown' && race) {
             this.time += dt;
             // held still in the start house
@@ -1201,6 +1188,7 @@ export class ResortRaces {
         this.showBanners(race, true);
         this.fans.place(race);
         for (const gate of race.gates) gate.result = 'ahead';
+        race.course?.reset();
         placePlayer(race.start.x, race.start.z, race.start.heading);
         resetSkiTracks();
         snapCamera();

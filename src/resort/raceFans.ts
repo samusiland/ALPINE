@@ -1,10 +1,12 @@
 import * as pc from 'playcanvas';
-import { app } from '../engine';
+import { app, cameraEntity } from '../engine';
 import { MeshBuilder, type RGB } from '../meshBuilder';
 import { player } from '../player';
 import { CrowdSound } from './raceCrowdSound.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
-import { buildLook, PIVOTS, type Look } from './villagePeople.ts';
+import { cheering, standing, type Dress } from './figure.ts';
+import { Body, flipbook } from './people.ts';
+import { someone } from './villagePeople.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -22,22 +24,18 @@ const ROW_SPACING = 1.1;        // metres between fans in a row
 const GROUP_EVERY = 230;        // metres between the groups along the course
 const MAX_FANS = 160;
 const EXCITED = 70;             // metres: closer than this to you, they go wild
-const MOVES = 260;              // metres: further away than this they stand still (you can't see them move)
+const SEEN = 420;               // metres from the camera: further away than this they aren't drawn
 const FENCE: RGB = [255, 122, 20];       // the orange safety net
 const FENCE_POST: RGB = [40, 40, 44];
 
-interface Fan { x: number; y: number; z: number; heading: number; phase: number; jumper: boolean; bell: boolean; look: Look; first: number; excitement: number }
+interface Fan { x: number; y: number; z: number; phase: number; jumper: boolean; bell: boolean; body: Body; calm: pc.Mesh[]; wild: pc.Mesh[]; excitement: number }
 
 export class RaceFans {
     private readonly ground: ResortGround;
     private readonly material: pc.StandardMaterial;
     private readonly random = (() => { let s = 4242; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
     private fans: Fan[] = [];
-    private entity: pc.Entity | null = null;
     private fence: pc.Entity | null = null;
-    private mesh: pc.Mesh | null = null;
-    private positions = new Float32Array(0);
-    private normals = new Float32Array(0);
     private time = 0;
     private readonly crowd = new CrowdSound();
     private finishLine: Point = [0, 0];
@@ -121,41 +119,25 @@ export class RaceFans {
             side = -side;
         }
 
-        // the figures, all in one shape whose points move every frame
+        // the people
         const chosen = spots.length > MAX_FANS ? spots.filter((_, i) => i % Math.ceil(spots.length / MAX_FANS) === 0) : spots;
-        const colors: number[] = [];
-        const indices: number[] = [];
-        let vertex = 0;
         for (const spot of chosen) {
-            const look = buildLook(this.random, this.random() < 0.12, false);
+            const kid = this.random() < 0.12, dress = withoutSkis(someone(this.random, kid));
+            const scale = kid ? 0.66 + this.random() * 0.1 : 0.94 + this.random() * 0.1;
+            const calm = flipbook(dress, 'clap', 4, at => cheering(at * Math.PI * 2 / 9, 0, false, false));
+            const wild = flipbook(dress, 'cheer', 6, at => cheering(at * Math.PI * 2 / 6.5, 1, false, true));
+            const body = new Body(dress, { name: 'clap0of4', pose: standing });
+            const heading = spot.heading + (this.random() - 0.5) * 0.5, y = this.ground.drawnHeight(spot.x, spot.z) + 0.02;
+            body.entity.setPosition(spot.x, y, spot.z);
+            body.entity.setEulerAngles(0, heading * 180 / Math.PI, 0);
+            body.entity.setLocalScale(scale, scale, scale);
+            app.root.addChild(body.entity);
             this.fans.push({
-                x: spot.x, z: spot.z, y: this.ground.drawnHeight(spot.x, spot.z) + 0.02,
-                heading: spot.heading + (this.random() - 0.5) * 0.5,
-                phase: this.random() * Math.PI * 2, jumper: this.random() < 0.4, bell: this.random() < 0.25,
-                look, first: vertex, excitement: 0.2
+                x: spot.x, z: spot.z, y, body, calm, wild,
+                phase: this.random() * Math.PI * 2, jumper: this.random() < 0.4, bell: this.random() < 0.25, excitement: 0.2
             });
-            for (const part of look.parts) {
-                colors.push(...part.colors);
-                for (const index of part.indices) indices.push(index + vertex);
-                vertex += part.positions.length / 3;
-            }
         }
-        if (!vertex) return;
-        this.positions = new Float32Array(vertex * 3);
-        this.normals = new Float32Array(vertex * 3);
-        const mesh = new pc.Mesh(app.graphicsDevice);
-        mesh.clear(true, false);
-        mesh.setPositions(this.positions);
-        mesh.setNormals(this.normals);
-        mesh.setColors32(new Uint8Array(colors));
-        mesh.setIndices(new Uint32Array(indices));
-        mesh.update();
-        const instance = new pc.MeshInstance(mesh, this.material);
-        instance.cull = false;
-        this.entity = new pc.Entity('Race fans');
-        this.entity.addComponent('render', { meshInstances: [instance], castShadows: true, receiveShadows: true });
-        app.root.addChild(this.entity);
-        this.mesh = mesh;
+        if (!this.fans.length) return;
         if (fence.vertexCount) {
             const fenceMaterial = this.material.clone();
             fenceMaterial.cull = pc.CULLFACE_NONE;
@@ -168,29 +150,26 @@ export class RaceFans {
     }
 
     clear() {
-        this.entity?.destroy();
+        for (const fan of this.fans) { fan.body.free(); fan.body.entity.destroy(); }
         this.fence?.destroy();
-        this.entity = null;
         this.fence = null;
-        this.mesh = null;
-        this.posed = false;
         this.fans = [];
         this.crowd.stop();
     }
 
     // finished: the finish area goes wild for a few seconds
     private finishCheer = 0;
-    private posed = false;          // (all of them drawn at least once)
     cheerFinish() {
         this.finishCheer = 5;
         this.crowd.roar();
     }
 
     update(dt: number) {
-        if (!this.mesh || dt <= 0) return;
+        if (!this.fans.length || dt <= 0) return;
         this.time += dt;
         this.finishCheer = Math.max(0, this.finishCheer - dt);
-        let loudness = 0, wild = 0, sx = 0, sz = 0, far = 0, moved = false;
+        let loudness = 0, wild = 0, sx = 0, sz = 0, far = 0;
+        const camera = cameraEntity.getPosition();
         for (const fan of this.fans) {
             const d = Math.hypot(fan.x - player.x, fan.z - player.z);
             const nearFinish = Math.hypot(fan.x - this.finishLine[0], fan.z - this.finishLine[1]) < FINISH_STRETCH + 20;
@@ -202,17 +181,7 @@ export class RaceFans {
             sx += heard * (fan.x - player.x) / (d || 1);
             sz += heard * (fan.z - player.z) / (d || 1);
             far += heard * d;
-            // (posing them all takes 4 ms a frame: only the ones near you,
-            // and everyone once when they're put out)
-            if (d > MOVES && this.posed) continue;
-            this.draw(fan);
-            moved = true;
-        }
-        if (moved) {
-            this.posed = true;
-            this.mesh.setPositions(this.positions);
-            this.mesh.setNormals(this.normals);
-            this.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+            this.draw(fan, camera);
         }
         // where the crowd is, against which way you face (right of your
         // heading: (-cos h, sin h))
@@ -222,44 +191,25 @@ export class RaceFans {
     }
 
     // Arms up and waving, jumping, clapping: a fan's pose this frame
-    private draw(fan: Fan) {
-        const P = this.positions, N = this.normals;
-        const t = this.time * 1.0 + fan.phase, e = fan.excitement;
-        const wild = Math.max(0, (e - 0.35) / 0.65);
-        const jump = fan.jumper ? Math.max(0, Math.sin(t * 6.5)) * 0.16 * wild : 0;
-        const s = fan.look.scale;
-        const ch = Math.cos(fan.heading), sh = Math.sin(fan.heading);
-        // arms (negative = forwards/up): calm, clapping in front; wild,
-        // up above the head and waving (a cowbell shaken in one hand)
-        const clap = -1.05 - 0.18 * Math.sin(t * 9);
-        const upL = -2.7 - 0.3 * Math.sin(t * 5.5), upR = fan.bell ? -2.2 - 0.5 * Math.sin(t * 14) : -2.75 - 0.3 * Math.sin(t * 5.5 + 1.3);
-        const armL = clap + (upL - clap) * wild, armR = clap + (upR - clap) * wild;
-        let vertex = fan.first;
-        for (const part of fan.look.parts) {
-            const angle = part.kind === 3 ? armL : part.kind === 4 ? armR : 0;
-            // (arms up: out to the side a little too)
-            const spread = part.kind === 3 ? 0.25 * wild : part.kind === 4 ? -0.25 * wild : 0;
-            const ca = Math.cos(angle), sa = Math.sin(angle), cs = Math.cos(spread), ss = Math.sin(spread);
-            const [px, py, pz] = PIVOTS[part.kind];
-            const pos = part.positions, nor = part.normals;
-            for (let k = 0; k < pos.length; k += 3) {
-                // swing round the shoulder (sideways axis), then out (forward axis)
-                let lx = pos[k], ly = pos[k + 1] * ca - pos[k + 2] * sa;
-                const lz = pos[k + 1] * sa + pos[k + 2] * ca;
-                const rx = lx * cs - ly * ss; ly = lx * ss + ly * cs; lx = rx;
-                const sx = (lx + px) * s, sy = (ly + py) * s, sz = (lz + pz) * s;
-                const o = vertex * 3;
-                P[o] = fan.x + sx * ch + sz * sh;
-                P[o + 1] = fan.y + jump + sy;
-                P[o + 2] = fan.z - sx * sh + sz * ch;
-                let nx = nor[k], ny = nor[k + 1] * ca - nor[k + 2] * sa;
-                const nz = nor[k + 1] * sa + nor[k + 2] * ca;
-                const rnx = nx * cs - ny * ss; ny = nx * ss + ny * cs; nx = rnx;
-                N[o] = nx * ch + nz * sh;
-                N[o + 1] = ny;
-                N[o + 2] = -nx * sh + nz * ch;
-                vertex++;
-            }
+    private draw(fan: Fan, camera: pc.Vec3) {
+        const d = Math.hypot(fan.x - camera.x, fan.y - camera.y, fan.z - camera.z), { body } = fan;
+        body.entity.enabled = d < SEEN;
+        if (d >= SEEN) return;
+        const t = this.time + fan.phase, wild = Math.max(0, (fan.excitement - 0.35) / 0.65);
+        if (body.detail(d)) {
+            cheering(t, wild, fan.bell, fan.jumper, body.pose);
+            body.show();
+        } else {
+            const pages = wild > 0.4 ? fan.wild : fan.calm, round = t * (wild > 0.4 ? 6.5 : 9) / (Math.PI * 2);
+            body.turnTo(pages[Math.floor((round - Math.floor(round)) * pages.length) % pages.length]);
         }
     }
+}
+
+// (nobody holds their skis while they clap)
+const bare = new Map<Dress, Dress>();
+function withoutSkis(d: Dress): Dress {
+    if (!d.carry) return d;
+    if (!bare.has(d)) bare.set(d, { ...d, carry: undefined });
+    return bare.get(d)!;
 }

@@ -1,8 +1,9 @@
 import * as pc from 'playcanvas';
 import { app, cameraEntity } from '../engine';
 import type { RGB } from '../meshBuilder';
-import { vertexColorMaterial } from '../materials';
-import { buildFigure } from './resortSkiers.ts';
+import { blend, fallen, skiing } from './figure.ts';
+import { Body } from './people.ts';
+import { dressOf, type Look } from './resortSkiers.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
 
@@ -50,10 +51,11 @@ class Figure {
     private readonly body = new pc.Entity('body');
     private pitch = NaN;
 
-    constructor(mesh: pc.Mesh, material: pc.Material, shadows: boolean) {
-        this.body.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, material)], castShadows: shadows, receiveShadows: shadows });
-        // (a racer's stance: bent forward over the skis)
-        this.body.setLocalEulerAngles(9, 0, 0);
+    private readonly figure: Body;
+
+    constructor(look: Look, material?: pc.Material) {
+        this.figure = new Body(dressOf(look), { name: 'racing', pose: () => skiing(0, 0.7) }, material);
+        this.body.addChild(this.figure.entity);
         this.tilt.addChild(this.body);
         this.root.addChild(this.tilt);
         this.root.enabled = false;
@@ -75,8 +77,15 @@ class Figure {
         this.root.setPosition(x, height, z);
         this.root.setEulerAngles(0, heading, 0);
         this.tilt.setLocalEulerAngles(this.pitch, 0, lean * (1 - down));
-        this.body.setLocalEulerAngles(9 * (1 - down), 0, 80 * down);
+        this.body.setLocalEulerAngles(0, 0, 80 * down);
         this.body.setLocalPosition(0, 0.15 * down, 0);
+        // (a racer's stance: low, the hands ahead, lower still in a turn)
+        const c = cameraEntity.getPosition();
+        if (this.figure.detail(Math.hypot(x - c.x, height - c.y, z - c.z))) {
+            skiing(lean * (1 - down), 0.65 + 0.25 * Math.min(1, Math.abs(lean) / 35), this.figure.pose);
+            if (down > 0) blend(this.figure.pose, fallen(3), down);
+            this.figure.show();
+        }
     }
 
     get position(): pc.Vec3 {
@@ -248,8 +257,7 @@ export class RivalRacer {
         let f = this.figures.get(nation);
         if (!f) {
             const team = TEAM[nation] ?? TEAM.SUI;
-            const mesh = buildFigure({ jacket: team.suit, pants: team.suit, bib: team.suit, helmet: team.helmet, skis: team.trim, poles: true }).toMesh(app.graphicsDevice);
-            f = new Figure(mesh, vertexColorMaterial, true);
+            f = new Figure({ jacket: team.suit, pants: team.suit, helmet: team.helmet, skis: team.trim, poles: true, cut: 'race' });
             this.figures.set(nation, f);
         }
         return f;
@@ -350,8 +358,7 @@ export class Ghost {
         material.useMetalness = true;
         material.metalness = 0;
         material.update();
-        const mesh = buildFigure({ jacket: [235, 240, 255], pants: [200, 210, 235], helmet: [235, 240, 255], skis: [200, 220, 255], poles: true }).toMesh(app.graphicsDevice);
-        this.figure = new Figure(mesh, material, false);
+        this.figure = new Figure({ jacket: [235, 240, 255], pants: [200, 210, 235], helmet: [235, 240, 255], skis: [200, 220, 255], poles: true, cut: 'race' }, material);
     }
 
     // Your best run on this course (false: you haven't got one yet)

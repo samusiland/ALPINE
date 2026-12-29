@@ -7,6 +7,7 @@ import { clockMinutes } from '../dayClock';
 import { weatherAt } from '../weatherCycle';
 import { addObstacle } from '../world/obstacles';
 import { buildRiders } from './resortSkiers.ts';
+import { peopleMaterial } from './people.ts';
 import type { ResortGround } from './resortGround.ts';
 
 // --------------------------------------------------
@@ -268,7 +269,7 @@ export class Terraces {
             }
             const entity = new pc.Entity(`people ${level}`);
             entity.addComponent('render', {
-                meshInstances: [new pc.MeshInstance(people.toMesh(device), vertexColorMaterial)],
+                meshInstances: [new pc.MeshInstance(people.toMesh(device), peopleMaterial)],
                 castShadows: true, receiveShadows: true
             });
             entity.enabled = false;

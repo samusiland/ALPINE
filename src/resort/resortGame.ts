@@ -309,7 +309,7 @@ export function createResortWorld(slug: string): World {
             skiJump?.setPeople(() => skiers.makeAdult(7));
             queues = new LiftQueues(ground, lifts, skiers);
             // (the ski patrol about the pistes by day)
-            later.push(() => { snowmobiles = new Snowmobiles(ground, skiers.pisteLines); });
+            later.push(() => { snowmobiles = new Snowmobiles(ground, skiers.pisteLines, (x, z) => skiers.closedAt(x, z)); });
             jobs = new ResortJobs(ground, skiers, village.places, middle);
             // (people on the pistes who need a hand)
             encounters = new Encounters(ground, skiers, village.places);
@@ -514,12 +514,12 @@ export function createResortWorld(slug: string): World {
             training.update(dt, races.active || !!mogulContest?.active || !!slopestyle?.active || jobs.busy || rescue.active);
             skiJump?.update(dt, racing);
             nightSky.update(daylight.night, cameraEntity.getPosition());
-            shops.update(racing);
-            restaurants.update(racing || properties.atOwnDoor());
+            shops.update(racing || rescue.guiding);
+            restaurants.update(racing || rescue.guiding || properties.atOwnDoor());
             climb?.update(dt, racing);
             wildlife?.update(dt, cameraEntity);
             windowDetails.update(dt, cameraEntity.getPosition());
-            tours.update(racing);
+            tours.update(racing || rescue.guiding);
             border.update(dt);
             properties.update(dt, racing);
             palace?.update(dt, racing);

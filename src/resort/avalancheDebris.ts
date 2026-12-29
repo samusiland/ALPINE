@@ -10,8 +10,8 @@ import { DRAWN_SPACING, type ResortGround } from './resortGround.ts';
 //   - the deposit: the snow piled up where it slowed down and stopped,
 //     deepest where it ran together in a hollow, with a ragged edge
 //   - chunks of the broken slab lying about on it
-//   - the crown: the fresh wall where the slab broke away, running down
-//     a little way either side
+//   - the crown: a low, soft step where the slab broke away, running
+//     down a little way either side
 //
 // It is all drawn in the mountain's own snow (createDebrisMaterial) and,
 // for the bed and the deposit, on the mountain's own triangles, each cut
@@ -27,7 +27,8 @@ const W = N + 1;
 const DEEPEST = 3.4;                // metres: the pile never gets much deeper
 const SETTLE = 1.3;                 // how quickly it piles up (a second)
 const BUDGET = 1.5;                  // ms a frame for drawing it anew while it moves
-const LIP = 12;                     // metres back from the crown until the untouched snow is level again
+const LIP = 7;                      // metres back from the crown until the untouched snow is level again
+const STEP = 0.9;                   // metres: how gently the crown's step climbs
 const CHUNKS = 260;                 // at most, a tile
 const REST = 1.2;                   // seconds a tile has been still before the chunks on it are drawn
 
@@ -40,6 +41,7 @@ interface Tile {
     still: number;                  // seconds since anything moved here
     chunked: boolean;
     dirty: number;                  // 2: changed, 1: only a neighbour did (its edge), 0: drawn as it is
+    dug: Float32Array;              // metres shovelled out of it
     humps: Float32Array;            // its own bumps (worked out once: see depth; 0 = not yet)
     lumps: Float32Array;
     base: Float32Array | null;      // the mountain's height here, its slopes and colours (W x W)
@@ -55,7 +57,7 @@ interface Tile {
 export interface Block { x: number; z: number; rx: number; rz: number; c: number; s: number; top: number; from: number; to: number; pile: Pile | null }
 interface Pile { mesh: pc.Mesh; positions: Float32Array }
 
-// One point of the fracture line: where, which way the untouched snow is, how high the wall
+// One point of the fracture line: where, which way the untouched snow is, how high the step
 export interface CrownPoint { x: number; z: number; ox: number; oz: number; wall: number }
 
 export class AvalancheDebris {
@@ -120,7 +122,7 @@ export class AvalancheDebris {
         let tile = this.tiles.get(key);
         if (!tile) {
             tile = {
-                i0: ti * N, j0: tj * N, bed: new Float32Array(N * N), goal: new Float32Array(N * N), now: new Float32Array(N * N),
+                i0: ti * N, j0: tj * N, bed: new Float32Array(N * N), goal: new Float32Array(N * N), now: new Float32Array(N * N), dug: new Float32Array(N * N),
                 settling: false, still: 0, chunked: false, dirty: 0, humps: new Float32Array(N * N), lumps: new Float32Array(N * N), base: null, slopes: null, colors: null, entity: null, mesh: null
             };
             this.tiles.set(key, tile);
@@ -199,7 +201,67 @@ export class AvalancheDebris {
         const full = DEEPEST * (1 - Math.exp(-deep / DEEPEST)), humps = tile.humps[k];
         const t = full * (0.4 + 1.15 * humps) - 0.3 * (1 - humps);
         if (t <= 0) return 0;
-        return t + tile.lumps[k] * Math.min(1, t);
+        return Math.max(0, t + tile.lumps[k] * Math.min(1, t) - tile.dug[k]);
+    }
+
+    // ---------- DIGGING ----------
+    // A pit dug down to somebody (resort/avalancheRescue.ts): the pile
+    // itself gets lower there, and round it lies what was shovelled out,
+    // a lumpy rim, lowest where you stand and heaped up where you throw it
+
+    private pit: pc.Entity | null = null;
+    private pitMesh: pc.Mesh | null = null;
+    private readonly pitLumps = Array.from({ length: 5 }, () => Math.random() * 6.3);
+
+    // `share` 0..1 how far down; `yaw`: which way you stand (radians, from its middle)
+    dig(x: number, z: number, share: number, depth: number, yaw: number) {
+        const down = Math.min(depth, 1.1) * share;
+        this.around(x, z, 2.6, (tile, k, _px, _pz, d) => {
+            const dug = down * Math.exp(-d * d / (2 * 0.95 * 0.95));
+            if (dug <= tile.dug[k]) return;
+            tile.dug[k] = dug;
+            tile.dirty = 2;
+        });
+        this.smash(this.touching(x, z, 1.3));
+        for (let n = 0; n < 4; n++) this.update(0);         // (drawn at once)
+        const RINGS = 16, SIDES = 40, inner = 0.42 + 0.42 * share, rim = 0.1 + 0.27 * share, reach = inner + 1.2;
+        const wave = this.pitLumps;
+        const height = (r: number, a: number) => {
+            const off = Math.abs(((a - yaw) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+            // (you throw it to your left: seen from the pit's middle, on your right of `yaw`)
+            const thrown = Math.exp(-Math.pow((((a - yaw + 1.5) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI) / 0.75, 2));
+            const top = rim * (0.12 + 0.88 * smooth((off - 0.45) / 0.8)) * (1 + 0.55 * thrown);
+            const rough = 1 + 0.12 * Math.sin(5 * a + wave[0]) + 0.09 * Math.sin(9 * a + wave[1] + r * 5) + 0.13 * Math.sin(r * 11 + wave[2] + 3 * a);
+            const ragged = inner * (1 + 0.07 * Math.sin(4 * a + wave[3]) + 0.05 * Math.sin(7 * a + wave[4]));
+            if (r < ragged) return -0.03 + (top * rough + 0.05) * Math.pow(smooth((r - ragged * 0.62) / (ragged * 0.38)), 1.4);
+            return top * rough * (1 - smooth((r - ragged - 0.14) / (reach - ragged - 0.14)));
+        };
+        const count = (RINGS + 1) * (SIDES + 1);
+        const positions = new Float32Array(count * 3), uv0 = new Float32Array(count * 2), uv1 = new Float32Array(count * 2);
+        const tangents = new Float32Array(count * 4), colors = new Uint8Array(count * 4), indices: number[] = [];
+        for (let r = 0; r <= RINGS; r++) for (let c = 0; c <= SIDES; c++) {
+            const k = r * (SIDES + 1) + c, a = (c % SIDES) / SIDES * Math.PI * 2;
+            const out = reach * r / RINGS, px = x + Math.sin(a) * out, pz = z + Math.cos(a) * out;
+            const up = height(out, a);
+            positions.set([px, this.ground.drawnHeight(px, pz) + this.sheet(px, pz) + up + (out < inner ? 0.035 : 0.03 - 0.1 * (1 - smooth(up / 0.08))), pz], k * 3);
+            uv0.set([px / 8, pz / 8], k * 2);
+            uv1.set([0.75, 1], k * 2);
+            colors.set([255, 255, 255, 0], k * 4);
+            if (r < RINGS && c < SIDES) indices.push(k, k + SIDES + 1, k + 1, k + 1, k + SIDES + 1, k + SIDES + 2);
+        }
+        const normals = new Float32Array(pc.calculateNormals(Array.from(positions), indices));
+        // (the seam where it closes)
+        for (let r = 0; r <= RINGS; r++) {
+            const p = r * (SIDES + 1) * 3, q = p + SIDES * 3;
+            for (let n = 0; n < 3; n++) normals[p + n] = normals[q + n] = (normals[p + n] + normals[q + n]) / 2;
+        }
+        for (let k = 0; k < count; k++) setTangent(tangents, normals, k);
+        if (!this.pitMesh) this.pitMesh = new pc.Mesh(app.graphicsDevice);
+        fill(this.pitMesh, positions, normals, tangents, uv0, uv1, colors, indices);
+        if (this.pit) return;
+        this.pit = new pc.Entity('Rescue pit');
+        this.pit.addComponent('render', { meshInstances: [new pc.MeshInstance(this.pitMesh, this.material)], castShadows: true, receiveShadows: true });
+        this.root.addChild(this.pit);
     }
 
     // The mountain under a tile: the heights the terrain is drawn with (a
@@ -280,9 +342,9 @@ export class AvalancheDebris {
     }
 
     // ---------- THE CROWN ----------
-    // A line of points along the fracture: a clean wall as high as the
-    // slab was thick, and behind it the untouched snow, level with the
-    // wall's top and running back to the mountain's own
+    // A line of points along the fracture: a low, soft step in the snow
+    // (the wind and the slide itself have rounded it off), and behind it
+    // the untouched snow, running back to the mountain's own
 
     setCrown(line: CrownPoint[]) {
         this.crown = line;
@@ -297,32 +359,25 @@ export class AvalancheDebris {
         if (line.length < 2) return;
         const g = this.ground, e = 1.2;
         const height = (x: number, z: number) => g.drawnHeight(x, z);
-        const back = [0, 0.5, 1.5, 3, 5, 8, LIP];
-        const rows = back.length + 2;               // (the wall's foot and its top first, then the lip)
+        // (metres behind the line: from the foot of the step, up it, and back)
+        const across = [-STEP, -STEP * 0.8, -STEP * 0.6, -STEP * 0.4, -STEP * 0.2, 0, 0.5, 1.5, 3, 5, LIP];
+        const rows = across.length;
         const count = line.length * rows;
         const positions = new Float32Array(count * 3), normals = new Float32Array(count * 3), tangents = new Float32Array(count * 4);
         const uv0 = new Float32Array(count * 2), uv1 = new Float32Array(count * 2), colors = new Uint8Array(count * 4).fill(255);
         const indices: number[] = [];
         line.forEach((p, n) => {
             for (let r = 0; r < rows; r++) {
-                const k = n * rows + r, wall = r < 2;
-                const d = wall ? 0 : back[r - 2];
-                const x = p.x + p.ox * d - (r === 0 ? p.ox * 0.12 : 0), z = p.z + p.oz * d - (r === 0 ? p.oz * 0.12 : 0);
-                const up = r === 0 ? -0.05 : lipHeight(p.wall, d);
-                positions.set([x, height(x, z) + up, z], k * 3);
-                if (wall) {
-                    // (facing down the slope, a little up)
-                    const l = Math.hypot(1, 0.25);
-                    normals.set([-p.ox / l, 0.25 / l, -p.oz / l], k * 3);
-                    tangents.set([-p.oz, 0, p.ox, 1], k * 4);
-                } else {
-                    const rise = (lipHeight(p.wall, d + 0.3) - lipHeight(p.wall, Math.max(0, d - 0.3))) / (d ? 0.6 : 0.3);
-                    setNormal(normals, tangents, k, (height(x + e, z) - height(x - e, z)) / (2 * e) + rise * p.ox, (height(x, z + e) - height(x, z - e)) / (2 * e) + rise * p.oz);
-                }
+                const k = n * rows + r, d = across[r];
+                const x = p.x + p.ox * d, z = p.z + p.oz * d;
+                const up = lipHeight(p.wall, d);
+                // (where it runs out it dips under the ground, so no edge shows)
+                positions.set([x, height(x, z) + up - 0.05 * (1 - smooth(up / 0.07)), z], k * 3);
+                const rise = (lipHeight(p.wall, d + 0.12) - lipHeight(p.wall, d - 0.12)) / 0.24;
+                setNormal(normals, tangents, k, (height(x + e, z) - height(x - e, z)) / (2 * e) + rise * p.ox, (height(x, z + e) - height(x, z - e)) / (2 * e) + rise * p.oz);
                 uv0.set([x / 8, z / 8], k * 2);
-                // (the wall: rock never shows on it)
-                uv1.set([0, wall ? 1 : smooth(up / 0.3)], k * 2);
-                colors[k * 4] = wall ? 0 : 255;
+                uv1.set([0, 1], k * 2);
+                colors[k * 4] = 255;
                 colors[k * 4 + 3] = 0;
             }
         });
@@ -337,7 +392,6 @@ export class AvalancheDebris {
         };
         for (let n = 0; n < line.length - 1; n++) {
             for (let r = 0; r < rows - 1; r++) {
-                if (r === 1) continue;              // (the wall's top and the lip's edge are the same place)
                 const p = n * rows + r, q = p + rows;
                 triangle(p, q, p + 1);
                 triangle(p + 1, q, q + 1);
@@ -362,7 +416,7 @@ export class AvalancheDebris {
             const dx = x - p.x - sx * t, dz = z - p.z - sz * t, d = Math.hypot(dx, dz);
             if (d >= best) continue;
             best = d;
-            height = dx * (p.ox + q.ox) + dz * (p.oz + q.oz) >= 0 ? lipHeight(p.wall + (q.wall - p.wall) * t, d) : 0;
+            height = lipHeight(p.wall + (q.wall - p.wall) * t, dx * (p.ox + q.ox) + dz * (p.oz + q.oz) >= 0 ? d : -d);
         }
         return best < LIP ? height : 0;
     }
@@ -543,7 +597,7 @@ function smooth(t: number): number {
 }
 
 function lipHeight(wall: number, d: number): number {
-    return wall * (1 - smooth((d - 0.4) / (LIP - 0.4)));
+    return d < 0 ? wall * smooth(1 + d / STEP) : wall * (1 - smooth(d / LIP));
 }
 
 function cellKey(cx: number, cz: number): number {

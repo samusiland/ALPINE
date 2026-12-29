@@ -168,7 +168,7 @@ export class LiftQueues {
         const p = this.spare[outfit].pop() ?? this.skiers.makePerson(outfit);
         p.down = 0;
         p.standing = 1;
-        p.wear(this.skiers.standing(outfit));
+        p.sit(false);
         return p;
     }
 
@@ -407,6 +407,7 @@ export class LiftQueues {
             for (let back = 45; back < way.length + 30; back += 30) {
                 const d = Math.max(0, way.length - back), at = pointOnWay(way, d);
                 if (!outOfSight(this.ground, at.x, at.z)) continue;
+                if (this.crossesClosed(way, d)) break;
                 const p = this.person();
                 p.snap(at.x, at.z, Math.atan2(at.dirX, at.dirZ) * 180 / Math.PI);
                 queue.coming.push(this.mover(p, way, d, 5));
@@ -414,12 +415,23 @@ export class LiftQueues {
             }
         }
         queue.coming = queue.coming.filter(m => {
+            // (nobody crosses your race's piste to get to a lift)
+            if (this.skiers.closedAt(m.p.x, m.p.z) && m.d < m.way.length - 6) { this.free(m.p); return false; }
             this.follow(m, queue.coming, dt, true);
             this.place(m.p, dt);
             if (m.d < m.way.length - 0.5) return true;
             queue.people.push(m.p);
             return false;
         });
+    }
+
+    // Does the rest of a way to the queue go over a piste closed for a race?
+    private crossesClosed(way: Way, from: number): boolean {
+        for (let d = from; d < way.length - 6; d += 6) {
+            const at = pointOnWay(way, d);
+            if (this.skiers.closedAt(at.x, at.z)) return true;
+        }
+        return false;
     }
 
     // Everyone up to their place
@@ -571,7 +583,7 @@ export class LiftQueues {
 
     private seat(line: LiftLine, i: number, p: Person, seat: number) {
         let tow: pc.Entity | null = null;
-        if (line.kind === 'chair') p.wear(this.skiers.seated(p.outfit));
+        if (line.kind === 'chair') p.sit(true);
         else {
             tow = this.spareTows.get(line.kind)?.pop() ?? this.lifts.makeTow(line);
             tow.enabled = true;
@@ -695,7 +707,7 @@ export class LiftQueues {
         if (this.leaving.length >= MOST_LEAVING) { this.free(p); return; }
         while (!this.wayOff(line, Infinity));
         const ways = this.offAt.get(line)!;
-        p.wear(this.skiers.standing(p.outfit));
+        p.sit(false);
         const off = ways[Math.floor(Math.random() * ways.length)];
         if (door) {
             const way = this.floorOf(line, true)!;
@@ -716,6 +728,8 @@ export class LiftQueues {
             const { p } = m;
             if (m.wait > 0) { m.wait -= dt; p.root.enabled = false; return true; }
             if (m.d > 25 && outOfSight(this.ground, p.x, p.z)) { this.free(p); return false; }
+            // (nobody skis onto your race's piste)
+            if ((m.rider || m.d > 6) && this.skiers.closedAt(p.x, p.z)) { this.free(p); return false; }
             if (m.rider) {
                 const to = m.rider.step(dt, this.skiers.pisteLinks);
                 if (to) p.moveTo(to.x, to.z, dt, m.rider.stopped ? 0 : m.rider.speed);

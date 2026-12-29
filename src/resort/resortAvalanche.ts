@@ -41,7 +41,8 @@ const DRAG = 0.0042;                // ...and its drag: about 30 m/s at most on 
 const BODY = 28;                    // metres of flowing snow behind each stream's front
 const SAMPLE = 3;                   // metres between the points of a stream's path
 const START_ZONE = 45;              // metres: the slab goes from here altogether, nothing stays
-const FLANK = 42;                   // metres: how far the crown's wall runs down each side
+const FLANK = 42;                   // metres: how far the crown runs down each side
+const CROWN = 0.24;                 // metres: how high its step is at most (soft: you ski, skin and walk over it)
 const CARRIED = 6;                  // seconds swept along at most, before it buries you
 const RESCUE_KIT = 6;               // seconds buried, with a transceiver
 const RESCUE_SEARCH = 10;           // ...without
@@ -191,6 +192,9 @@ export class ResortAvalanche {
         return this.slidesHere(x, z) > 0;
     }
 
+    // (what it has left, for digging in: resort/avalancheRescue.ts)
+    get debris(): AvalancheDebris | null { return this.slide?.debris ?? null; }
+
     // Is a slide still running (or its snow still settling)? Where did each of its streams stop (its
     // path, crown to front)? null: no slide
     slideState(): { running: boolean; paths: number[][] } | null {
@@ -237,7 +241,6 @@ export class ResortAvalanche {
             const h = player.heading * Math.PI / 180;
             return debris.underSkis(px, pz, Math.sin(h), Math.cos(h));
         };
-        this.lastLip = debris.lip(player.x, player.z);
         this.cooldown = COOLDOWN;
         playWhumpf();
         showTrick(message, 4);
@@ -409,6 +412,9 @@ export class ResortAvalanche {
                         this.caught = s;
                         slide.caughtYou = true;
                         this.carried = 0;
+                        // (half way into or out of your skis: never mind them now)
+                        player.gearChange = '';
+                        player.gearProgress = 0;
                         showTrick('CAUGHT IN THE AVALANCHE', 3);
                     }
                 }
@@ -417,16 +423,16 @@ export class ResortAvalanche {
             if (!slide.done) {
                 slide.debris.update(dt);
                 slide.debris.addChunks(player);
-                // (the wall runs down the sides as the snow beside it goes)
+                // (the crown runs down the sides as the snow beside it goes)
                 if (slide.broken < 2 && slide.age > (slide.broken ? 6 : 3)) {
                     slide.broken++;
                     this.breakCrown();
-                    this.lastLip = slide.debris.lip(player.x, player.z);
                 }
                 if (!this.running() && slide.broken === 2 && slide.debris.settled) slide.done = true;
             }
             if (!this.caught) this.meet(slide.debris);
             if (this.caught) this.carry(dt);
+            player.swept = !!this.caught;
             // the sound: the nearest moving front
             let near = Infinity, pan = 0;
             const cam = cameraEntity.getPosition(), right = cameraEntity.right;
@@ -449,33 +455,19 @@ export class ResortAvalanche {
     // ---------- SKIING INTO WHAT IT LEFT ----------
     // Debris is no powder: it sets hard as concrete in minutes. Over the
     // pile you're shaken about and slowed down (player.rubble, see
-    // player.ts); small chunks burst on your skis; a big one stops you,
-    // and so does the wall of the crown: fast, you go over your tips
+    // player.ts); small chunks burst on your skis; a big one stops you:
+    // fast, you go over your tips. (The crown's step you ski over)
     private lastX = 0;
     private lastZ = 0;
-    private lastY = 0;
-    private lastLip = 0;
 
     private meet(debris: AvalancheDebris) {
-        const x0 = this.lastX, z0 = this.lastZ, y0 = this.lastY, lip0 = this.lastLip;
-        this.lastX = player.x; this.lastZ = player.z; this.lastY = player.y;
-        this.lastLip = debris.lip(player.x, player.z);
+        const x0 = this.lastX, z0 = this.lastZ;
+        this.lastX = player.x; this.lastZ = player.z;
         const skiing = !player.riding && !player.onFoot && !player.climbing && !player.indoors && !player.gliding && !player.wingsuit;
         const pile = skiing && !player.airborne ? debris.pileAt(player.x, player.z) : 0;
         player.rubble = smoothstep(0.05, 0.45, pile);
         if (!skiing || Math.hypot(player.x - x0, player.z - z0) > 4) return;      // (moved: the map, a restart)
 
-        // the wall, from below: its top is well above where your boots
-        // were a moment ago (the ground has lifted you onto it by now)
-        if (this.lastLip - lip0 > 0.35 && this.ground.surfaceHeight(player.x, player.z) - y0 > 0.3) {
-            player.x = x0; player.z = z0;
-            player.airborne = false;
-            player.verticalVelocity = 0;
-            this.lastX = x0; this.lastZ = z0; this.lastLip = lip0;
-            this.knock('INTO THE WALL OF THE AVALANCHE!', 0);
-            player.y = this.lastY = this.ground.surfaceHeight(player.x, player.z);
-            return;
-        }
         const h = player.heading * Math.PI / 180, fx = Math.sin(h), fz = Math.cos(h);
         // (the front of the skis gets there first)
         const near = debris.touching(player.x + fx * 0.45, player.z + fz * 0.45, 0.55);
@@ -593,7 +585,7 @@ export class ResortAvalanche {
             const steps = Math.max(1, Math.round(l / 1.1));
             for (let i = 0; i < steps; i++) {
                 const t = i / steps;
-                line.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, ox: 0, oz: 0, wall: (p.share + (q.share - p.share) * t) * slide.depth });
+                line.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, ox: 0, oz: 0, wall: (p.share + (q.share - p.share) * t) * Math.min(CROWN, slide.depth * 0.25) });
             }
         }
         const outward = line.map((p, k) => {
@@ -609,7 +601,8 @@ export class ResortAvalanche {
             const step = (noise(p.x / 7, p.z / 7) - 0.5) * 5 + (noise(p.x / 1.9 + 5, p.z / 1.9) - 0.5) * 1.1;
             p.x += ox * step; p.z += oz * step;
             p.ox = ox; p.oz = oz;
-            p.wall *= 0.8 + 0.4 * noise(p.x / 9 + 3, p.z / 9);
+            // (broken away and blown in: in places there's hardly a step)
+            p.wall *= smoothstep(0.15, 0.8, noise(p.x / 6 + 3, p.z / 6)) * (0.75 + 0.5 * noise(p.x / 1.7, p.z / 1.7 + 9));
         });
         slide.debris.setCrown(line);
     }

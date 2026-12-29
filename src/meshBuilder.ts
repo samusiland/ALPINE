@@ -41,14 +41,19 @@ export class MeshBuilder {
     // instead of breaking at the joint. Set it before adding shapes.
     skin: ((x: number, y: number, z: number) => [number, number][]) | null = null;
     private skinned = false;
+    // How shiny the next shapes are (0-255, kept in the colours' alpha: only
+    // materials with glossVertexColor look at it), and whether they're smooth
+    // (no fabric pattern on them)
+    shine = 255;
+    plain = false;
     private boneIndices: number[] = [];
     private boneWeights: number[] = [];
 
     private addVertex(x: number, y: number, z: number, nx: number, ny: number, nz: number, color: RGB, u = 0, v = 0) {
         this.positions.push(x, y, z);
         this.normals.push(nx, ny, nz);
-        this.colors.push(color[0], color[1], color[2], 255);
-        this.uvs.push(u, v);
+        this.colors.push(color[0], color[1], color[2], this.shine);
+        this.uvs.push(this.plain ? 0 : u, this.plain ? 0 : v);
         this.pushInfluences(this.skin ? this.skin(x, y, z) : [[0, 1]]);
         if (this.skin) this.skinned = true;
         return this.positions.length / 3 - 1;
@@ -83,6 +88,47 @@ export class MeshBuilder {
         this.boneWeights.push(...other.boneWeights);
         for (const index of other.indices) this.indices.push(index + first);
         if (other.skinned) this.skinned = true;
+    }
+
+    // Colours everything built so far, point by point: `color` gets each
+    // point and says its colour (null: as it is)
+    paint(color: (x: number, y: number, z: number) => RGB | null) {
+        for (let i = 0; i < this.positions.length; i += 3) {
+            const c = color(this.positions[i], this.positions[i + 1], this.positions[i + 2]);
+            if (!c) continue;
+            const k = i / 3 * 4;
+            this.colors[k] = c[0]; this.colors[k + 1] = c[1]; this.colors[k + 2] = c[2];
+        }
+    }
+
+    // The same shapes with the joints moved: a copy in that pose, no longer
+    // bending (`bones`: for each joint, from where it was built to where it is)
+    posed(bones: pc.Mat4[]): MeshBuilder {
+        const out = new MeshBuilder();
+        const count = this.positions.length / 3;
+        out.positions = new Array(count * 3);
+        out.normals = new Array(count * 3);
+        for (let v = 0; v < count; v++) {
+            const x = this.positions[v * 3], y = this.positions[v * 3 + 1], z = this.positions[v * 3 + 2];
+            const a = this.normals[v * 3], b = this.normals[v * 3 + 1], c = this.normals[v * 3 + 2];
+            let px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0;
+            for (let k = 0; k < 4; k++) {
+                const w = this.boneWeights[v * 4 + k];
+                if (!w) continue;
+                const m = bones[this.boneIndices[v * 4 + k]].data;
+                px += w * (m[0] * x + m[4] * y + m[8] * z + m[12]); py += w * (m[1] * x + m[5] * y + m[9] * z + m[13]); pz += w * (m[2] * x + m[6] * y + m[10] * z + m[14]);
+                nx += w * (m[0] * a + m[4] * b + m[8] * c); ny += w * (m[1] * a + m[5] * b + m[9] * c); nz += w * (m[2] * a + m[6] * b + m[10] * c);
+            }
+            const l = Math.hypot(nx, ny, nz) || 1;
+            out.positions[v * 3] = px; out.positions[v * 3 + 1] = py; out.positions[v * 3 + 2] = pz;
+            out.normals[v * 3] = nx / l; out.normals[v * 3 + 1] = ny / l; out.normals[v * 3 + 2] = nz / l;
+            out.boneIndices.push(0, 0, 0, 0);
+            out.boneWeights.push(1, 0, 0, 0);
+        }
+        out.colors = this.colors.slice();
+        out.uvs = this.uvs.slice();
+        out.indices = this.indices.slice();
+        return out;
     }
 
     // Reshape ("sculpt") everything built so far: `move` gets each point
@@ -476,7 +522,7 @@ export class MeshBuilder {
 
     // The raw lists (for code that moves the points itself every frame)
     get arrays() {
-        return { positions: this.positions, normals: this.normals, colors: this.colors, indices: this.indices };
+        return { positions: this.positions, normals: this.normals, colors: this.colors, indices: this.indices, bones: this.boneIndices, weights: this.boneWeights };
     }
 
     // Tangents tell the graphics card which way the texture runs across the

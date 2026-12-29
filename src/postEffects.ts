@@ -23,8 +23,9 @@ export function createPostEffects() {
     frame.rendering.sharpness = 0.25;
 
     frame.ssao.type = pc.SSAOTYPE_LIGHTING;
-    frame.ssao.intensity = 0.55;
-    frame.ssao.radius = 1.2;
+    // (gently: snow throws light into every corner, none is black)
+    frame.ssao.intensity = 0.26;
+    frame.ssao.radius = 1.0;
     frame.ssao.samples = 12;
     frame.ssao.blurEnabled = true;
 

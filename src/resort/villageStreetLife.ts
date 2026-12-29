@@ -10,6 +10,7 @@ import { drawOnlyWhenSeen } from './drawDistance.ts';
 import { glowsAtNight } from './nightLights.ts';
 import { insidePolygon } from './osm.ts';
 import { buildRiders } from './resortSkiers.ts';
+import { peopleMaterial } from './people.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
 import type { Place } from './villageData.ts';
@@ -174,7 +175,7 @@ export class VillageStreetLife {
             m.append(local, matrix);
             const e = new pc.Entity(`${f.name} people ${level}`);
             e.addComponent('render', {
-                meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), vertexColorMaterial)],
+                meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), peopleMaterial)],
                 castShadows: true, receiveShadows: true
             });
             e.enabled = false;

@@ -1817,6 +1817,13 @@ body.piste-map-open .now-playing {
 /* The Matterhorn climb: the story told on a dark screen (the night at
    the hut, the way down) */
 /* the avalanche rescue: the transceiver's read-out (orange, like one) */
+/* (low and small while you dig) */
+.rescue-hint.low {
+    bottom: 14px;
+    font-size: 12px;
+    padding: 7px 16px;
+}
+
 .rescue-hint {
     border-bottom-color: #ff7a14;
     font-variant-numeric: tabular-nums;
@@ -2723,6 +2730,16 @@ body.podium-on #hud > *:not(.podium-card) { opacity: 0 !important; }
 .tv-wipe { position: absolute; top: 0; bottom: 0; left: -40%; width: 30%; background: linear-gradient(90deg, transparent, rgba(29, 63, 143, 0.95) 30%, rgba(29, 63, 143, 0.95) 70%, transparent); opacity: 0; }
 .tv-wipe.go { animation: tv-wipe 0.45s ease-in-out; }
 @keyframes tv-wipe { 0% { left: -40%; opacity: 1; } 100% { left: 110%; opacity: 1; } }
+
+/* the film of an avalanche rescue (resort/rescueScene.ts): black bars and a caption */
+.scene-bars { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 0.3s; background: linear-gradient(#000 0 9%, transparent 9% 91%, #000 91%); }
+body.scene-on .scene-bars { opacity: 1; }
+.scene-card { position: absolute; left: 4vw; bottom: calc(9% + 22px); max-width: 80vw; color: #fff; opacity: 0; transform: translateY(8px); transition: opacity 0.6s, transform 0.6s; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75); pointer-events: none; }
+.scene-card.open { opacity: 1; transform: none; }
+.scene-title { font-size: 20px; font-weight: 800; letter-spacing: 1px; }
+.scene-line { margin-top: 4px; font-size: 13px; font-weight: 600; letter-spacing: 1px; opacity: 0.92; }
+.scene-keys { margin-top: 8px; font-size: 10px; letter-spacing: 2px; opacity: 0.6; }
+body.scene-on #hud > *:not(.scene-card):not(.scene-bars) { opacity: 0 !important; }
 
 /* The hoist operator's radar on a rescue flight (resort/heliRescue.ts):
    you in the middle, the patient as a dot, 10 m to the ring */

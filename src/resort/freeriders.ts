@@ -71,7 +71,8 @@ export class Freeriders {
             if (!r.done) this.ride(r, dt);
             r.person.place(this.ground, dt);
             // (at the bottom they wait for friends, and go once you're away)
-            if (r.done && Math.hypot(r.person.x - camera.x, r.person.z - camera.z) > 250) {
+            // (or your race is on this piste)
+            if (r.done && Math.hypot(r.person.x - camera.x, r.person.z - camera.z) > 250 || this.skiers.closedAt(r.person.x, r.person.z)) {
                 r.person.remove();
                 this.riders.splice(this.riders.indexOf(r), 1);
             }

@@ -445,8 +445,12 @@ const SKY_LIGHT = `
     #endif
 #endif
 uniform vec3 nightFill;         // at night: the snow's glow on bare rock (daylight.ts)
+uniform vec3 snowBounce;        // by day: the light off the snow (engine.ts, daylight.ts)
 void addAmbient(vec3 worldNormal) {
     dDiffuseLight += nightFill * tRock;
+    // (a steep face sees little sky, but it does see the slopes across from
+    // it: in the shade it's blue, never black)
+    dDiffuseLight += snowBounce * (1.5 * (0.5 - 0.5 * worldNormal.y) + 0.05) * (1.0 + 1.6 * tRock) * vec3(0.8, 0.9, 1.0);
     #if LIT_AMBIENT_SOURCE == ENVALATLAS
         vec3 dir = normalize(cubeMapRotate(worldNormal) * vec3(-1.0, 1.0, 1.0));
         vec2 uv = mapUv(toSphericalUv(dir), vec4(128.0, 256.0 + 128.0, 64.0, 32.0) / atlasSize);
@@ -477,7 +481,8 @@ void getAO() {
 const AO_DIFFUSE = `
 void occludeDiffuse(float ao) {
     float screen = clamp(ao / max(dAo, 0.001), 0.0, 1.0);
-    dDiffuseLight *= dAo * mix(screen, 1.0, tMogul * 0.85);
+    // (however deep a place is, some light comes in off the snow)
+    dDiffuseLight *= mix(0.42, 1.0, dAo) * mix(screen, 1.0, tMogul * 0.85);
 }
 `;
 

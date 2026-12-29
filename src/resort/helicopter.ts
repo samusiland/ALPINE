@@ -43,11 +43,11 @@ function hexRgb(hex: string): RGB {
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-function paintFromSettings() {
-    WHITE = hexRgb(settings.heli.body);
+function paintFromSettings(paint = settings.heli) {
+    WHITE = hexRgb(paint.body);
     // (the belly a shade darker than the body)
     BELLY = WHITE.map(c => Math.round(c * 0.86)) as RGB;
-    STRIPE = hexRgb(settings.heli.stripe);
+    STRIPE = hexRgb(paint.stripe);
 }
 const INSIDE: RGB = [26, 28, 32];       // (seen through the glass)
 const FRAME: RGB = [38, 40, 44];
@@ -322,7 +322,8 @@ function discTexture(): pc.Texture {
     return texture;
 }
 
-export function createHelicopter(macro: MacroMaps): Helicopter {
+// (`colors`: somebody else's machine, not in your paint)
+export function createHelicopter(macro: MacroMaps, colors?: { body: string; stripe: string }): Helicopter {
     const device = app.graphicsDevice;
     const paint = new pc.StandardMaterial();
     paint.diffuseVertexColor = true;
@@ -355,7 +356,7 @@ export function createHelicopter(macro: MacroMaps): Helicopter {
     const root = new pc.Entity('Helicopter');
     const body = new pc.Entity('Helicopter body');
     root.addChild(body);
-    paintFromSettings();
+    paintFromSettings(colors);
     const shellShape = new MeshBuilder(), glassShape = new MeshBuilder();
     cabin(shellShape, glassShape);
     tail(shellShape);

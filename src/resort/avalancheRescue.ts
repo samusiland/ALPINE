@@ -8,8 +8,11 @@ import { showTrick } from '../hud';
 import { earn, career, saveCareer } from '../career';
 import { avalancheDanger, hasKit } from '../avalanche';
 import { soundSystem, soundOutput } from '../audio';
+import { throwSnow } from '../effects/snowSpray';
+import { takeShovel, moveShovel, bladeAt, SCOOP, THROW_AT } from './shovel.ts';
 import { applyMountainLight } from './terrainMaterial.ts';
-import { buildLook, PIVOTS } from './villagePeople.ts';
+import { ADULT_OUTFITS, dressOf, OUTFITS } from './resortSkiers.ts';
+import { RescueScene, type Found } from './rescueScene.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { ResortAvalanche } from './resortAvalanche.ts';
@@ -27,6 +30,7 @@ import type { ResortAvalanche } from './resortAvalanche.ts';
 //   3. FINE SEARCH: closer than 3 m, stop, skis off (F), and probe (P)
 //      where the distance is smallest until you hit them
 //   4. DIG: hold SPACE to shovel down to them
+//   5. a short film of the rescue (rescueScene.ts)
 // No transceiver? You can't search: raise the alarm (ENTER) and Air
 // Zermatt's helicopter does it. (The kit is sold in the ski shops.)
 // The ski patrol's call-outs (job board, resortJobs.ts) start one too:
@@ -42,11 +46,12 @@ const SIGNAL_RANGE = 60;            // metres: a transceiver's reach
 const FINE = 3;                     // metres: the fine search
 const PROBE_HIT = 0.9;              // metres: the probe finds them this close
 const DIG_RATE = 0.09;              // metres of snow dug a second (holding SPACE)
+const STAND = 1.0;                  // metres from the middle of the pit you stand to dig
 const GOOD = 150, COLD = 300;       // seconds buried: well / hypothermic / critical
 const GIVE_UP = 900;                // seconds: then Air Zermatt finishes it
 const TOO_FAR = 1500;               // metres away: you've left, the helicopter takes over
 
-type Phase = 'idle' | 'sliding' | 'search' | 'dig' | 'done';
+type Phase = 'idle' | 'sliding' | 'search' | 'dig' | 'coming' | 'scene' | 'done';
 
 const ARROWS = ['↑', '↖', '←', '↙', '↓', '↘', '→', '↗'];
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -72,12 +77,14 @@ export class AvalancheRescue {
     outcome: 'well' | 'cold' | 'critical' | 'handed' | null = null;
     private keys = { enter: false, probe: false, cancel: false };
     private readonly props: pc.Entity[] = [];       // the ski sticking out, the probe, the pit, them
-    private pit: pc.Entity | null = null;
+    private scoop = 0;                              // how far through a scoop of the shovel (0..1)
+    private shovelOut = false;
     // your one probe: pushed in, and (a miss) pulled out again and taken
     // along to the next try; a strike stays in, marking them, till they're out
     private probeStick: pc.Entity | null = null;
     private probeOut = 0;                           // seconds till you pull a miss out
-    private pile: pc.Entity | null = null;
+    private readonly film: RescueScene;
+    private coming = 0;                             // seconds till Air Zermatt is there (you raised the alarm)
 
     constructor(ground: ResortGround, avalanche: ResortAvalanche, macro: MacroMaps) {
         this.ground = ground;
@@ -90,6 +97,7 @@ export class AvalancheRescue {
         applyMountainLight(this.material, macro);
         this.material.update();
 
+        this.film = new RescueScene(ground, macro);
         this.hint = document.createElement('div');
         this.hint.className = 'race-hint rescue-hint';
         document.querySelector('#hud')!.appendChild(this.hint);
@@ -100,6 +108,11 @@ export class AvalancheRescue {
             else if (k === 'p') this.keys.probe = true;
             else if (k === 'x') this.keys.cancel = true;
         });
+    }
+
+    // (its read-out is on the screen: other hints wait)
+    get guiding(): boolean {
+        return this.phase === 'sliding' || this.phase === 'search' || this.phase === 'dig' || this.phase === 'coming' || this.phase === 'scene';
     }
 
     get active(): boolean {
@@ -117,13 +130,17 @@ export class AvalancheRescue {
     // Before the player moves: digging holds you in place (SPACE digs, it doesn't jump)
     beforePlayer(input: PlayerInput) {
         player.digging = false;
-        if (this.phase !== 'dig' || !player.onFoot) return;
+        if (this.film.active) {
+            // (you're watching: your keys wait)
+            input.jump = input.accelerate = input.brake = input.left = input.right = false;
+            return;
+        }
         const d = Math.hypot(player.x - this.victim.x, player.z - this.victim.z);
-        if (d > 2.5) return;
+        if (this.phase !== 'dig' || !player.onFoot || d > 2.5) { this.putShovelAway(); return; }
         if (input.jump) {
             player.digging = true;
             input.accelerate = false; input.brake = false; input.left = false; input.right = false;
-        }
+        } else if (input.accelerate || input.brake) this.putShovelAway();
         input.jump = false;
     }
 
@@ -140,6 +157,12 @@ export class AvalancheRescue {
             case 'sliding': this.sliding(keys); break;
             case 'search': this.search(dt, keys); break;
             case 'dig': this.digging(dt, keys); break;
+            case 'coming': this.onItsWay(dt); break;
+            case 'scene':
+                this.setHint('');
+                if (keys.enter || keys.cancel) this.film.skip();
+                this.film.update(dt);
+                break;
             case 'done':
                 this.doneTime += dt;
                 if (this.doneTime > 25 || Math.hypot(player.x - this.victim.x, player.z - this.victim.z) > 250) this.reset();
@@ -199,9 +222,23 @@ export class AvalancheRescue {
         if (this.noKit(keys)) return;
         this.setHint(`AVALANCHE ${this.away(this.where)} · A SKIER IS BURIED\nGET THERE FAST · TRANSCEIVER ON SEARCH`);
         if (state.running) return;
-        // it has stopped: they're under the debris, near the front of one
-        // of the middle streams (where the snow piles up deepest)
-        const paths = state.paths;
+        // it has stopped
+        const { path, n, back } = this.settle(state.paths);
+        this.buried = 0;
+        this.dug = 0;
+        this.phase = 'search';
+        // sometimes something of theirs shows on the surface: a ski
+        if (Math.random() < 0.45) {
+            const p = (n - 1 - back - 2) * 2;
+            const cx = path[Math.max(0, p)], cz = path[Math.max(0, p) + 1];
+            this.addSki(cx + (Math.random() - 0.5) * 4, cz + (Math.random() - 0.5) * 4);
+        }
+        showTrick(hasKit() ? 'IT HAS STOPPED · SEARCH THE DEBRIS!' : 'IT HAS STOPPED', 3);
+    }
+
+    // They're under the debris, near the front of one of the middle
+    // streams (where the snow piles up deepest)
+    private settle(paths: number[][]) {
         const middle = paths.slice(Math.floor(paths.length / 3), Math.ceil(paths.length * 2 / 3));
         // (a few places, until one is properly deep; or else the deepest)
         const deep = (x: number, z: number) => this.ground.extraHeight?.(x, z) ?? 0;
@@ -217,16 +254,7 @@ export class AvalancheRescue {
         let sx = 0, sz = 0;
         for (const p of paths) { sx += p[p.length - 2]; sz += p[p.length - 1]; }
         this.debrisMiddle = { x: sx / paths.length, z: sz / paths.length };
-        this.buried = 0;
-        this.dug = 0;
-        this.phase = 'search';
-        // sometimes something of theirs shows on the surface: a ski
-        if (Math.random() < 0.45) {
-            const p = (n - 1 - back - 2) * 2;
-            const cx = path[Math.max(0, p)], cz = path[Math.max(0, p) + 1];
-            this.addSki(cx + (Math.random() - 0.5) * 4, cz + (Math.random() - 0.5) * 4);
-        }
-        showTrick(hasKit() ? 'IT HAS STOPPED · SEARCH THE DEBRIS!' : 'IT HAS STOPPED', 3);
+        return { path, n, back };
     }
 
     // Without a transceiver: all you can do is raise the alarm
@@ -236,12 +264,37 @@ export class AvalancheRescue {
             this.called = true;
             earn(0, 25, 'YOU RAISED THE ALARM');
             showTrick('AIR ZERMATT IS ON ITS WAY · THEIR HELICOPTER WILL SEARCH', 4);
-            this.finishUp();
+            this.phase = 'coming';
+            this.coming = 5;
             return true;
         }
         if (keys.cancel) { this.reset(); return true; }
         this.setHint(`AVALANCHE ${this.away(this.where)} · A SKIER IS BURIED\nYOU HAVE NO TRANSCEIVER TO SEARCH WITH · ENTER: CALL AIR ZERMATT (144)`);
         return true;
+    }
+
+    // The alarm raised: once it has all come to rest, you see them found
+    private onItsWay(dt: number) {
+        const state = this.avalanche.slideState();
+        this.setHint('AIR ZERMATT IS ON ITS WAY');
+        if (state?.running) return;
+        this.coming -= dt;
+        if (this.coming > 0) return;
+        if (state && !this.debrisMiddle) this.settle(state.paths);
+        const at = this.debrisMiddle ? this.victim : null;
+        // (not while you're busy with something else, or already gone)
+        const busy = player.riding || player.climbing || player.gliding || player.wingsuit || player.inHeli || player.crashTimer > 0 || player.airborne;
+        if (!state || !at || busy || Math.hypot(player.x - at.x, player.z - at.z) > 700) { this.finishUp(); return; }
+        this.show('alarm', at, 'AIR ZERMATT FOUND THEM', 'ALIVE, THANKS TO YOUR CALL · FLOWN TO HOSPITAL IN VISP', () => this.finishUp());
+    }
+
+    // The film of it, and then what comes of it
+    private show(how: Found, pit: { x: number; z: number }, title: string, line: string, onDone: () => void) {
+        this.phase = 'scene';
+        this.setHint('');
+        this.putShovelAway();
+        if (this.probeStick) this.probeStick.enabled = false;       // (pulled out and packed away)
+        this.film.start({ pit, you: { x: player.x, z: player.z }, how, who: dressOf(OUTFITS[Math.floor(Math.random() * ADULT_OUTFITS)].look), title, line, onDone });
     }
 
     // ---------- THE SEARCH ----------
@@ -307,10 +360,13 @@ export class AvalancheRescue {
         if (player.digging) {
             this.dug += DIG_RATE * dt;
             player.heading = Math.atan2(this.victim.x - player.x, this.victim.z - player.z) * 180 / Math.PI;
-            player.skisOnBack = true;
-            this.drawPit();
-            this.shovelSound(dt);
+            // (up to the edge of the pit)
+            const step = Math.max(-dt * 1.2, Math.min(dt * 1.2, d - STAND));
+            player.x += (this.victim.x - player.x) / (d || 1) * step;
+            player.z += (this.victim.z - player.z) / (d || 1) * step;
+            if (!this.shovelOut) { this.shovelOut = true; takeShovel(true); this.scoop = 0; this.drawPit(); }
         }
+        if (this.shovelOut) this.shovelling(dt);
         const left = Math.max(0, this.victim.depth - this.dug);
         const bar = Math.round(Math.min(1, this.dug / this.victim.depth) * 12);
         this.setHint(d > 2.5
@@ -319,32 +375,48 @@ export class AvalancheRescue {
         if (this.dug >= this.victim.depth) this.freed();
     }
 
-    private freed() {
-        const t = this.buried;
-        this.showVictim();
-        if (this.patrol) {
-            // (the job pays: see resortJobs.ts)
-            this.outcome = t < GOOD ? 'well' : t < COLD ? 'cold' : 'critical';
-            showTrick(t < GOOD ? 'YOU FOUND THEM! COLD AND SHAKEN, BUT WELL · AIR ZERMATT FLIES THEM DOWN'
-                : t < COLD ? 'ALIVE, BUT VERY COLD · AIR ZERMATT FLIES THEM TO HOSPITAL IN VISP'
-                : 'UNCONSCIOUS · AIR ZERMATT\'S DOCTOR TAKES OVER · YOU DID ALL YOU COULD', 5);
-        } else if (t < GOOD) {
-            earn(400, 350, 'BURIED SKIER FOUND ALIVE AND WELL');
-            showTrick('YOU FOUND THEM! COLD AND SHAKEN, BUT WELL · AIR ZERMATT FLIES THEM DOWN', 5);
-        } else if (t < COLD) {
-            earn(200, 220, 'BURIED SKIER FOUND ALIVE');
-            showTrick('ALIVE, BUT VERY COLD · AIR ZERMATT FLIES THEM TO HOSPITAL IN VISP', 5);
-        } else {
-            earn(0, 120, 'BURIED SKIER DUG OUT');
-            showTrick('UNCONSCIOUS · AIR ZERMATT\'S DOCTOR TAKES OVER · YOU DID ALL YOU COULD', 5);
+    // One scoop after another while you dig (stopping, you finish the one you're at)
+    private shovelling(dt: number) {
+        const was = this.scoop;
+        if (player.digging || was > 0) this.scoop += dt / SCOOP;
+        if (was < 0.26 && this.scoop >= 0.26) this.shovelSound(true);
+        if (was < THROW_AT && this.scoop >= THROW_AT) {
+            this.shovelSound(false);
+            this.drawPit();
+            const p = bladeAt(new pc.Vec3()), h = player.heading * Math.PI / 180;
+            const lx = Math.cos(h), lz = -Math.sin(h);
+            throwSnow(p.x, p.y, p.z, lx * 2.6 + Math.sin(h) * 0.5, 1.5, lz * 2.6 + Math.cos(h) * 0.5, 14);
         }
-        // (the probe pulled out and packed away)
-        if (this.probeStick) this.probeStick.enabled = false;
+        if (this.scoop >= 1) this.scoop = player.digging ? this.scoop - 1 : 0;
+        moveShovel(this.scoop);
+    }
+
+    private putShovelAway() {
+        if (!this.shovelOut) return;
+        this.shovelOut = false;
+        takeShovel(false);
+    }
+
+    private freed() {
+        const how: Found = this.buried < GOOD ? 'well' : this.buried < COLD ? 'cold' : 'critical';
+        const t = Math.floor(this.buried), under = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+        this.show(how, this.victim, `OUT AFTER ${under} MINUTES UNDER THE SNOW`,
+            how === 'well' ? 'COLD AND SHAKEN, BUT WELL · AIR ZERMATT FLIES THEM DOWN'
+                : how === 'cold' ? 'ALIVE, BUT VERY COLD · AIR ZERMATT FLIES THEM TO HOSPITAL IN VISP'
+                : 'UNCONSCIOUS · AIR ZERMATT\'S DOCTOR TAKES OVER', () => this.saved(how));
+    }
+
+    private saved(how: Found) {
+        // (on a call-out the job pays: see resortJobs.ts)
+        if (this.patrol) this.outcome = how === 'well' ? 'well' : how === 'cold' ? 'cold' : 'critical';
+        else if (how === 'well') earn(400, 350, 'BURIED SKIER FOUND ALIVE AND WELL');
+        else if (how === 'cold') earn(200, 220, 'BURIED SKIER FOUND ALIVE');
+        else earn(0, 120, 'BURIED SKIER DUG OUT');
+        if (!this.patrol) showTrick(how === 'critical' ? 'YOU DID ALL YOU COULD' : 'YOU SAVED A LIFE TODAY', 4);
         career.rescues = (career.rescues ?? 0) + 1;
         saveCareer();
         this.phase = 'done';
         this.doneTime = 0;
-        if (player.onFoot) player.skisOnBack = false;
     }
 
     private finishUp() {
@@ -352,14 +424,14 @@ export class AvalancheRescue {
         this.phase = 'done';
         this.doneTime = 20;
         this.setHint('');
-        if (player.onFoot) player.skisOnBack = false;
+        this.putShovelAway();
     }
 
     private reset() {
         for (const e of this.props) e.destroy();
         this.props.length = 0;
-        this.pit = null;
-        this.pile = null;
+        this.film.stop();
+        this.putShovelAway();
         this.probeStick = null;
         this.probeOut = 0;
         this.phase = 'idle';
@@ -394,6 +466,7 @@ export class AvalancheRescue {
         this.shown = text;
         this.hint.textContent = text;
         this.hint.style.display = text ? 'block' : 'none';
+        this.hint.classList.toggle('low', this.phase === 'dig');         // (so you see yourself dig)
     }
 
     // ---------- SOUNDS ----------
@@ -422,16 +495,12 @@ export class AvalancheRescue {
         osc.stop(t + 0.1);
     }
 
-    private shovelClock = 0;
     // the shovel biting into the hard debris, and the snow thrown aside
-    private shovelSound(dt: number) {
-        this.shovelClock -= dt;
-        if (this.shovelClock > 0) return;
-        this.shovelClock = 0.55;
+    private shovelSound(bite: boolean) {
         const ctx = soundSystem();
         if (!ctx) return;
         const t = ctx.currentTime;
-        const length = 0.25;
+        const length = bite ? 0.2 : 0.34;
         const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * length), ctx.sampleRate);
         const data = buffer.getChannelData(0);
         for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 2);
@@ -439,10 +508,10 @@ export class AvalancheRescue {
         src.buffer = buffer;
         const filter = ctx.createBiquadFilter();
         filter.type = 'bandpass';
-        filter.frequency.value = 900;
+        filter.frequency.value = bite ? 1500 : 620;
         filter.Q.value = 0.8;
         const gain = ctx.createGain();
-        gain.gain.value = 0.12;
+        gain.gain.value = bite ? 0.15 : 0.09;
         src.connect(filter).connect(gain).connect(soundOutput());
         src.start(t);
     }
@@ -480,66 +549,9 @@ export class AvalancheRescue {
         this.probeStick.setPosition(x, this.ground.surfaceHeight(x, z), z);
     }
 
-    // the pit (a shaded hollow) and the snow thrown out beside it
+    // the pit, as deep as you've dug (avalancheDebris.ts draws it)
     private drawPit() {
-        const k = Math.min(1, this.dug / this.victim.depth);
-        const { x, z } = this.victim;
-        const y = this.ground.surfaceHeight(x, z);
-        if (!this.pit) {
-            const b = new MeshBuilder();
-            b.addEllipsoid([0, 0, 0], [1, 0.04, 1], { sides: 18, stacks: 4, to: Math.PI * 0.5, color: [150, 168, 196] });
-            b.addEllipsoid([0, 0.01, 0], [0.75, 0.04, 0.75], { sides: 16, stacks: 4, to: Math.PI * 0.5, color: [108, 126, 158] });
-            this.pit = this.addEntity('Rescue pit', b, x, y + 0.01, z);
-            const pile = new MeshBuilder();
-            // (shovelled-out lumps of hard debris, thrown in a heap)
-            for (let i = 0; i < 16; i++) {
-                const a = Math.random() * Math.PI * 2, r = Math.random() * 0.55;
-                const size = 0.12 + Math.random() * 0.2;
-                const shade = 226 + Math.round(Math.random() * 22);
-                pile.addEllipsoid([Math.cos(a) * r, 0.08 + Math.random() * 0.22, 1.35 + Math.sin(a) * r * 0.7],
-                    [size * (0.8 + Math.random() * 0.5), size * 0.7, size * (0.8 + Math.random() * 0.5)],
-                    { sides: 7, stacks: 4, color: [shade - 6, shade - 2, Math.min(255, shade + 5)] });
-            }
-            const toYou = Math.atan2(player.x - x, player.z - z) * 180 / Math.PI;
-            this.pile = this.addEntity('Dug snow', pile, x, y - 0.3, z, toYou + 70);
-        }
-        const r = 0.5 + 0.8 * k;
-        this.pit.setLocalScale(r, 1, r * 1.3);
-        this.pile!.setLocalScale(0.4 + k, 0.3 + k, 0.4 + k);
-        this.pile!.setPosition(x, y - 0.3 + 0.3 * k, z);
-    }
-
-    // them, dug out: standing up at the edge of the pit
-    private showVictim() {
-        const random = (() => { let s = Math.floor(Math.random() * 1e6) + 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
-        const look = buildLook(random, false, false);
-        const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [];
-        // (the pieces put back at their pivots, as the figure stands)
-        for (const part of look.parts) {
-            const [px, py, pz] = PIVOTS[part.kind];
-            const first = positions.length / 3;
-            for (let k = 0; k < part.positions.length; k += 3) {
-                positions.push(part.positions[k] + px, part.positions[k + 1] + py, part.positions[k + 2] + pz);
-            }
-            normals.push(...part.normals);
-            colors.push(...part.colors);
-            for (const index of part.indices) indices.push(index + first);
-        }
-        const mesh = new pc.Mesh(app.graphicsDevice);
-        mesh.setPositions(positions);
-        mesh.setNormals(normals);
-        mesh.setColors32(colors);
-        mesh.setIndices(indices);
-        mesh.update();
-        // (sitting up on the far side of the pit, facing you)
-        const away = Math.atan2(this.victim.x - player.x, this.victim.z - player.z);
-        const x = this.victim.x + Math.sin(away) * 0.9, z = this.victim.z + Math.cos(away) * 0.9;
-        const e = new pc.Entity('Rescued skier');
-        e.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, this.material)], castShadows: true, receiveShadows: true });
-        e.setPosition(x, this.ground.surfaceHeight(x, z) - 0.15, z);
-        e.setEulerAngles(0, Math.atan2(player.x - x, player.z - z) * 180 / Math.PI, 0);
-        e.setLocalScale(look.scale, look.scale, look.scale);
-        app.root.addChild(e);
-        this.props.push(e);
+        const { x, z, depth } = this.victim;
+        this.avalanche.debris?.dig(x, z, Math.min(1, this.dug / depth), depth, Math.atan2(player.x - x, player.z - z));
     }
 }

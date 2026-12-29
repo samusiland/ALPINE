@@ -189,6 +189,7 @@ export const player = {
     rubble: 0,                // on avalanche debris, 0..1 (resort/resortAvalanche.ts)
     smashed: [] as { x: number; y: number; z: number; size: number }[],     // chunks of it you just burst (for the snow thrown up)
     onRock: 0,                // how rocky it is under the skis (0 snow .. 1 bare rock; 0 in the air)
+    swept: false,             // carried off or buried by an avalanche (resort/resortAvalanche.ts)
     tumbling: false,          // crashed on rocks: falling down them until there is snow
     riding: false,            // sitting on the chairlift
     inTaxi: false,            // riding in a taxi (riding is true too)
@@ -223,6 +224,8 @@ export const player = {
     scramble: 0,              // 0 walking .. 1 climbing hand over hand (steep rock, while climbing)
     pressedToRock: false,     // stopped and pressed against the rock (rockfall)
     digging: false,           // digging someone out of avalanche debris (resort/avalancheRescue.ts)
+    shovel: -1,               // the shovel in your hands: how far through a scoop, 0..1 (-1: put away; resort/shovel.ts)
+    shovelBody: { spine: 0, twist: 0, knees: 0 },   // ...and how the body moves with it (degrees)
     gearScattered: false,     // a yard sale: skis and poles lying around the slope (yardSale.ts)
     indoors: false,           // inside your home (resort/homeInterior.ts)
     skiJumper: false,         // on the ski jump: no poles, a jumper's crouch and flight (resort/skiJump.ts)
@@ -455,6 +458,7 @@ export function resetPlayer() {
     player.crashTimer = 0;
     player.rubble = 0;
     player.onRock = 0;
+    player.swept = false;
     player.tumbling = false;
     tumbleTime = 0;
     player.riding = false;

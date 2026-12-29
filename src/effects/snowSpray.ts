@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { followsLight } from './particleLight';
 import { app, cameraEntity } from '../engine';
-import { groundHeight, offPisteAmount } from '../world/ground';
+import { groundHeight, offPisteAmount, rockAt } from '../world/ground';
 import { player } from '../player';
 import { snowHere } from '../snowConditions';
 import { fall } from '../falls';
@@ -50,6 +50,7 @@ let mesh: pc.Mesh;
 
 const emitTimers = { carve: 0, skid: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0, fall: 0, shakeOff: 0, rubble: 0 };
 let lastCrashTimer = 0;
+let rocky = 0;                  // 0..1 falling over bare rock
 
 // ---------- THE PUFF PICTURE ----------
 // A soft round blob with a slightly uneven edge, drawn once on a canvas
@@ -203,6 +204,15 @@ function emit(key: keyof typeof emitTimers, rate: number, dt: number, make: () =
     }
 }
 
+// Snow thrown off a shovel (resort/avalancheRescue.ts)
+export function throwSnow(x: number, y: number, z: number, vx: number, vy: number, vz: number, amount = 10) {
+    for (let i = 0; i < amount; i++) {
+        spawn(x + random(-0.1, 0.1), y + random(-0.05, 0.1), z + random(-0.1, 0.1),
+            vx * random(0.7, 1.15) + random(-0.4, 0.4), vy * random(0.7, 1.2), vz * random(0.7, 1.15) + random(-0.4, 0.4),
+            random(0.5, 0.9), random(0.05, 0.12), random(0.25, 0.6), random(0.35, 0.65));
+    }
+}
+
 // A helicopter's rotor blowing up the snow under it (resort/helicopter.ts):
 // a ring of snow rushing out sideways and billowing up. `strength` 0..1
 // (more the closer it is to the ground)
@@ -348,7 +358,7 @@ export function updateSnowSpray(
     });
 
     // --- Landings and crashes ---
-    if (landedThisFrame) {
+    if (landedThisFrame && rockAt(player.x, player.z) < 0.5) {
         const strength = Math.min(1.5, 0.4 + player.landingCompression * 4);
         burst(Math.round(25 + 40 * strength), strength);
     }
@@ -356,6 +366,7 @@ export function updateSnowSpray(
     if (player.crashTimer > lastCrashTimer + 0.5) {
         // (losing it: the skis scrape; the big one comes as the body lands)
         if (player.sledding) burst(90, 1.4);
+        else if (player.fallCause === 'rocks') burst(3, 0.5);
         else burst(26, 0.7);
     }
     lastCrashTimer = player.crashTimer;
@@ -372,7 +383,11 @@ export function updateSnowSpray(
         const sx = player.x + forwardX * random(-0.7, 0.9) + leftX * random(-0.4, 0.4), sz = player.z + forwardZ * random(-0.7, 0.9) + leftZ * random(-0.4, 0.4);
         spawn(sx, groundHeight(sx, sz) + 0.05, sz, forwardX * speed * 0.5 + random(-1.2, 1.2), random(0.6, 2.2), forwardZ * speed * 0.5 + random(-1.2, 1.2), random(0.4, 0.8), random(0.04, 0.1), random(0.8, 2), random(0.5, 0.8));
     });
-    const snowy = 1 - 0.6 * Math.min(1, player.onRock);
+    // (hardly any snow on bare rock, only what lies in its cracks. What's
+    // under you counts, also while you bounce over it)
+    const bare = fall.active ? Math.max(0, Math.min(1, (rockAt(player.x, player.z) - 0.1) / 0.4)) : 0;
+    rocky = Math.max(bare, rocky - dt * 1.5);
+    const snowy = 1 - 0.95 * rocky;
     if (fall.impact > 0) {
         // the body hits the snow: up all round, and a wave thrown on ahead
         const hard = fall.impact;

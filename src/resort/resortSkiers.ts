@@ -20,12 +20,13 @@
 import * as pc from 'playcanvas';
 import { app, cameraEntity } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
-import { vertexColorMaterial } from '../materials';
 import { player } from '../player';
 import { settings } from '../settings';
 import { scoreKnockdown } from '../tricks';
 import { showTrick } from '../hud';
 import { firstSteps } from '../firstSteps';
+import { buildPosed, sitting, skiing, waiting, fallen, blend, standing, SKINS, HAIRS, type Dress } from './figure.ts';
+import { Body } from './people.ts';
 import { roundBuildings } from './keepOut.ts';
 import type { ResortGround, PisteShape } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -149,14 +150,10 @@ const HELMETS: RGB[] = [[20, 20, 22], [235, 235, 235], [200, 30, 25], [30, 60, 1
 const KID_JACKETS: RGB[] = [[240, 70, 140], [70, 170, 230], [130, 200, 60], [250, 200, 30], [150, 90, 220]];
 const BIBS: RGB[] = [[255, 225, 0], [255, 120, 0]];   // the bright vests ski schools give kids
 const INSTRUCTOR_JACKET: RGB = [205, 20, 30];          // red, like Swiss ski-school instructors
-const SKIN: RGB = [222, 172, 140];
-const GLOVE: RGB = [25, 25, 28];
-const BOOT: RGB = [45, 48, 55];
-const POLE: RGB = [150, 155, 160];
-const GOGGLE: RGB = [40, 120, 160];
 
 export interface Look {
     jacket: RGB; pants: RGB; helmet: RGB; skis: RGB; bib?: RGB; poles: boolean;
+    cut?: Dress['cut'];             // (the jacket's own cut; else any)
     // sitting on a chairlift (skis on) or in a gondola cabin (skis in the rack outside)
     seated?: 'chair' | 'cabin';
 }
@@ -184,107 +181,39 @@ export function limb(m: MeshBuilder, from: Vec3Tuple, to: Vec3Tuple, radius: [nu
     m.transform = null;
 }
 
-// A skier in a relaxed skiing stance, feet at (0,0,0), facing +z:
-// smooth shapes (tapered legs in baggy ski trousers, a padded jacket,
-// a helmet with wrap-around goggles), not blocks
-export function buildFigure(look: Look): MeshBuilder {
-    const m = new MeshBuilder();
-    const darker = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
-    for (const s of [-1, 1]) {
-        const x = 0.11 * s;
-        // (sitting: the feet hang down in front of the seat, under the knees)
-        const sit = look.seated;
-        const ankle: Vec3Tuple = sit ? [x, 0.52, 0.5] : [x, 0.3, 0.1];
-        const skis = sit !== 'cabin';
-        if (sit) m.transform = new pc.Mat4().setTranslate(0, ankle[1] - 0.3, ankle[2] - 0.1);
-        // the ski: narrow in the middle, wider at the tip and tail, the
-        // tip curling up, a dark base under a coloured top
-        if (skis) m.addLoft([
-            { x, y: 0.035, z: -0.74, w: 0.045, d: 0.01 },
-            { x, y: 0.02, z: -0.6, w: 0.05, d: 0.012 },
-            { x, y: 0.02, z: 0.1, w: 0.036, d: 0.013 },
-            { x, y: 0.02, z: 0.72, w: 0.052, d: 0.011 },
-            { x, y: 0.05, z: 0.86, w: 0.044, d: 0.009 },
-            { x, y: 0.09, z: 0.9, w: 0.03, d: 0.007 }
-        ], { axis: 'z', sides: 10, steps: 3, power: 0.35, color: (_a, angle) => Math.sin(angle) > 0 ? look.skis : [30, 30, 32] });
-        // binding
-        if (skis) m.addRoundedBox([x, 0.05, 0.02], [0.07, 0.04, 0.42], 0.4, [70, 72, 78]);
-        // the boot: a hard shell, the cuff leaning forward
-        m.addLoft([
-            { x, y: 0.05, z: 0.03, w: 0.058, d: 0.155 },
-            { x, y: 0.12, z: 0.04, w: 0.064, d: 0.145 },
-            { x, y: 0.22, z: 0.06, w: 0.066, d: 0.1 },
-            { x, y: 0.33, z: 0.1, w: 0.068, d: 0.085 }
-        ], { sides: 12, steps: 2, power: 0.7, color: () => BOOT });
-        // buckles
-        for (const y of [0.16, 0.26]) m.addRoundedBox([x + 0.06 * s, y, 0.08], [0.012, 0.02, 0.06], 0.5, POLE);
-        m.transform = null;
-        // shin and thigh in baggy trousers, a rounded knee between them
-        // (sitting: the thighs level on the seat)
-        const knee: Vec3Tuple = sit ? [x * 1.05, 0.99, 0.42] : [x * 1.05, 0.6, 0.22];
-        const hip: Vec3Tuple = [x * 1.15, 0.95, -0.03];
-        limb(m, ankle, knee, [0.072, 0.074], look.pants, 1.1);
-        limb(m, knee, hip, [0.078, 0.098], look.pants, 1.1);
-        m.addEllipsoid(knee, [0.08, 0.082, 0.085], { sides: 10, stacks: 7, color: look.pants });
-        // the arm: a padded sleeve to the elbow and the wrist, a cuff, the glove
-        const shoulder: Vec3Tuple = [0.19 * s, 1.36, 0.06];
-        const elbow: Vec3Tuple = [0.27 * s, 1.14, 0.2];
-        // (sitting: the hands resting on the thighs)
-        const wrist: Vec3Tuple = sit ? [0.22 * s, 1.13, 0.36] : [0.25 * s, 1.05, 0.37];
-        const hand: Vec3Tuple = sit ? [0.2 * s, 1.11, 0.43] : [0.25 * s, 1.02, 0.43];
-        limb(m, shoulder, elbow, [0.066, 0.056], look.jacket, 1.1);
-        limb(m, elbow, wrist, [0.056, 0.046], look.jacket, 1.05);
-        m.addEllipsoid(shoulder, [0.07, 0.07, 0.07], { sides: 10, stacks: 7, color: look.jacket });
-        m.addEllipsoid(elbow, [0.058, 0.058, 0.058], { sides: 8, stacks: 6, color: look.jacket });
-        m.addEllipsoid(hand, [0.045, 0.055, 0.065], { sides: 10, stacks: 7, color: GLOVE });
-        if (look.poles) {
-            // grip, shaft and a small basket near the tip
-            const tip: Vec3Tuple = [0.31 * s, 0.04, -0.28];
-            limb(m, [hand[0], hand[1] + 0.06, hand[2] + 0.02], [hand[0], hand[1] - 0.08, hand[2]], [0.018, 0.016], GLOVE, 1, 6);
-            m.addBeam(hand, tip, 0.009, POLE, 5);
-            const bx = hand[0] + (tip[0] - hand[0]) * 0.92, by = hand[1] + (tip[1] - hand[1]) * 0.92, bz = hand[2] + (tip[2] - hand[2]) * 0.92;
-            m.addEllipsoid([bx, by, bz], [0.04, 0.008, 0.04], { sides: 8, stacks: 3, color: [30, 30, 30] });
-        }
-    }
-    // hips and the jacket: a padded body leaning forward, its hem
-    // flaring a little over the trousers, a high collar
-    m.addEllipsoid([0, 0.96, -0.05], [0.18, 0.12, 0.14], { sides: 12, stacks: 8, color: look.pants });
-    const body = look.bib ?? look.jacket;
-    m.addLoft([
-        { y: 0.95, z: -0.05, w: 0.19, d: 0.145 },
-        { y: 1.02, z: -0.03, w: 0.185, d: 0.14 },
-        { y: 1.15, z: 0.0, w: 0.175, d: 0.13 },
-        { y: 1.28, z: 0.04, w: 0.195, d: 0.135 },
-        { y: 1.38, z: 0.06, w: 0.2, d: 0.12 },
-        { y: 1.44, z: 0.08, w: 0.11, d: 0.085 }
-    ], { sides: 16, steps: 3, color: (along, angle) => {
-        // the bib is a vest: the sleeves' colour shows at the top
-        if (look.bib && along > 0.8) return look.jacket;
-        // a darker zip down the front
-        return Math.abs(Math.cos(angle)) < 0.08 && Math.sin(angle) > 0 ? darker(body, 0.6) : body;
-    } });
-    // the collar / neck gaiter
-    m.addLoft([
-        { y: 1.43, z: 0.09, w: 0.075, d: 0.07 },
-        { y: 1.53, z: 0.11, w: 0.07, d: 0.068 }
-    ], { sides: 12, steps: 1, color: () => darker(look.jacket, 0.75), open: 'both' });
-    // head: face (mostly hidden), helmet with a little peak at the back,
-    // big wrap-around goggles with their strap
-    m.addEllipsoid([0, 1.61, 0.12], [0.09, 0.105, 0.1], { sides: 12, stacks: 8, color: SKIN });
-    m.addEllipsoid([0, 1.625, 0.105], [0.118, 0.122, 0.128], { sides: 16, stacks: 8, to: Math.PI * 0.56, color: look.helmet });
-    // (the lens: a curved band round the front of the helmet; the strap round the back)
-    m.addSurface(1, 12, (r, c) => {
-        const a = (-75 + 150 * c / 12) * Math.PI / 180;
-        return [Math.sin(a) * 0.128, 1.565 + r * 0.072, 0.115 + Math.cos(a) * 0.128];
-    }, { facing: [0, 0, 1], color: () => GOGGLE });
-    const strap: Vec3Tuple[] = [];
-    for (let k = 0; k <= 10; k++) {
-        const a = (75 + 210 * k / 10) * Math.PI / 180;
-        strap.push([Math.sin(a) * 0.124, 1.6, 0.115 + Math.cos(a) * 0.124]);
-    }
-    m.addTube(strap, 0.014, 5, [25, 25, 28]);
-    return m;
+// ---------- their clothes ----------
+// (from the colours: the cut of the jacket, the face, the hair... always
+// the same for the same look)
+const CUTS: Dress['cut'][] = ['yoke', 'plain', 'band', 'low', 'yoke', 'plain'];
+const LENSES: RGB[] = [[40, 110, 150], [190, 110, 30], [70, 60, 90], [60, 130, 90], [150, 60, 50]];
+const dresses = new WeakMap<Look, Dress>();
+export function dressOf(look: Look): Dress {
+    let dress = dresses.get(look);
+    if (dress) return dress;
+    const all = [look.jacket, look.pants, look.helmet, look.skis].flat();
+    let n = all.reduce((h, v) => (h * 31 + v) % 2147483647, 7) + 1;
+    const random = () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
+    random(); random();
+    const dark = look.jacket[0] + look.jacket[1] + look.jacket[2] < 330;
+    dress = {
+        jacket: look.jacket, pants: look.pants, trim: look.bib ?? (look.cut === 'race' ? look.skis : undefined) ?? pick(dark ? [[225, 225, 225], look.skis, [200, 60, 40]] : [[34, 36, 42], [235, 235, 235], look.pants], random),
+        cut: look.bib ? 'vest' : look.cut ?? pick(CUTS, random), fit: look.cut === 'race' ? 0.72 : 0.86 + random() * 0.12, short: random(),
+        hat: 'helmet', hatColor: look.helmet, eyes: 'goggles', lens: pick(LENSES, random), covered: random() < 0.35,
+        skin: pick(SKINS, random), hair: pick(HAIRS, random), hairCut: pick<Dress['hairCut']>(['short', 'tail', 'short', 'long'], random), beard: random() < 0.2,
+        gloves: pick([[28, 28, 32], [28, 28, 32], [70, 50, 34], look.pants], random),
+        feet: look.seated === 'cabin' ? 'boots' : 'skis', bootColor: pick([[46, 49, 56], [46, 49, 56], [205, 205, 208], [150, 34, 34]], random),
+        skis: look.skis, skiTrim: pick([[30, 30, 34], [238, 238, 238], look.helmet], random), poles: look.poles,
+        pack: random() < 0.16 && !look.bib && !look.cut ? pick([[40, 44, 52], [170, 60, 40], [40, 90, 120]], random) : undefined
+    };
+    if (dress.beard) dress.hairCut = 'short';
+    dresses.set(look, dress);
+    return dress;
 }
+
+// Sitting on a chairlift's seat, and standing on the snow: how everybody
+// does it (also when they're only one still shape)
+const onChair = () => sitting('chair');
+const onSkis = () => skiing(0, 0.25);
 
 // People sitting in a chair or a cabin, as one shape: `seats` are where
 // each one sits (the seat surface under them) and which way they face
@@ -296,10 +225,22 @@ export function buildRiders(seats: { x: number; y: number; z: number; heading: n
     const matrix = new pc.Mat4(), rotation = new pc.Quat();
     for (const seat of seats) {
         const kid = !jacket && random() < 0.15;
-        const figure = buildFigure({
+        const dress = { ...dressOf({
             jacket: jacket ?? (kid ? pick(KID_JACKETS, random) : pick(JACKETS, random)), pants: pick(PANTS, random),
-            helmet: pick(HELMETS, random), skis: pick(JACKETS, random), poles: false, seated: cabin ? 'cabin' : 'chair'
-        });
+            helmet: pick(HELMETS, random), skis: pick(JACKETS, random), poles: false, seated: cabin ? 'cabin' : 'chair', cut: jacket ? 'patrol' : undefined
+        }) };
+        // (at a table in the sun: the helmet off, sunglasses on)
+        if (cabin && !jacket) {
+            dress.hat = pick<Dress['hat']>(['beanie', 'none', 'cap', 'helmet', 'none'], random);
+            if (dress.hat !== 'helmet') dress.eyes = random() < 0.65 ? 'sunglasses' : 'bare';
+            dress.covered = false; dress.pack = undefined;
+            if (random() < 0.5) dress.gloves = null;
+        }
+        const pose = sitting(cabin ? 'bench' : 'chair', !cabin ? 'thighs' : jacket ? 'table' : pick<'thighs' | 'table' | 'drink'>(['table', 'thighs', 'drink', 'table'], random));
+        pose.head[1] = (random() - 0.5) * 50; pose.chest[1] = pose.head[1] * 0.25; pose.chest[0] += random() * 10 - 3;
+        if (jacket) pose.head[1] = pose.chest[1] = 0;
+        if (!cabin) for (const h of pose.hands) h.pole = null;
+        const figure = buildPosed(dress, pose, GROUP_DETAIL);
         // (the figure's seat is 0.86 m up: its bottom on the seat)
         const scale = kid ? KID_SCALE : 1;
         rotation.setFromEulerAngles(0, seat.heading, 0);
@@ -318,6 +259,7 @@ function pick<T>(list: T[], random: () => number): T {
 // each colour of kid. Somebody keeps the same clothes on the piste, in a
 // lift queue, sitting on the chair and skiing off at the top.
 
+const GROUP_DETAIL = 0.2;           // (people sitting together, one shape: how fine; figure.ts)
 export const ADULT_OUTFITS = 8;
 interface Outfit { look: Look; kid: boolean }
 export const OUTFITS: Outfit[] = (() => {
@@ -340,6 +282,8 @@ export const OUTFITS: Outfit[] = (() => {
     return list;
 })();
 
+const INSTRUCTOR: Look = { jacket: INSTRUCTOR_JACKET, pants: [20, 20, 25], helmet: [20, 20, 22], skis: [230, 230, 230], poles: true, cut: 'plain' };
+
 export interface Seat { x: number; y: number; z: number; heading: number }
 
 // Where a seated figure's own middle goes, so its bottom is on the seat
@@ -354,7 +298,9 @@ export function buildSeated(seats: Seat[], outfits: number[], cabin: boolean): M
     seats.forEach((seat, i) => {
         const { look, kid } = OUTFITS[outfits[i]];
         const scale = kid ? KID_SCALE : 1;
-        const figure = buildFigure({ ...look, poles: false, seated: cabin ? 'cabin' : 'chair' });
+        const dress = dressOf(look);
+        const pose = cabin ? sitting('bench') : onChair();
+        const figure = buildPosed(cabin ? { ...dress, poles: false, feet: 'boots' } : dress, pose, GROUP_DETAIL);
         all.append(figure, new pc.Mat4().setTRS(new pc.Vec3(seat.x, seatedY(seat, outfits[i]), seat.z),
             new pc.Quat().setFromEulerAngles(0, seat.heading, 0), new pc.Vec3(scale, scale, scale)));
     });
@@ -405,11 +351,60 @@ export class Person {
 
     readonly kind: Kind;
     outfit = -1;                      // which of OUTFITS (-1: something else)
-    private readonly instance: pc.MeshInstance;
+    private readonly figure: Body;
+    private readonly poles: boolean;
+    private seated = false;
+    private steps = 0;                // (shuffling along in a queue: metres)
+    private readonly seed = Math.random() * 100;
+    private wasIn = '';               // (what they were doing: straight into the pose when they come near)
 
-    // Another shape: sitting on a chair, or standing again
-    wear(mesh: pc.Mesh) {
-        if (this.instance.mesh !== mesh) this.instance.mesh = mesh;
+    // Sitting down on a chair, or standing again
+    sit(on: boolean) {
+        this.seated = on;
+        this.figure.rest(on ? 'chair' : 'skis', on ? onChair : onSkis);
+    }
+
+    // How they hold themselves this frame (only seen near you)
+    private animate(dt: number) {
+        const p = this.root.getPosition(), c = cameraEntity.getPosition();
+        const d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
+        const near = this.figure.detail(d);
+        if (!near) { this.wasIn = ''; return; }
+        const now = performance.now() / 1000 + this.seed, to = TARGET;
+        let how = 'ski', speed = 7;
+        if (this.seated) {
+            how = 'sit';
+            sitting('chair', 'thighs', to);
+            to.head[1] = 26 * Math.sin(now * 0.31) * Math.sin(now * 0.17 + 1);
+            for (const i of [0, 1]) { to.feet[i].z += 0.03 * Math.sin(now * 1.1 + i * 2); to.feet[i].pitch += 4 * Math.sin(now * 0.9 + i); }
+        } else if (this.down > 0 || this.standing < 0.5) {
+            how = 'down';
+            fallen(Math.floor(this.seed * 7), to);
+        } else if (this.pace < 0.35) {
+            // standing about: looking round, shifting their weight
+            how = 'wait'; speed = 3;
+            waiting(to);
+            to.head[1] = 38 * Math.sin(now * 0.23) * Math.sin(now * 0.41 + 2); to.chest[1] = to.head[1] * 0.2;
+            to.hips[0] = 0.025 * Math.sin(now * 0.37); to.chest[0] += 1.2 * Math.sin(now * 1.6);
+        } else if (this.pace < 2.2) {
+            // shuffling along on the flat, one ski then the other
+            waiting(to);
+            this.steps += this.pace * dt;
+            const w = Math.sin(this.steps * 5.5);
+            to.feet[0].z = 0.14 * w; to.feet[1].z = -0.14 * w;
+            to.hands[0].z -= 0.1 * w; to.hands[1].z += 0.1 * w; to.chest[0] += 7;
+        } else {
+            // (up and down over the bumps, and up between two turns)
+            const over = Math.min(1, Math.abs(this.lean) / 25);
+            skiing(this.lean, 0.2 + 0.35 * over + 0.05 * Math.sin(now * 5.3) + (this.kind === 'kid' ? 0.25 : 0), to);
+            // (the children in a snow plough: the tips together)
+            if (this.kind === 'kid') for (const i of [0, 1]) { const s = i ? -1 : 1; to.feet[i].x = s * 0.2; to.feet[i].yaw = -s * 13; to.feet[i].roll = s * 4; }
+        }
+        if (!this.poles) for (const h of to.hands) h.pole = null;
+        const pose = this.figure.pose;
+        blend(pose, to, this.wasIn === '' ? 1 : 1 - Math.exp(-speed * Math.max(dt, 0.001)));
+        this.wasIn = how;
+        this.figure.show();
     }
 
     // Standing still, turning slowly to face `heading`
@@ -430,22 +425,20 @@ export class Person {
         this.tilt.setLocalEulerAngles(0, 0, 0);
         this.body.setLocalEulerAngles(0, 0, 0);
         this.body.setLocalPosition(0, 0, 0);
+        this.animate(1 / 60);
     }
 
-    // Gone (the menu asked for fewer people). The figure's mesh is shared,
-    // so it must stay (see the constructor of ResortSkiers)
+    // Gone (the menu asked for fewer people)
     remove() {
+        this.figure.free();
         this.root.destroy();
     }
 
-    constructor(kind: Kind, mesh: pc.Mesh) {
+    constructor(kind: Kind, look: Look) {
         this.kind = kind;
-        this.instance = new pc.MeshInstance(mesh, vertexColorMaterial);
-        this.body.addComponent('render', {
-            meshInstances: [this.instance],
-            castShadows: true,
-            receiveShadows: true
-        });
+        this.poles = look.poles;
+        this.figure = new Body(dressOf(look), { name: 'skis', pose: onSkis });
+        this.body.addChild(this.figure.entity);
         if (kind === 'kid') this.body.setLocalScale(KID_SCALE, KID_SCALE, KID_SCALE);
         this.tilt.addChild(this.body);
         this.root.addChild(this.tilt);
@@ -554,8 +547,11 @@ export class Person {
             this.body.setLocalEulerAngles(0, 0, 0);
             this.body.setLocalPosition(0, 0, 0);
         }
+        if (this.root.enabled) this.animate(dt);
     }
 }
+
+const TARGET = standing();          // (the pose somebody is going to, worked out here)
 
 // ---------- Somebody skiing a piste line ----------
 
@@ -685,10 +681,6 @@ export class ResortSkiers {
     private lastZ = 0;
 
     private readonly ground: ResortGround;
-    // the figures' meshes, shared by many people
-    private readonly adultMeshes: pc.Mesh[] = [];
-    private readonly kidMeshes: pc.Mesh[] = [];
-    private readonly instructorMesh: pc.Mesh;
     private slider = -1;
     private crowd = -1;               // the crowd (adults, classes) the people were made for
 
@@ -721,16 +713,6 @@ export class ResortSkiers {
             if (length >= 150) this.lines.push(line);
         }
 
-        const device = app.graphicsDevice;
-        // (shared by many people: see OUTFITS)
-        const { adultMeshes, kidMeshes } = this;
-        for (const { look, kid } of OUTFITS) (kid ? kidMeshes : adultMeshes).push(buildFigure(look).toMesh(device));
-        this.instructorMesh = buildFigure({
-            jacket: INSTRUCTOR_JACKET, pants: [20, 20, 25], helmet: [20, 20, 22], skis: [230, 230, 230], poles: true
-        }).toMesh(device);
-        // (people come and go with the menu's slider: removing one must not
-        // destroy the mesh the others still use)
-        for (const mesh of [...adultMeshes, ...kidMeshes, this.instructorMesh]) mesh.incRefCount();
         this.fitCrowd();
     }
 
@@ -764,9 +746,9 @@ export class ResortSkiers {
         while (this.classes.length < want.classes) {
             const c = this.classes.length;
             const kids: Person[] = [];
-            for (let k = 0; k < KIDS_PER_CLASS; k++) kids.push(new Person('kid', this.kidMeshes[(c * 2 + k) % this.kidMeshes.length]));
+            for (let k = 0; k < KIDS_PER_CLASS; k++) kids.push(this.makeKid(c * 2 + k));
             this.classes.push({
-                instructor: new Person('instructor', this.instructorMesh), rider: new Rider(),
+                instructor: new Person('instructor', INSTRUCTOR), rider: new Rider(),
                 kids, trail: [], trailLength: 0, knocked: new Set()
             });
         }
@@ -779,32 +761,17 @@ export class ResortSkiers {
 
     // Someone waiting in a lift queue (liftQueues.ts)
     makeAdult(i: number): Person {
-        const person = new Person('adult', this.adultMeshes[i % this.adultMeshes.length]);
-        person.outfit = i % this.adultMeshes.length;
+        const person = new Person('adult', OUTFITS[i % ADULT_OUTFITS].look);
+        person.outfit = i % ADULT_OUTFITS;
         return person;
     }
 
-    // Somebody in one of the OUTFITS, and that outfit's shape standing and
-    // sitting (a chairlift's riders: liftQueues.ts)
+    // Somebody in one of the OUTFITS (a chairlift's riders: liftQueues.ts)
     makePerson(outfit: number): Person {
         if (!OUTFITS[outfit].kid) return this.makeAdult(outfit);
         const person = this.makeKid(outfit - ADULT_OUTFITS);
         person.outfit = outfit;
         return person;
-    }
-
-    standing(outfit: number): pc.Mesh {
-        return OUTFITS[outfit].kid ? this.kidMeshes[outfit - ADULT_OUTFITS] : this.adultMeshes[outfit];
-    }
-
-    private readonly seatedMeshes: pc.Mesh[] = [];
-    seated(outfit: number): pc.Mesh {
-        if (!this.seatedMeshes[outfit]) {
-            const mesh = buildFigure({ ...OUTFITS[outfit].look, poles: false, seated: 'chair' }).toMesh(app.graphicsDevice);
-            mesh.incRefCount();
-            this.seatedMeshes[outfit] = mesh;
-        }
-        return this.seatedMeshes[outfit];
     }
 
     // Somebody has skied to the bottom of a piste: does a lift want them?
@@ -822,7 +789,7 @@ export class ResortSkiers {
 
     // A ski-school kid of your own (for the ski-school job)
     makeKid(i: number): Person {
-        return new Person('kid', this.kidMeshes[i % this.kidMeshes.length]);
+        return new Person('kid', OUTFITS[ADULT_OUTFITS + i % (OUTFITS.length - ADULT_OUTFITS)].look);
     }
 
     // For tests
@@ -843,6 +810,10 @@ export class ResortSkiers {
     }
     setClosed(closed: ((x: number, z: number) => boolean) | null) {
         this.closed = closed;
+    }
+    // (for everybody else on skis: off the lifts, the freeriders, the patrol)
+    closedAt(x: number, z: number): boolean {
+        return !!this.closed?.(x, z);
     }
 
     private placeRider(rider: Rider, easyOnly: boolean): boolean {

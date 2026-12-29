@@ -190,7 +190,9 @@ void addAmbient(vec3 worldNormal) {
     float below = 0.5 - 0.5 * worldNormal.y;
     vec2 keys = texture2D(bounceSunMap, (vPositionW.xz - bounceSunArea.xy) * bounceSunArea.zw).rg;
     float sunny = mix(1.0, mix(keys.r, keys.g, bounceSunMix.x), bounceSunMix.y);
-    dDiffuseLight += snowBounce * below * sunny;
+    // (snow in the shade still gives back the sky's light, and some comes
+    // from all round: nothing by day is ever pitch black)
+    dDiffuseLight += snowBounce * (1.5 * below * mix(0.45, 1.0, sunny) + 0.14);
 }
 `;
 pc.ShaderChunks.get(app.graphicsDevice, pc.SHADERLANGUAGE_GLSL).set('ambientPS', SNOW_BOUNCE);

@@ -3,28 +3,34 @@ import { player } from './player';
 import { slopeAlong, surfaceHeight, drawnLift } from './world/ground';
 
 // --------------------------------------------------
-// FALLS
+// FALLS: A RAGDOLL
 //
-// How the body goes down in a crash. A fall starts from exactly how you
-// were that moment (upright, half way round a flip, sideways), and how
-// you were decides which it is:
-//   - front: over the tips, arms out in front, onto the chest: the heels
-//     whip up behind and you slide head first
-//   - back: the skis shoot out in front and up, you land on your back
-//   - side: the edge lets go and you're down on your hip, one arm
-//     stretched along the snow
-//   - hit (a tree, a machine): thrown against it, then off it, backwards
+// In a crash nobody plays a film back: the body becomes a doll of 22
+// points (hips, knees, ankles, shoulders, elbows, hands, head, the tips
+// and tails of the skis, the ends of the poles) that fall by themselves.
+// Each has its own weight and its own speed; what joins them is
+//   - bones: two points that stay a fixed distance apart
+//   - joints that only go so far: knees and elbows bend one way, a leg
+//     doesn't swing up through the back, an arm not through the chest
+//   - the snow: whatever touches it stops there, rubs along it and is
+//     knocked about by its bumps
+// So no two falls are the same.
 //
-// The body is not a film played back: the hips fall with real gravity and
-// land on whatever snow is there (and hop off it again if you hit it
-// fast), and every joint is on a spring, so legs and arms arrive late,
-// swing through and are shaken about while you slide. Then you get up
-// (the pose for that comes from skier.ts, the body blends into it).
+// And you're not a sack: a person who falls tenses up. The muscles hold
+// the body together (brace: knees and elbows a little bent, the arms near
+// you) and stop the limbs swinging (settle), so you go down once, and then
+// lie and slide, the arms and legs only giving a little.
 //
-// No cartwheels: people who fall skiing go down, and slide.
+// The fall starts from exactly how you were that moment. How you lost it
+// only says which way you're thrown (over the tips, onto your back, down
+// on your side, off a tree); the rest follows by itself. (And no
+// cartwheels: people who fall skiing go down, and slide.)
 //
-// Angles in degrees, seen from the body: +x its left, y up to the head,
-// z in front. Pitch + = forward, onto the face; roll + = onto its right.
+// Getting up, the muscles take over again: first the skis (or boots) go
+// back under you, then the hips over them, then the rest of you.
+//
+// An avalanche (player.swept) tumbles you like this too when you were on
+// foot; the only fall there is on foot.
 // --------------------------------------------------
 
 export type FallKind = 'front' | 'back' | 'side' | 'hit';
@@ -37,7 +43,7 @@ export interface Rig {
     legs: { side: number; foot: pc.Entity; ankle: pc.Entity; knee: pc.Entity }[];
     arms: { side: number; shoulder: pc.Entity; elbow: pc.Entity; pole: pc.Entity }[];
     footSpacing: number; ankleHeight: number; shin: number; thigh: number;
-    shoulderHeight: number; neckHeight: number;
+    shoulderHeight: number; shoulderWidth: number; neckHeight: number; spineUp: number; upperArm: number; foreArm: number;
 }
 
 // For the snow, the sound and the camera
@@ -49,61 +55,21 @@ export const fall = {
     big: false                      // a really big one
 };
 
-const LAND_BY = 0.7;                // seconds: down by then, whatever the ground does
 const BIG = 17;                     // m/s: crash this fast and time slows for a moment
 const SLOW = 0.42;                  // ...for this long (real seconds)
 const HIP = 0.9;                    // the hips, up the body from its origin
-
-// ---------- SPRINGS ----------
-class Spring {
-    x: number;
-    v = 0;
-    private readonly rate: number;
-    private readonly damping: number;
-    constructor(x: number, rate: number, damping: number) { this.x = x; this.rate = rate; this.damping = damping; }
-    step(target: number, dt: number) {
-        this.v += ((target - this.x) * this.rate * this.rate - 2 * this.damping * this.rate * this.v) * dt;
-        this.x += this.v * dt;
-    }
-}
-
-// (names: L left, R right. thigh: raised in front; bend: the knee; open: the leg out to its side;
-// reach: the arm raised in front, 180 = straight up past the head; wide: out to its side)
-const CHANNELS = [
-    'pitch', 'roll', 'log', 'twist', 'spine', 'side', 'nod', 'look',
-    'thighL', 'thighR', 'bendL', 'bendR', 'openL', 'openR',
-    'reachL', 'reachR', 'wideL', 'wideR', 'elbowL', 'elbowR', 'poleL', 'poleR'
-] as const;
-type Channel = typeof CHANNELS[number];
-type Shape = Record<Channel, number>;
-
-const NEUTRAL: Shape = {
-    pitch: 0, roll: 0, log: 0, twist: 0, spine: 15, side: 0, nod: -10, look: 0,
-    thighL: 25, thighR: 25, bendL: 40, bendR: 40, openL: 3, openR: 3,
-    reachL: 40, reachR: 40, wideL: 15, wideR: 15, elbowL: 35, elbowR: 35, poleL: 15, poleR: 15
-};
-
-let springs: Record<Channel, Spring>;
-let clock = 0;                      // seconds since you lost it
-let landedAt = -1;                  // ...when the body hit the snow
-let height = 0;                     // the hips above the snow (m)...
-let highest = 0;                    // ...at most, until they come down
-let speedUp = 0;                    // ...and how fast they rise
-let facing = 0;                     // degrees: how far the body is turned from the way you go
-let turning = 0;
-let side = 1;                       // which side a sideways fall goes to (+1 = its right)
-let weight = 0;                     // 0 the normal pose .. 1 the fall
-let fresh = 0;                      // 1 as it starts .. 0: from the pose you were in
-let seed = 0;
-let startSpeed = 0;
-let crashWas = 0;
-let lastKind: FallKind = 'side';
-let from: Float32Array | null = null;
-let shown: Float32Array | null = null;
-let shownYaw = 0;
-const normal = new pc.Vec3(0, 1, 0);
+const G = 9.81;
+const RAD = Math.PI / 180;
 
 export interface Stance { flip: number; turned: number; lean: number; uphillLeft: boolean }
+
+let lastKind: FallKind = 'side';
+let shown: Float32Array | null = null;
+let clock = 0;                      // seconds since you lost it
+let landedAt = -1;                  // ...when the body hit the snow
+let rise = 0;                       // 0 lying .. 1 up again
+let crashWas = 0;
+let startSpeed = 0;
 
 function wrap(a: number): number {
     return ((a + 180) % 360 + 360) % 360 - 180;
@@ -111,6 +77,9 @@ function wrap(a: number): number {
 function ease(t: number): number {
     const c = Math.max(0, Math.min(1, t));
     return c * c * (3 - 2 * c);
+}
+function ground(x: number, z: number): number {
+    return surfaceHeight(x, z) + drawnLift(x, z);
 }
 
 // ---------- A NEW FALL ----------
@@ -144,224 +113,566 @@ function pick(options: [FallKind, number][]): FallKind {
     return list[0][0];
 }
 
-function begin(rig: Rig, stance: Stance) {
+// ---------- THE DOLL ----------
+// Its points: L is the body's left. (W the small of the back, F the
+// belly, C the breastbone: they give the hips and the chest a front)
+
+const HIP_L = 0, HIP_R = 1, W = 2, F = 3, SH_L = 4, SH_R = 5, C = 6, HEAD = 7;
+const KNEE = 8, ANKLE = 10, TIP = 12, TAIL = 14, ELBOW = 16, HAND = 18, POLE = 20;      // (+0 left, +1 right)
+const COUNT = 22;
+
+// how thick the body is there (m), and how easily it's moved (1 / weight)
+const THICK = [0.12, 0.12, 0.11, 0.03, 0.095, 0.095, 0.05, 0.14, 0.075, 0.075, 0.075, 0.075, -0.03, -0.03, -0.03, -0.03, 0.055, 0.055, 0.05, 0.05, 0.01, 0.01];
+const LIGHT = [0.35, 0.35, 0.3, 0.5, 0.4, 0.4, 0.4, 0.75, 0.7, 0.7, 0.8, 0.8, 1.6, 1.6, 1.6, 1.6, 1.3, 1.3, 1.7, 1.7, 7, 7];
+
+const X = new Float64Array(COUNT * 3), V = new Float64Array(COUNT * 3), OLD = new Float64Array(COUNT * 3);
+const START = new Float64Array(COUNT * 3), SNOW = new Float64Array(COUNT), PUSHED = new Float64Array(COUNT);
+const GOAL = new Float64Array(COUNT * 3);           // where each would be standing up again
+
+// Two points held between `min` and `max` apart
+interface Bone { a: number; b: number; min: number; max: number; firm: number }
+let bones: Bone[] = [];
+let withSkis = true;
+
+// The points as the joints are now
+const v = new pc.Vec3(), v2 = new pc.Vec3();
+function read(rig: Rig, into: Float64Array, skis: boolean) {
+    const put = (k: number, e: pc.Entity, x: number, y: number, z: number) => {
+        e.getWorldTransform().transformPoint(v.set(x, y, z), v2);
+        into[k * 3] = v2.x; into[k * 3 + 1] = v2.y; into[k * 3 + 2] = v2.z;
+    };
+    put(HIP_L, rig.upperBody, rig.footSpacing, 0, 0);
+    put(HIP_R, rig.upperBody, -rig.footSpacing, 0, 0);
+    put(W, rig.upperBody, 0, rig.spineUp, 0);
+    put(F, rig.upperBody, 0, 0.02, 0.12);
+    put(SH_L, rig.spine, rig.shoulderWidth, rig.shoulderHeight, 0);
+    put(SH_R, rig.spine, -rig.shoulderWidth, rig.shoulderHeight, 0);
+    put(C, rig.spine, 0, rig.shoulderHeight - 0.14, 0.13);
+    put(HEAD, rig.neck, 0, 0.13, 0.01);
+    for (const leg of rig.legs) {
+        const o = leg.side > 0 ? 0 : 1;
+        put(KNEE + o, leg.knee, 0, 0, 0);
+        put(ANKLE + o, leg.foot, 0, rig.ankleHeight, 0);
+        put(TIP + o, leg.foot, 0, 0.02, skis ? 0.88 : 0.2);
+        put(TAIL + o, leg.foot, 0, 0.02, skis ? -0.72 : -0.13);
+    }
+    for (const arm of rig.arms) {
+        const o = arm.side > 0 ? 0 : 1;
+        put(ELBOW + o, arm.elbow, 0, 0, 0);
+        put(HAND + o, arm.pole, 0, 0, 0);
+        put(POLE + o, arm.pole, 0, -1.1, 0);
+    }
+}
+
+function assemble(rig: Rig, skis: boolean) {
+    withSkis = skis;
+    bones = [];
+    const rigid = (list: [number, number, number, number][]) => {
+        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+            const p = list[i], q = list[j], d = Math.hypot(p[1] - q[1], p[2] - q[2], p[3] - q[3]);
+            bones.push({ a: p[0], b: q[0], min: d, max: d, firm: 1 });
+        }
+    };
+    const range = (a: number, b: number, min: number, max: number, firm = 1) => bones.push({ a, b, min, max, firm });
+    const f = rig.footSpacing, s = rig.shoulderWidth, h = rig.shoulderHeight, up = rig.spineUp;
+    rigid([[HIP_L, f, 0, 0], [HIP_R, -f, 0, 0], [W, 0, up, 0], [F, 0, 0.02, 0.12]]);
+    rigid([[SH_L, s, h, 0], [SH_R, -s, h, 0], [W, 0, 0, 0], [C, 0, h - 0.14, 0.13]]);
+    // the back bends and twists, only so far (further forward than back)
+    const straight = Math.hypot(s - f, h + up), across = Math.hypot(s + f, h + up);
+    for (const [hip, near, far] of [[HIP_L, SH_L, SH_R], [HIP_R, SH_R, SH_L]]) {
+        range(hip, near, straight * 0.86, straight * 1.03, 0.5);
+        range(hip, far, across * 0.87, across * 1.04, 0.5);
+    }
+    range(F, C, 0.17, Math.hypot(0.01, h - 0.14 + up - 0.02) * 1.12, 0.5);
+    // the head on its neck
+    const n = rig.neckHeight + 0.13;
+    range(HEAD, W, n * 0.88, n * 1.0, 0.7);
+    for (const sh of [SH_L, SH_R]) range(HEAD, sh, 0.21, 0.36, 0.7);
+    range(HEAD, C, 0.27, 0.42, 0.7);
+    const toe = skis ? 0.88 : 0.2, heel = skis ? 0.72 : 0.13, sole = rig.ankleHeight - 0.02;
+    // (a ski boot holds the shin, leaning forward a little; it gives a bit)
+    const lean = 13 * RAD, kneeY = sole + rig.shin * Math.cos(lean), kneeZ = rig.shin * Math.sin(lean);
+    for (const o of [0, 1]) {
+        range(HIP_L + o, KNEE + o, rig.thigh, rig.thigh);
+        range(KNEE + o, ANKLE + o, rig.shin, rig.shin);
+        range(HIP_L + o, ANKLE + o, 0.33, (rig.thigh + rig.shin) * 0.995);
+        const front = Math.hypot(sole, toe), rear = Math.hypot(sole, heel);
+        range(ANKLE + o, TIP + o, front, front);
+        range(ANKLE + o, TAIL + o, rear, rear);
+        range(TIP + o, TAIL + o, toe + heel, toe + heel);
+        const kneeTip = Math.hypot(kneeY, toe - kneeZ), kneeTail = Math.hypot(kneeY, heel + kneeZ);
+        range(KNEE + o, TIP + o, kneeTip * 0.96, kneeTip * 1.04, 0.6);
+        range(KNEE + o, TAIL + o, kneeTail * 0.96, kneeTail * 1.05, 0.6);
+        range(SH_L + o, ELBOW + o, rig.upperArm, rig.upperArm);
+        range(ELBOW + o, HAND + o, rig.foreArm + 0.04, rig.foreArm + 0.04);
+        range(SH_L + o, HAND + o, 0.2, (rig.upperArm + rig.foreArm + 0.04) * 0.99);
+        range(HAND + o, POLE + o, 1.1, 1.1);
+        // (the thigh against the belly, the hand not through the head)
+        range(KNEE + o, C, 0.2, 9, 0.6);
+        range(HAND + o, HEAD, 0.21, 9, 0.6);
+    }
+    // the two legs: side by side, not through each other, no splits
+    range(KNEE, KNEE + 1, 0.15, 0.62, 0.6);
+    range(ANKLE, ANKLE + 1, 0.17, 0.85, 0.6);
+    range(TIP, TIP + 1, 0.12, skis ? 1.25 : 0.9, 0.5);
+    range(TAIL, TAIL + 1, 0.12, skis ? 1.25 : 0.9, 0.5);
+    // the muscles: softly towards how you hold yourself when you fall
+    const brace = (a: number, b: number, d: number, firm: number) => range(a, b, d, d, firm);
+    for (const o of [0, 1]) {
+        brace(HIP_L + o, ANKLE + o, (rig.thigh + rig.shin) * 0.88, 0.012);
+        brace(KNEE + o, C, 0.72, 0.008);
+        brace(SH_L + o, HAND + o, (rig.upperArm + rig.foreArm) * 0.8, 0.012);
+        brace(HAND + o, C, 0.42, 0.006);
+    }
+    brace(KNEE, KNEE + 1, 0.27, 0.01);
+    brace(TIP, TIP + 1, skis ? 0.4 : 0.26, 0.004);
+    brace(TAIL, TAIL + 1, skis ? 0.36 : 0.24, 0.004);
+}
+
+// ---------- A NEW FALL: WHICH WAY YOU'RE THROWN ----------
+
+const between = (a: number, b: number) => a + Math.random() * (b - a);
+
+function begin(rig: Rig, stance: Stance, skis: boolean) {
     const kind = lastKind = fall.kind = choose(stance);
     fall.active = true;
     fall.impact = 0;
     clock = 0;
     landedAt = -1;
-    weight = 0;
-    fresh = 1;
-    seed = Math.random() * 100;
+    rise = 0;
+    fresh = true;
     startSpeed = Math.max(player.speed, player.crashSpeed);
     fall.big = startSpeed >= BIG;
-    side = Math.abs(stance.lean) > 8 ? Math.sign(stance.lean) : stance.uphillLeft ? -1 : 1;
-    from = shown ? shown.slice() : null;
-    // (from where the hips are now, and as you were turned)
-    const hips = rig.upperBody.getPosition();
-    height = Math.max(0.3, Math.min(1.6, hips.y - ground(player.x, player.z)));
-    highest = height + 0.12;
-    facing = wrap(shownYaw - player.heading);
-    // (the way you go: turned nearly backwards, "forward" is over the tails)
-    const backwards = Math.cos(facing * Math.PI / 180) < 0;
-    turning = (Math.random() < 0.5 ? -1 : 1) * (15 + Math.min(45, startSpeed * 2.4)) * (kind === 'side' ? 1.2 : 0.6);
-    speedUp = kind === 'front' ? 0.4 + Math.min(1.2, startSpeed * 0.05) : kind === 'back' ? 0.3 + Math.min(0.5, startSpeed * 0.03) : 0;
+    // (from how you were seen last)
+    if (shown) mix(shown, 1);
+    read(rig, X, skis);
+    assemble(rig, skis);
 
-    springs = {} as Record<Channel, Spring>;
-    const start: Shape = { ...NEUTRAL, pitch: Math.max(-150, Math.min(150, wrap(stance.flip))), roll: stance.lean };
-    for (const c of CHANNELS) {
-        // (the trunk is heavy and slow, the limbs are quick and swing on)
-        const trunk = c === 'pitch' || c === 'roll' || c === 'log';
-        springs[c] = new Spring(start[c], trunk ? 7.5 : c.startsWith('pole') ? 10 : c.startsWith('bend') || c.startsWith('elbow') ? 12 : 10, trunk ? 0.75 : 0.42);
+    const h = player.heading * RAD, fx = Math.sin(h), fz = Math.cos(h);
+    const climb = slopeAlong(player.x, player.z, fx, fz);
+    const side = Math.abs(stance.lean) > 8 ? Math.sign(stance.lean) : stance.uphillLeft ? -1 : 1;
+    // the turn it starts with (radians a second), round an axis lying
+    // across the way you go (over forwards +) and one along it (over to
+    // the right +), and how far it's off that: never twice the same
+    const hard = Math.min(1, startSpeed / 20);
+    let pitch = 0, roll = 0, turn = between(-1, 1) * (0.4 + 0.5 * hard), hop = 0;
+    if (kind === 'front') { pitch = between(2.3, 2.9) + 0.6 * hard; roll = between(-0.8, 0.8); hop = between(0.1, 0.4) + 0.4 * hard; }
+    if (kind === 'back') { pitch = -between(2.0, 2.7) - 0.4 * hard; roll = between(-0.8, 0.8); hop = between(0, 0.2) + 0.2 * hard; }
+    if (kind === 'side') { roll = side * (between(2.1, 2.7) + 0.5 * hard); pitch = between(-0.5, 0.7); hop = between(0, 0.15); }
+    if (kind === 'hit') { pitch = -between(1.8, 2.6); roll = between(-1, 1); hop = between(0.2, 0.6); }
+    if (player.fallCause === 'landing') hop *= 0.3;
+    const ax = fz * pitch + fx * roll, az = -fx * pitch + fz * roll, ay = turn;
+    // (round the boots, that are held by the snow; off a tree, round the middle)
+    const px = kind === 'hit' ? player.x : (X[ANKLE * 3] + X[ANKLE * 3 + 3]) / 2, pz = kind === 'hit' ? player.z : (X[ANKLE * 3 + 2] + X[ANKLE * 3 + 5]) / 2;
+    const py = kind === 'hit' ? X[W * 3 + 1] : (X[ANKLE * 3 + 1] + X[ANKLE * 3 + 4]) / 2 + (kind === 'back' ? 0.5 : 0.1);
+    for (let k = 0; k < COUNT; k++) {
+        const rx = X[k * 3] - px, ry = X[k * 3 + 1] - py, rz = X[k * 3 + 2] - pz;
+        const limb = k >= KNEE && k < TIP || k >= ELBOW && k < POLE ? 1 : k < HEAD ? 0.2 : 0.4;
+        const loose = limb * (0.25 + 0.4 * hard);
+        V[k * 3] = fx * player.speed + ay * rz - az * ry + between(-1, 1) * loose;
+        V[k * 3 + 1] = climb * player.speed + az * rx - ax * rz + hop + between(-0.6, 1) * loose;
+        V[k * 3 + 2] = fz * player.speed + ax * ry - ay * rx + between(-1, 1) * loose;
     }
-    // (thrown over by your own speed)
-    const push = Math.min(260, 60 + startSpeed * 9);
-    if (kind === 'front') springs.pitch.v = push * (backwards ? 0.5 : 1);
-    if (kind === 'back') springs.pitch.v = -push * 0.7;
-    if (kind === 'side') springs.roll.v = side * push * 0.6;
-    if (kind === 'hit') { springs.pitch.v = 120; springs.nod.v = 260; springs.reachL.v = springs.reachR.v = 500; }
+    // (arms fly up as the feet go from under you)
+    for (const o of [0, 1]) V[(HAND + o) * 3 + 1] += between(0.4, 1.4) * (kind === 'back' || kind === 'hit' ? 1.3 : 0.7);
 }
 
-// ---------- THE SHAPE OF THE BODY ----------
-// Where every joint wants to be, now
+// ---------- HOW IT MOVES ----------
 
-function shape(skis: boolean): Shape {
-    const s: Shape = { ...NEUTRAL };
-    const down = landedAt >= 0, since = down ? clock - landedAt : 0;
-    const settle = down ? ease(since / 1.1) : 0;              // (the slide is over: going limp)
-    const uneven = Math.sin(seed * 7);                         // (never the two sides alike)
-    switch (fall.kind) {
-        case 'front': {
-            // over the tips, arms flung out ahead...
-            s.pitch = 88;
-            s.spine = down ? -14 + 10 * settle : -10;
-            s.nod = down ? -38 + 22 * settle : -28;
-            s.look = down ? 24 * uneven * settle : 0;
-            s.reachL = (down ? 158 : 150) + 14 * uneven; s.reachR = (down ? 158 : 150) - 14 * uneven;
-            s.wideL = -16 - 10 * uneven; s.wideR = -16 + 10 * uneven;
-            s.elbowL = down ? 26 + 30 * settle : 16; s.elbowR = down ? 40 + 22 * settle : 20;
-            // ...the heels up behind (skis on: they stay up, off the snow)
-            s.thighL = -9; s.thighR = -5;
-            const bend = down ? (skis ? 98 - 12 * settle : 72 - 50 * settle) : skis ? 62 : 45;
-            s.bendL = bend + 9 * uneven; s.bendR = bend - 9 * uneven;
-            s.openL = 9 + 5 * uneven; s.openR = 9 - 5 * uneven;
-            s.poleL = s.poleR = 8;
-            break;
-        }
-        case 'back': {
-            s.pitch = -84;
-            s.spine = down ? 16 - 8 * settle : 30;
-            s.nod = down ? 24 - 26 * settle : 30;             // (chin in)
-            s.look = down ? 30 * uneven * settle : 0;
-            // the legs fly up in front, then come down
-            const kick = down ? Math.exp(-since * 1.6) : 1;
-            s.thighL = 50 + 42 * kick + 8 * uneven; s.thighR = 50 + 36 * kick - 8 * uneven;
-            s.bendL = (skis ? 58 : 46) - 24 * kick; s.bendR = (skis ? 66 : 54) - 24 * kick;
-            s.openL = 9 + 5 * uneven; s.openR = 9 - 5 * uneven;
-            s.reachL = 70 - 42 * settle; s.reachR = 82 - 40 * settle;
-            s.wideL = 66 + 8 * uneven; s.wideR = 66 - 8 * uneven;
-            s.elbowL = 22 + 16 * settle; s.elbowR = 30 + 10 * settle;
-            s.poleL = s.poleR = -14;
-            break;
-        }
-        case 'side': {
-            // down on the hip, stretched out: the lower arm along the snow,
-            // the upper one up in the air
-            const low = side > 0 ? 'R' : 'L', high = side > 0 ? 'L' : 'R';
-            s.roll = side * 84;
-            s.log = -side * (down ? 14 : 4);
-            s.spine = down ? 10 : 20;
-            s.side = -side * (down ? 10 : -12);
-            s.nod = -14;
-            s[`reach${low}`] = 148; s[`wide${low}`] = 6; s[`elbow${low}`] = 14 + 22 * settle;
-            s[`reach${high}`] = down ? 52 : 70; s[`wide${high}`] = down ? 58 - 34 * settle : 72; s[`elbow${high}`] = 24 + 30 * settle;
-            s[`thigh${low}`] = 26 + 14 * settle; s[`bend${low}`] = 34 + 26 * settle;
-            s[`thigh${high}`] = 44 + 10 * settle; s[`bend${high}`] = 52 + 20 * settle; s[`open${high}`] = 13 - 6 * settle; s[`open${low}`] = 0;
-            s.poleL = s.poleR = 12;
-            break;
-        }
-        case 'hit': {
-            if (clock < 0.16) {
-                // flung round it
-                s.pitch = 14; s.spine = 34; s.nod = 26;
-                s.reachL = s.reachR = 96; s.wideL = s.wideR = 26; s.elbowL = s.elbowR = 26;
-                s.thighL = 34; s.thighR = 18; s.bendL = 60; s.bendR = 34;
-            } else {
-                // and off it, onto the back, arms wide, all limp
-                s.pitch = -84;
-                s.log = 12 * uneven;
-                s.spine = down ? 6 : 14; s.nod = down ? -4 - 8 * settle : 22; s.look = 36 * uneven * settle;
-                s.thighL = down ? 40 : 62; s.thighR = down ? 58 : 70; s.bendL = down ? 52 : 46; s.bendR = down ? 82 : 50;
-                s.openL = 12; s.openR = 10;
-                s.reachL = 40; s.reachR = 78 - 30 * settle; s.wideL = 74; s.wideR = 62; s.elbowL = 20; s.elbowR = 48;
-                s.poleL = s.poleR = -14;
+function push(k: number, x: number, y: number, z: number, amount: number) {
+    X[k * 3] += x * amount; X[k * 3 + 1] += y * amount; X[k * 3 + 2] += z * amount;
+}
+// Moves a point away from another it hangs on, which goes the other way
+// (each by its weight: a joint can't lift or turn the body by itself)
+function bend(k: number, on: number, x: number, y: number, z: number, amount: number) {
+    const share = amount / (LIGHT[k] + LIGHT[on]);
+    push(k, x, y, z, share * LIGHT[k]);
+    push(on, x, y, z, -share * LIGHT[on]);
+}
+function hold(b: Bone) {
+    const i = b.a * 3, j = b.b * 3;
+    const dx = X[j] - X[i], dy = X[j + 1] - X[i + 1], dz = X[j + 2] - X[i + 2];
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+    const off = d < b.min ? d - b.min : d > b.max ? d - b.max : 0;
+    if (off === 0) return;
+    const wa = LIGHT[b.a], wb = LIGHT[b.b], s = off / d * b.firm / (wa + wb);
+    X[i] += dx * s * wa; X[i + 1] += dy * s * wa; X[i + 2] += dz * s * wa;
+    X[j] -= dx * s * wb; X[j + 1] -= dy * s * wb; X[j + 2] -= dz * s * wb;
+}
+
+// The way the hips (or the chest) face: x to the body's left, y up it, z ahead
+type Axes = Float64Array;
+const hipsAt = new Float64Array(9), chestAt = new Float64Array(9);
+function axes(out: Axes, left: number, right: number, ux: number, uy: number, uz: number) {
+    let xx = X[left * 3] - X[right * 3], xy = X[left * 3 + 1] - X[right * 3 + 1], xz = X[left * 3 + 2] - X[right * 3 + 2];
+    let l = Math.sqrt(xx * xx + xy * xy + xz * xz) || 1;
+    xx /= l; xy /= l; xz /= l;
+    let zx = xy * uz - xz * uy, zy = xz * ux - xx * uz, zz = xx * uy - xy * ux;
+    l = Math.sqrt(zx * zx + zy * zy + zz * zz) || 1;
+    zx /= l; zy /= l; zz /= l;
+    out[0] = xx; out[1] = xy; out[2] = xz;
+    out[3] = zy * xz - zz * xy; out[4] = zz * xx - zx * xz; out[5] = zx * xy - zy * xx;
+    out[6] = zx; out[7] = zy; out[8] = zz;
+}
+function facing() {
+    // (the belly and the breastbone say which way is front)
+    const mx = (X[0] + X[3]) / 2, my = (X[1] + X[4]) / 2, mz = (X[2] + X[5]) / 2;
+    front(hipsAt, HIP_L, HIP_R, X[F * 3] - mx, X[F * 3 + 1] - my, X[F * 3 + 2] - mz, 0.02, 0.12);
+    const sx = (X[SH_L * 3] + X[SH_R * 3]) / 2, sy = (X[SH_L * 3 + 1] + X[SH_R * 3 + 1]) / 2, sz = (X[SH_L * 3 + 2] + X[SH_R * 3 + 2]) / 2;
+    axes(chestAt, SH_L, SH_R, sx - X[W * 3], sy - X[W * 3 + 1], sz - X[W * 3 + 2]);
+}
+// (`dx, dy, dz` leads to a point `up` above and `out` in front)
+function front(o: Axes, left: number, right: number, dx: number, dy: number, dz: number, up: number, out: number) {
+    let xx = X[left * 3] - X[right * 3], xy = X[left * 3 + 1] - X[right * 3 + 1], xz = X[left * 3 + 2] - X[right * 3 + 2];
+    let l = Math.sqrt(xx * xx + xy * xy + xz * xz) || 1;
+    xx /= l; xy /= l; xz /= l;
+    // n: square to the left and to that point; it's the body's "up", tipped by up/out
+    let nx = dy * xz - dz * xy, ny = dz * xx - dx * xz, nz = dx * xy - dy * xx;
+    l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    // (d without its sideways part)
+    const s = dx * xx + dy * xy + dz * xz;
+    dx -= s * xx; dy -= s * xy; dz -= s * xz;
+    l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+    dx /= l; dy /= l; dz /= l;
+    const a = Math.atan2(up, out), c = Math.cos(a), q = Math.sin(a);
+    o[0] = xx; o[1] = xy; o[2] = xz;
+    o[3] = nx * c + dx * q; o[4] = ny * c + dy * q; o[5] = nz * c + dz * q;
+    o[6] = dx * c - nx * q; o[7] = dy * c - ny * q; o[8] = dz * c - nz * q;
+}
+
+// Joints only go so far
+function limits() {
+    const p = hipsAt, c = chestAt;
+    for (const o of [0, 1]) {
+        const s = o ? -1 : 1, hip = (HIP_L + o) * 3, knee = (KNEE + o) * 3, ankle = (ANKLE + o) * 3, tip = (TIP + o) * 3, tail = (TAIL + o) * 3;
+        // the thigh, seen from the hips
+        const kx = X[knee] - X[hip], ky = X[knee + 1] - X[hip + 1], kz = X[knee + 2] - X[hip + 2];
+        const side = (kx * p[0] + ky * p[1] + kz * p[2]) * s, up = kx * p[3] + ky * p[4] + kz * p[5], ahead = kx * p[6] + ky * p[7] + kz * p[8];
+        if (ahead < -0.13) bend(KNEE + o, HIP_L + o, p[6], p[7], p[8], (-0.13 - ahead) * 0.5);
+        if (side < -0.09) bend(KNEE + o, HIP_L + o, p[0], p[1], p[2], (-0.09 - side) * s * 0.5);
+        if (side > 0.27) bend(KNEE + o, HIP_L + o, p[0], p[1], p[2], (0.27 - side) * s * 0.5);
+        if (up > 0.24) bend(KNEE + o, HIP_L + o, p[3], p[4], p[5], (0.24 - up) * 0.5);
+        // the knee bends one way: it's ahead of the line from hip to ankle
+        let fx = X[tip] - X[tail], fy = X[tip + 1] - X[tail + 1], fz = X[tip + 2] - X[tail + 2];
+        let l = Math.sqrt(fx * fx + fy * fy + fz * fz) || 1;
+        fx /= l; fy /= l; fz /= l;
+        let lx = X[ankle] - X[hip], ly = X[ankle + 1] - X[hip + 1], lz = X[ankle + 2] - X[hip + 2];
+        l = Math.sqrt(lx * lx + ly * ly + lz * lz) || 1;
+        lx /= l; ly /= l; lz /= l;
+        const along = fx * lx + fy * ly + fz * lz;
+        let bx = fx - lx * along, by = fy - ly * along, bz = fz - lz * along;
+        l = Math.sqrt(bx * bx + by * by + bz * bz);
+        if (l > 0.15) {
+            bx /= l; by /= l; bz /= l;
+            const bent = kx * bx + ky * by + kz * bz;
+            if (bent < 0.02) {
+                const k = (0.02 - bent) * 0.3;
+                bend(KNEE + o, HIP_L + o, bx, by, bz, k);
+                bend(KNEE + o, ANKLE + o, bx, by, bz, k);
             }
-            break;
+        }
+        // the toes don't turn sideways to the body (a hip only turns so far)
+        const across = fx * p[0] + fy * p[1] + fz * p[2];
+        if (Math.abs(across) > 0.55) {
+            const k = (Math.abs(across) - 0.55) * Math.sign(across) * (withSkis ? 0.35 : 0.08) * 0.2;
+            push(TIP + o, p[0], p[1], p[2], -k);
+            push(TAIL + o, p[0], p[1], p[2], k);
+        }
+
+        // the arm, seen from the chest: not through it, nor far behind
+        const sh = (SH_L + o) * 3, el = (ELBOW + o) * 3, ha = (HAND + o) * 3;
+        const ex = X[el] - X[sh], ey = X[el + 1] - X[sh + 1], ez = X[el + 2] - X[sh + 2];
+        const back = ex * c[6] + ey * c[7] + ez * c[8], out = (ex * c[0] + ey * c[1] + ez * c[2]) * s, high = ex * c[3] + ey * c[4] + ez * c[5];
+        if (back < -0.17) bend(ELBOW + o, SH_L + o, c[6], c[7], c[8], (-0.17 - back) * 0.5);
+        const least = high < 0 ? 0.03 : -0.08;
+        if (out < least) bend(ELBOW + o, SH_L + o, c[0], c[1], c[2], (least - out) * s * 0.5);
+        const hx = X[ha] - X[W * 3], hy = X[ha + 1] - X[W * 3 + 1], hz = X[ha + 2] - X[W * 3 + 2];
+        const hu = hx * c[3] + hy * c[4] + hz * c[5];
+        if (hu > -0.2 && hu < 0.5) {
+            const a = hx * c[0] + hy * c[1] + hz * c[2], b = hx * c[6] + hy * c[7] + hz * c[8], r = Math.hypot(a / 0.25, b / 0.2);
+            if (r < 1 && r > 0.05) {
+                const k = (1 / r - 1) * 0.5;
+                bend(HAND + o, W, c[0], c[1], c[2], a * k);
+                bend(HAND + o, W, c[6], c[7], c[8], b * k);
+            }
+        }
+        // the elbow bends one way too: hanging down, it's behind the line
+        // from shoulder to hand
+        const mx = (X[sh] + X[ha]) / 2 - X[el], my = (X[sh + 1] + X[ha + 1]) / 2 - X[el + 1], mz = (X[sh + 2] + X[ha + 2]) / 2 - X[el + 2];
+        const behind = mx * c[6] + my * c[7] + mz * c[8];
+        if (high < 0.1 && behind < -0.02) bend(ELBOW + o, SH_L + o, c[6], c[7], c[8], (behind + 0.02) * 0.4);
+    }
+    // the head stays more or less where a neck lets it
+    const tx = X[W * 3] + c[3] * 0.64 + c[6] * 0.03, ty = X[W * 3 + 1] + c[4] * 0.64 + c[7] * 0.03, tz = X[W * 3 + 2] + c[5] * 0.64 + c[8] * 0.03;
+    const gx = tx - X[HEAD * 3], gy = ty - X[HEAD * 3 + 1], gz = tz - X[HEAD * 3 + 2], far = Math.sqrt(gx * gx + gy * gy + gz * gz);
+    if (far > 0.11) bend(HEAD, C, gx / far, gy / far, gz / far, (far - 0.11) * 0.5);
+}
+
+// Nothing in a body makes it go faster by itself: no part gets far ahead
+// of the rest, and it doesn't jump up off the snow
+const FLING = 7, LEAP = 2.2;
+function calmDown(sx: number, sz: number, leap: number) {
+    let up = 0, weight = 0;
+    for (let k = 0; k < COUNT; k++) {
+        const i = k * 3, x = V[i] - sx, y = V[i + 1], z = V[i + 2] - sz, l = Math.sqrt(x * x + y * y + z * z);
+        const most = k >= POLE ? FLING * 2 : FLING + Math.abs(Math.min(0, y));
+        if (l > most) { const c = most / l; V[i] = sx + x * c; V[i + 1] = y * c; V[i + 2] = sz + z * c; }
+        up += V[i + 1] / LIGHT[k]; weight += 1 / LIGHT[k];
+    }
+    up /= weight;
+    const most = leap + Math.max(0, slopeUp);
+    if (up > most) for (let k = 0; k < COUNT; k++) V[k * 3 + 1] -= up - most;
+}
+// The muscles stop the limbs swinging. Whatever moves differently from the
+// body as a whole (its slide and its turning together) is brought back to
+// that by `stiff` a second; the turning itself dies down by `still`. (It
+// takes nothing from the slide, and adds nothing: it only takes away.)
+function settle(stiff: number, still: number, h: number) {
+    let w = 0, cx = 0, cy = 0, cz = 0, ux = 0, uy = 0, uz = 0;
+    for (let k = 0; k < POLE; k++) {
+        const g = 1 / LIGHT[k], i = k * 3;
+        w += g; cx += X[i] * g; cy += X[i + 1] * g; cz += X[i + 2] * g; ux += V[i] * g; uy += V[i + 1] * g; uz += V[i + 2] * g;
+    }
+    cx /= w; cy /= w; cz /= w; ux /= w; uy /= w; uz /= w;
+    // (how fast it turns as a whole: its spin divided by how spread out it is)
+    let lx = 0, ly = 0, lz = 0, xx = 1e-4, yy = 1e-4, zz = 1e-4, xy = 0, xz = 0, yz = 0;
+    for (let k = 0; k < POLE; k++) {
+        const g = 1 / LIGHT[k], i = k * 3, x = X[i] - cx, y = X[i + 1] - cy, z = X[i + 2] - cz, a = V[i] - ux, b = V[i + 1] - uy, c = V[i + 2] - uz;
+        lx += g * (y * c - z * b); ly += g * (z * a - x * c); lz += g * (x * b - y * a);
+        xx += g * (y * y + z * z); yy += g * (x * x + z * z); zz += g * (x * x + y * y);
+        xy -= g * x * y; xz -= g * x * z; yz -= g * y * z;
+    }
+    const A = yy * zz - yz * yz, B = xz * yz - xy * zz, C2 = xy * yz - xz * yy, det = xx * A + xy * B + xz * C2;
+    if (Math.abs(det) < 1e-9) return;
+    const wx = (A * lx + B * ly + C2 * lz) / det;
+    const wy = (B * lx + (xx * zz - xz * xz) * ly + (xy * xz - xx * yz) * lz) / det;
+    const wz = (C2 * lx + (xy * xz - xx * yz) * ly + (xx * yy - xy * xy) * lz) / det;
+    const keep = Math.exp(-stiff * h), turn = Math.exp(-still * h);
+    for (let k = 0; k < COUNT; k++) {
+        const i = k * 3, x = X[i] - cx, y = X[i + 1] - cy, z = X[i + 2] - cz;
+        const rx = wy * z - wz * y, ry = wz * x - wx * z, rz = wx * y - wy * x;
+        V[i] = ux + rx * turn + (V[i] - ux - rx) * keep;
+        V[i + 1] = uy + ry * turn + (V[i + 1] - uy - ry) * keep;
+        V[i + 2] = uz + rz * turn + (V[i + 2] - uz - rz) * keep;
+    }
+}
+
+let slopeUp = 0;                    // (sliding uphill, m/s: that way up is fine)
+
+const STEP = 1 / 240;
+const RISES = [0.26, 0.26, 0.3, 0.3, 0.36, 0.36, 0.36, 0.38, 0.16, 0.16, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4];
+
+const sweptAt = [NaN, NaN];         // where an avalanche had you last
+
+function simulate(dt: number) {
+    const n = Math.max(1, Math.min(14, Math.ceil(dt / STEP))), h = dt / n;
+    // the snow under each point now, and how it slopes
+    const sx = slopeAlong(player.x, player.z, 1, 0), sz = slopeAlong(player.x, player.z, 0, 1);
+    const l = Math.sqrt(1 + sx * sx + sz * sz), nx = -sx / l, ny = 1 / l, nz = -sz / l;
+    for (let k = 0; k < COUNT; k++) {
+        // (a point that's in the snow already comes out bit by bit, it isn't
+        // shot out)
+        SNOW[k] = Math.min(ground(X[k * 3], X[k * 3 + 2]) + THICK[k], X[k * 3 + 1] + 0.5 * dt);
+        START[k * 3] = X[k * 3]; START[k * 3 + 2] = X[k * 3 + 2];
+    }
+    const swept = player.fallCause === 'avalanche', rocks = player.tumbling;
+    const bounce = swept || rocks ? 0.2 : 0.04, rub = 0.2;
+    const hr = player.heading * RAD, fx = Math.sin(hr), fz = Math.cos(hr);
+    const waking = ease(rise / 0.25), limp = 1 - waking;
+    // (how fast you slide. An avalanche takes you along itself: your own
+    // speed is 0, so it's how far you've come since the last frame)
+    let gx = fx * player.speed, gz = fz * player.speed;
+    if (swept) {
+        const mx = (player.x - sweptAt[0]) / dt, mz = (player.z - sweptAt[1]) / dt, fast = Math.hypot(mx, mz);
+        if (fast < 60) { gx = mx; gz = mz; }
+        sweptAt[0] = player.x; sweptAt[1] = player.z;
+    }
+    slopeUp = swept ? sx * gx + sz * gz : slopeAlong(player.x, player.z, fx, fz) * player.speed;
+    let worst = 0;                                  // (how hard the trunk hits, m/s)
+
+    for (let step = 0; step < n; step++) {
+        // you slide on down the hill (player.ts says how fast): the whole
+        // body goes along with that
+        const hx = (X[0] + X[3]) / 2, hz = (X[2] + X[5]) / 2, vx = (V[0] + V[3]) / 2, vz = (V[2] + V[5]) / 2;
+        const back = (n - 1 - step) * h;            // (where you are by then)
+        const wantX = player.x - gx * back, wantZ = player.z - gz * back;
+        const ax = 70 * (wantX - hx) + 15 * (gx - vx), az = 70 * (wantZ - hz) + 15 * (gz - vz);
+        // (in an avalanche: carried in the snow, down the slope with it, never
+        // left up in the air as the hill drops away)
+        const above = (X[1] + X[4] - SNOW[0] - SNOW[1]) / 2 - 0.4;
+        const ay = swept && above > 0 ? Math.min(0, -60 * above + 13 * (slopeUp - (V[1] + V[4]) / 2)) : 0;
+        // (the heavy trunk soon lies still, the limbs swing on)
+        const airTrunk = Math.exp(-(landedAt >= 0 ? 2.6 : 0.25) * h), airLimbs = Math.exp(-(landedAt >= 0 ? 0.9 : 0.25) * h);
+        for (let k = 0; k < COUNT; k++) {
+            const air = k < KNEE ? airTrunk : airLimbs;
+            const i = k * 3;
+            V[i] += ax * h; V[i + 1] += (ay - G) * h; V[i + 2] += az * h;
+            // (tossed about in the moving snow)
+            if (swept) {
+                const t = clock * 7 + k * 1.7;
+                V[i] += 20 * Math.sin(t) * h; V[i + 1] += (9 + 11 * Math.sin(t * 1.31 + 2)) * h; V[i + 2] += 20 * Math.sin(t * 0.83 + 4) * h;
+            }
+            // (turning and flailing die down; the slide itself doesn't)
+            V[i] = gx + (V[i] - gx) * air;
+            V[i + 2] = gz + (V[i + 2] - gz) * air;
+            if (V[i + 1] > 0) V[i + 1] *= air;
+            if (waking > 0) { const calm = Math.exp(-9 * waking * h); V[i] = gx + (V[i] - gx) * calm; V[i + 1] *= calm; V[i + 2] = gz + (V[i + 2] - gz) * calm; }
+            OLD[i] = X[i]; OLD[i + 1] = X[i + 1]; OLD[i + 2] = X[i + 2];
+            X[i] += V[i] * h; X[i + 1] += V[i + 1] * h; X[i + 2] += V[i + 2] * h;
+            PUSHED[k] = 0;
+        }
+        // hands go out to catch the fall
+        if (landedAt < 0 && clock < 0.6) for (const o of [0, 1]) push(HAND + o, fx * 0.7, -1, fz * 0.7, 9 * h * h);
+        // getting up: each part to where it is when you stand
+        if (waking > 0) {
+            for (let k = 0; k < COUNT; k++) {
+                const pull = ease((rise - RISES[k]) / 0.42);
+                if (pull <= 0) continue;
+                const s = 1 - Math.exp(-26 * pull * h), i = k * 3;
+                X[i] += (GOAL[i] - gx * back - X[i]) * s; X[i + 1] += (GOAL[i + 1] - X[i + 1]) * s; X[i + 2] += (GOAL[i + 2] - gz * back - X[i + 2]) * s;
+            }
+        }
+        for (let round = 0; round < 2; round++) {
+            for (const b of bones) hold(b);
+            facing();
+            if (limp > 0.05) limits();
+            for (let k = 0; k < COUNT; k++) {
+                const i = k * 3;
+                const deep = (SNOW[k] + sx * (X[i] - START[i]) + sz * (X[i + 2] - START[i + 2]) - X[i + 1]) * ny;
+                if (deep <= 0) continue;
+                X[i] += nx * deep; X[i + 1] += ny * deep; X[i + 2] += nz * deep;
+                PUSHED[k] += deep;
+            }
+        }
+        for (let k = 0; k < COUNT; k++) {
+            const i = k * 3;
+            const was = V[i] * nx + V[i + 1] * ny + V[i + 2] * nz;
+            V[i] = (X[i] - OLD[i]) / h; V[i + 1] = (X[i + 1] - OLD[i + 1]) / h; V[i + 2] = (X[i + 2] - OLD[i + 2]) / h;
+            if (!PUSHED[k]) continue;
+            if (k < KNEE) worst = Math.max(worst, -was);
+            // thrown back a little, rubbed along the snow
+            let out = V[i] * nx + V[i + 1] * ny + V[i + 2] * nz;
+            let tx = V[i] - nx * out, ty = V[i + 1] - ny * out, tz = V[i + 2] - nz * out;
+            out = was < -1 ? -was * bounce : Math.min(out, 0.6);
+            const speed = Math.sqrt(tx * tx + ty * ty + tz * tz);
+            if (speed > 1e-4) {
+                const keep = Math.max(0, speed - rub * Math.min(PUSHED[k] / h, 6)) / speed;
+                tx *= keep; ty *= keep; tz *= keep;
+            }
+            // (and knocked about by the bumps as you slide over them)
+            if (player.speed > 2.5 && limp > 0.5 && Math.random() < h * (rocks ? 9 : 3)) out += Math.random() * Math.min(rocks ? 2 : 0.7, player.speed * 0.06) * Math.min(1, LIGHT[k]);
+            V[i] = tx + nx * out; V[i + 1] = ty + ny * out; V[i + 2] = tz + nz * out;
+        }
+        calmDown(gx, gz, landedAt < 0 || swept || rocks || waking > 0 ? LEAP : 0.5);
+        // (down: tensed, and the turning is soon over. In the air you turn on)
+        if (limp > 0.05) { 
+            if (landedAt < 0) settle(6, 0.3, h);
+            else {
+                // (still up on your knees or skis: you go on over)
+                const high = ease(((X[1] + X[4] - SNOW[0] - SNOW[1]) / 2 - 0.1) / 0.2);
+                settle(swept ? 5 : 16 + 30 * ease((clock - landedAt) / 0.5) * (1 - high), swept ? 1.5 : (rocks ? 5 : 14) * (1 - high) + 0.8 * high, h);
+            }
         }
     }
-    // (you shake about as you slide; on rocks you're thrown about)
-    const rough = player.fallCause === 'avalanche' ? 1.7 : player.tumbling ? 1.6 : 1;
-    const speed = player.fallCause === 'avalanche' ? 14 : player.speed;
-    const shake = down ? Math.min(1, speed / 11) * rough : 0.25;
-    const w = (n: number, rate: number) => Math.sin(clock * rate + seed * n) * 0.65 + Math.sin(clock * rate * 1.73 + seed * n * 2.3) * 0.35;
-    s.reachL += 26 * shake * w(1, 11); s.reachR += 26 * shake * w(2, 12.3);
-    s.wideL += 16 * shake * w(3, 9.7); s.wideR += 16 * shake * w(4, 10.9);
-    s.elbowL += 18 * shake * w(5, 13); s.elbowR += 18 * shake * w(6, 12);
-    s.bendL += 24 * shake * w(7, 10.4); s.bendR += 24 * shake * w(8, 11.6);
-    s.thighL += 11 * shake * w(9, 9.1); s.thighR += 11 * shake * w(10, 8.3);
-    s.openL += 7 * shake * w(11, 7.9); s.openR += 7 * shake * w(12, 8.8);
-    s.spine += 7 * shake * w(13, 8.6); s.nod += 12 * shake * w(14, 10);
-    s.log += (rough > 1 ? 26 : 9) * shake * w(15, 5.2);
-    s.roll += (rough > 1 ? 14 : 4) * shake * w(16, 6.3);
-    // (knees and elbows only bend one way)
-    s.bendL = Math.max(4, s.bendL); s.bendR = Math.max(4, s.bendR);
-    s.elbowL = Math.max(3, s.elbowL); s.elbowR = Math.max(3, s.elbowR);
-    return s;
+    if (landedAt < 0 && (worst > 1.2 || clock > 0.8)) {
+        const low = Math.min(X[1], X[4], X[SH_L * 3 + 1], X[SH_R * 3 + 1]) - Math.min(SNOW[0], SNOW[1]);
+        if (low < 0.25 || clock > 0.8) {
+            landedAt = clock;
+            fall.impact = Math.min(1.6, 0.35 + startSpeed / 18 + Math.max(0, worst - 2) / 14);
+        }
+    }
+    // (should it ever go wrong: start again from standing)
+    for (let i = 0; i < COUNT * 3; i++) if (!Number.isFinite(X[i]) || Math.abs(V[i]) > 90) { X.set(GOAL); V.fill(0); break; }
 }
 
 // ---------- PUTTING THE JOINTS THERE ----------
 
-const align = new pc.Quat(), yawQ = new pc.Quat(), tilt = new pc.Quat(), rollQ = new pc.Quat(), pitchQ = new pc.Quat(), logQ = new pc.Quat();
-const q = new pc.Quat(), q2 = new pc.Quat(), v = new pc.Vec3(), v2 = new pc.Vec3();
-const UP = new pc.Vec3(0, 1, 0);
-const RAD = Math.PI / 180;
+const q = new pc.Quat(), q2 = new pc.Quat(), m = new pc.Mat4();
+const ex = new pc.Vec3(), ey = new pc.Vec3(), ez = new pc.Vec3();
+// (a turn from the way its y goes, and roughly where its x or its z points)
+function turnOf(yx: number, yy: number, yz: number, hint: pc.Vec3, isX: boolean): pc.Quat {
+    ey.set(yx, yy, yz).normalize();
+    if (isX) { ez.cross(hint, ey).normalize(); ex.cross(ey, ez); } else { ex.cross(ey, hint).normalize(); ez.cross(ex, ey); }
+    m.set([ex.x, ex.y, ex.z, 0, ey.x, ey.y, ey.z, 0, ez.x, ez.y, ez.z, 0, 0, 0, 0, 1]);
+    return q.setFromMat4(m);
+}
+const hint = new pc.Vec3();
+const at = (k: number, n: number) => X[k * 3 + n];
+const way = (a: number, b: number): [number, number, number] => [at(b, 0) - at(a, 0), at(b, 1) - at(a, 1), at(b, 2) - at(a, 2)];
 
-function ground(x: number, z: number): number {
-    return surfaceHeight(x, z) + drawnLift(x, z);
+// (which way each thigh was turned last: its sideways axis)
+const thighs = [new pc.Vec3(), new pc.Vec3()];
+let fresh = true;
+
+// What's drawn: the points without the small shivers of joints working
+// against each other (a body has weight: it can't shake that fast)
+const SEEN = new Float64Array(COUNT * 3), REAL = new Float64Array(COUNT * 3);
+const seenAt = [0, 0, 0];
+function steady(dt: number) {
+    const moved = [player.x - seenAt[0], player.y - seenAt[1], player.z - seenAt[2]];
+    seenAt[0] = player.x; seenAt[1] = player.y; seenAt[2] = player.z;
+    if (fresh) { SEEN.set(X); return; }
+    const k = 1 - Math.exp(-(landedAt >= 0 && rise < 0.3 ? 20 : 45) * dt);
+    for (let i = 0; i < COUNT * 3; i++) { SEEN[i] += moved[i % 3]; SEEN[i] += (X[i] - SEEN[i]) * k; }
 }
 
-function setShape(rig: Rig, dt: number) {
-    const x = (c: Channel) => springs[c].x;
-    // the slope under you
-    const nx = -slopeAlong(player.x, player.z, 1, 0), nz = -slopeAlong(player.x, player.z, 0, 1);
-    v.set(nx, 1, nz).normalize();
-    normal.lerp(normal, v, clock <= dt ? 1 : Math.min(1, 12 * dt)).normalize();
-    align.setFromDirections(UP, normal);
-    yawQ.setFromEulerAngles(0, player.heading + facing, 0);
-    rollQ.setFromEulerAngles(0, 0, x('roll'));
-    pitchQ.setFromEulerAngles(x('pitch'), 0, 0);
-    logQ.setFromEulerAngles(0, x('log'), 0);
-    tilt.mul2(rollQ, pitchQ).mul(logQ);
-    q.mul2(align, yawQ).mul(tilt);
+function setRig(rig: Rig, dt: number) {
+    facing();
+    const p = hipsAt, c = chestAt;
+    turnOf(p[3], p[4], p[5], hint.set(p[0], p[1], p[2]), true);
     rig.skier.setRotation(q);
-    q.transformVector(v.set(0, HIP, 0), v2);
-    rig.skier.setPosition(player.x - v2.x, ground(player.x, player.z) + height - v2.y, player.z - v2.z);
+    rig.skier.setPosition((X[0] + X[3]) / 2 - p[3] * HIP, (X[1] + X[4]) / 2 - p[4] * HIP, (X[2] + X[5]) / 2 - p[5] * HIP);
     rig.lowerBody.setLocalRotation(q2.set(0, 0, 0, 1));
     rig.upperBody.setLocalPosition(0, HIP, 0);
-    rig.upperBody.setLocalEulerAngles(0, x('twist'), x('side'));
-    rig.pelvis.setLocalEulerAngles(x('spine') * 0.35, 0, 0);
-    rig.spine.setLocalEulerAngles(x('spine') * 0.65, 0, 0);
-    rig.neck.setLocalEulerAngles(x('nod'), x('look'), 0);
-
+    rig.upperBody.setLocalRotation(q2.set(0, 0, 0, 1));
+    rig.pelvis.setLocalRotation(q2.set(0, 0, 0, 1));
+    rig.spine.setRotation(turnOf(c[3], c[4], c[5], hint.set(c[0], c[1], c[2]), true));
+    const neck = rig.neck.getPosition();
+    rig.neck.setRotation(turnOf(at(HEAD, 0) - neck.x - c[6] * 0.01, at(HEAD, 1) - neck.y - c[7] * 0.01, at(HEAD, 2) - neck.z - c[8] * 0.01, hint.set(c[0], c[1], c[2]), true));
     for (const leg of rig.legs) {
-        const L = leg.side > 0 ? 'L' : 'R';
-        const t = x(`thigh${L}`) * RAD, s = t - Math.max(2, x(`bend${L}`)) * RAD, a = 12 * RAD;
-        // knee, ankle and sole, down the leg from the hip (y, z)
-        const kneeY = -rig.thigh * Math.cos(t), kneeZ = rig.thigh * Math.sin(t);
-        const ankleY = kneeY - rig.shin * Math.cos(s), ankleZ = kneeZ + rig.shin * Math.sin(s);
-        const boot = -s - a;
-        const footY = ankleY - rig.ankleHeight * Math.cos(boot), footZ = ankleZ - rig.ankleHeight * Math.sin(boot);
-        const open = leg.side * Math.max(-4, x(`open${L}`));
-        q.setFromEulerAngles(0, 0, open);
-        q.transformVector(v.set(0, footY, footZ), v2);
-        leg.foot.setLocalPosition(leg.side * rig.footSpacing + v2.x, HIP + v2.y, v2.z);
-        leg.foot.setLocalRotation(q.mul(q2.setFromEulerAngles(boot / RAD, 0, 0)));
-        leg.ankle.setLocalEulerAngles(a / RAD, 0, 0);
-        leg.knee.setLocalPosition(0, rig.ankleHeight + rig.shin * Math.cos(a), rig.shin * Math.sin(a));
-        leg.knee.setLocalEulerAngles((-t - boot) / RAD, 0, 0);
+        const o = leg.side > 0 ? 0 : 1;
+        // the ski: along from tail to tip, its top towards the ankle
+        const [zx, zy, zz] = way(TAIL + o, TIP + o);
+        ez.set(zx, zy, zz).normalize();
+        ey.set(at(ANKLE + o, 0) - at(TAIL + o, 0), at(ANKLE + o, 1) - at(TAIL + o, 1), at(ANKLE + o, 2) - at(TAIL + o, 2));
+        // (no ski: the boot stands under the shin)
+        ey.sub(ex.copy(ez).mulScalar(ey.dot(ez))).normalize();
+        ex.cross(ey, ez);
+        hint.copy(ex);
+        m.set([ex.x, ex.y, ex.z, 0, ey.x, ey.y, ey.z, 0, ez.x, ez.y, ez.z, 0, 0, 0, 0, 1]);
+        leg.foot.setPosition(at(ANKLE + o, 0) - ey.x * rig.ankleHeight, at(ANKLE + o, 1) - ey.y * rig.ankleHeight, at(ANKLE + o, 2) - ey.z * rig.ankleHeight);
+        leg.foot.setRotation(q.setFromMat4(m));
+        leg.ankle.setRotation(turnOf(...way(ANKLE + o, KNEE + o), hint, true));
+        leg.knee.setPosition(at(KNEE + o, 0), at(KNEE + o, 1), at(KNEE + o, 2));
+        // the thigh: turned the way the knee bends. (Nearly straight, that
+        // could be any way: then it stays as it was, going slowly to
+        // halfway between the boot and the hips, and never flips round)
+        const [tx, ty, tz] = way(KNEE + o, HIP_L + o), [kx, ky, kz] = way(ANKLE + o, KNEE + o);
+        const size = 1 / (rig.thigh * rig.shin);
+        let bx = (ty * kz - tz * ky) * size, by = (tz * kx - tx * kz) * size, bz = (tx * ky - ty * kx) * size;
+        const sign = bx * hint.x + by * hint.y + bz * hint.z < 0 ? -2.5 : 2.5;
+        bx = bx * sign + (hint.x + p[0]) * 0.4; by = by * sign + (hint.y + p[1]) * 0.4; bz = bz * sign + (hint.z + p[2]) * 0.4;
+        const was = thighs[o];
+        const k = fresh ? 1 : (1 - Math.exp(-12 * dt)) * Math.min(1, Math.hypot(bx, by, bz));
+        if (fresh) was.set(bx, by, bz); else was.set(was.x + (bx - was.x) * k, was.y + (by - was.y) * k, was.z + (bz - was.z) * k);
+        leg.knee.setRotation(turnOf(tx, ty, tz, was, true));
+        was.copy(ex);
     }
     for (const arm of rig.arms) {
-        const L = arm.side > 0 ? 'L' : 'R';
-        const reach = x(`reach${L}`), wide = x(`wide${L}`), elbow = Math.max(2, x(`elbow${L}`));
-        arm.shoulder.setLocalEulerAngles(-reach, 0, arm.side * wide);
-        arm.elbow.setLocalEulerAngles(-elbow, 0, 0);
-        arm.pole.setLocalEulerAngles(x(`pole${L}`) - x('spine') + reach + elbow, 0, -arm.side * wide * 0.6);
+        const o = arm.side > 0 ? 0 : 1;
+        // (the forearm bends towards the upper arm's front)
+        const [ux, uy, uz] = way(ELBOW + o, SH_L + o), [wx, wy, wz] = way(ELBOW + o, HAND + o);
+        const lu = Math.hypot(ux, uy, uz), lw = Math.hypot(wx, wy, wz) || 1;
+        const cos = Math.max(-1, Math.min(1, -(ux * wx + uy * wy + uz * wz) / (lu * lw || 1)));
+        // (nearly straight: its front is the chest's)
+        const sure = ease((1 - cos) / 0.04);
+        hint.set(wx / lw * sure + c[6] * 0.12 * (1 - sure), wy / lw * sure + c[7] * 0.12 * (1 - sure), wz / lw * sure + c[8] * 0.12 * (1 - sure));
+        arm.shoulder.setRotation(turnOf(ux, uy, uz, hint, false));
+        arm.elbow.setLocalEulerAngles(-Math.acos(cos) / RAD, 0, 0);
+        const [sx, sy, sz] = way(POLE + o, HAND + o);
+        arm.pole.setRotation(turnOf(sx, sy, sz, hint.set(c[6], c[7], c[8]), false));
     }
-}
-
-// How far the body is into the snow (m; less than 0: above it). Its hard
-// parts, each as thick as it is
-function depthInSnow(rig: Rig, skis: boolean): number {
-    let deepest = -Infinity;
-    const test = (entity: pc.Entity, x: number, y: number, z: number, thick: number) => {
-        entity.getWorldTransform().transformPoint(v.set(x, y, z), v2);
-        deepest = Math.max(deepest, ground(v2.x, v2.z) + thick - v2.y);
-    };
-    test(rig.upperBody, 0, 0, 0, 0.15);
-    test(rig.spine, 0, rig.shoulderHeight * 0.75, 0, 0.16);
-    test(rig.spine, 0.19, rig.shoulderHeight, 0, 0.09);
-    test(rig.spine, -0.19, rig.shoulderHeight, 0, 0.09);
-    test(rig.neck, 0, 0.13, 0.01, 0.14);
-    for (const leg of rig.legs) {
-        test(leg.knee, 0, 0, 0, 0.075);
-        test(leg.foot, 0, 0, -0.1, 0.02);
-        test(leg.foot, 0, 0.16, 0.02, 0.06);
-        if (skis) {
-            test(leg.foot, 0, 0.02, 0.85, 0);
-            test(leg.foot, 0, 0.02, -0.7, 0);
-        }
-    }
-    return deepest;
 }
 
 // ---------- THE POSE BEFORE, AND BACK TO IT ----------
@@ -382,9 +693,10 @@ function keep(into: Float32Array) {
 }
 
 // Moves every joint towards a kept pose (`amount` 1 = there)
-function mix(pose: Float32Array, amount: number) {
+function mix(pose: Float32Array, amount: number, root = true) {
     if (amount <= 0.001) return;
     list.forEach((e, i) => {
+        if (!i && !root) return;
         const p = e.getLocalPosition(), o = i * 7;
         const px = pose[o] + (i ? 0 : player.x), py = pose[o + 1] + (i ? 0 : player.y), pz = pose[o + 2] + (i ? 0 : player.z);
         e.setLocalPosition(p.x + (px - p.x) * amount, p.y + (py - p.y) * amount, p.z + (pz - p.z) * amount);
@@ -399,12 +711,11 @@ const usual = new Float32Array(40 * 7);
 export function updateFall(dt: number, rig: Rig, stance: Stance, up: number, skis: boolean) {
     if (!list.length || list[0] !== rig.skier || list[6] !== rig.legs[0].foot) list = parts(rig);
     fall.impact = 0;
-    const crashed = player.crashTimer > 0 && !player.sledding && !player.riding && !player.onFoot;
-    if (crashed && (!fall.active || player.crashTimer > crashWas + 0.5 && up < 1 && landedAt >= 0 && crashWas < 0.95)) begin(rig, stance);
-    crashWas = player.crashTimer;
+    const crashed = player.crashTimer > 0 && !player.sledding && !player.riding && (!player.onFoot || player.swept);
     // (the normal pose leaves the boots' own turn alone: back to straight first)
     for (const leg of rig.legs) leg.foot.setLocalRotation(q2.set(0, 0, 0, 1));
     if (!crashed) {
+        crashWas = player.crashTimer;
         if (fall.active) {
             fall.active = false;
             fall.down = 0;
@@ -415,65 +726,31 @@ export function updateFall(dt: number, rig: Rig, stance: Stance, up: number, ski
     }
 
     keep(usual);
+    read(rig, GOAL, skis);
+    if (!fall.active || player.crashTimer > crashWas + 0.5 && up < 1 && landedAt >= 0 && crashWas < 0.95) begin(rig, stance, skis);
+    crashWas = player.crashTimer;
+    if (skis !== withSkis) assemble(rig, skis);         // (they've come off)
+    // (knocked down again half way up: back down, not all at once)
+    rise = up >= rise ? up : Math.max(up, rise - 5 * dt);
     if (dt > 0) {
         clock += dt;
-        const target = shape(skis);
-        const steps = Math.max(1, Math.ceil(dt * 120)), h = dt / steps;
-        for (let k = 0; k < steps; k++) for (const c of CHANNELS) springs[c].step(target[c], h);
-        // turning a little on the snow, slower and slower
-        const sliding = Math.min(1, player.speed / 4);
-        turning *= Math.exp(-(landedAt >= 0 ? 2.2 : 0.6) * dt);
-        facing += turning * sliding * dt;
-        // the hips fall
-        speedUp -= 9.81 * dt;
-        height += speedUp * dt;
+        simulate(dt);
     }
-    setShape(rig, dt);
-    // ...onto the snow
-    const deep = depthInSnow(rig, skis);
-    if (deep > 0) {
-        // (tripping, the skis may dig in: they don't lift you off the ground)
-        height = landedAt < 0 ? Math.max(height, Math.min(height + deep, highest)) : height + deep;
-        const lying = Math.max(Math.abs(springs.pitch.x), Math.abs(springs.roll.x)) > 55;
-        if (landedAt < 0 && (lying && height < 0.75 || clock > LAND_BY)) hitSnow();
-        // (thrown up again a little, if you hit it fast; on rocks again and again)
-        const bounce = player.tumbling || player.fallCause === 'avalanche' ? 0.5 : 0.24;
-        speedUp = speedUp < -1.4 ? -speedUp * bounce : Math.max(speedUp, 0);
-        if (landedAt >= 0 && dt > 0 && player.speed > 6 && Math.random() < dt * (player.tumbling ? 5 : 1.6)) speedUp += 0.5 + Math.min(1, player.speed / 20);
-        setShape(rig, 0);
-    }
-
-    // from how you were, into the fall; and out of it as you get up
-    fresh = Math.max(0, fresh - dt / 0.16);
-    if (from) mix(from, ease(fresh));
-    const target = 1 - ease(up);
-    weight += (target - weight) * (up > 0 ? Math.min(1, 14 * dt) : 1);
-    mix(usual, 1 - weight);
-    // (half way up, nothing goes through the snow either)
-    if (up > 0 && weight > 0.02) {
-        const left = depthInSnow(rig, skis && weight < 0.5);
-        if (left > 0) rig.skier.translate(0, left * Math.min(1, weight * 3), 0);
-    }
-    fall.down = landedAt >= 0 ? weight : 0;
+    steady(dt);
+    REAL.set(X);
+    X.set(SEEN);
+    setRig(rig, dt);
+    X.set(REAL);
+    fresh = false;
+    // (the last of it, back into the normal pose)
+    mix(usual, ease((rise - 0.62) / 0.38));
+    fall.down = landedAt >= 0 ? 1 - ease((rise - 0.3) / 0.7) : 0;
     remember();
-}
-
-function hitSnow() {
-    landedAt = clock;
-    fall.impact = Math.min(1.6, 0.35 + startSpeed / 18 + Math.max(0, -speedUp) / 14);
-    // everything not yet down swings on
-    const kick = 260 * fall.impact;
-    if (fall.kind === 'front') { springs.bendL.v += kick * 1.5; springs.bendR.v += kick * 1.2; springs.nod.v -= kick * 0.5; springs.spine.v -= kick * 0.5; }
-    if (fall.kind === 'back') { springs.thighL.v += kick; springs.thighR.v += kick * 0.8; springs.reachL.v += kick * 0.7; springs.reachR.v += kick * 0.7; springs.nod.v += kick * 0.4; }
-    if (fall.kind === 'side') { springs[side > 0 ? 'openL' : 'openR'].v += kick * 0.7; springs[side > 0 ? 'reachL' : 'reachR'].v += kick; springs.side.v += side * kick * 0.3; }
-    if (fall.kind === 'hit') { springs.reachL.v -= kick * 0.5; springs.reachR.v += kick * 0.5; springs.bendR.v += kick * 0.5; }
 }
 
 function remember() {
     shown ??= new Float32Array(list.length * 7);
     keep(shown);
-    if (!fall.active) shownYaw = player.heading + player.landedRotation + player.airRotation;
-    else shownYaw = player.heading + facing;
 }
 
 // ---------- SLOW MOTION ----------

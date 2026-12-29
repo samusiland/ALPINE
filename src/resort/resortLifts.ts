@@ -29,7 +29,7 @@ import { drawOnlyWhenSeen } from './drawDistance.ts';
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
-import { liftMaterial, ropeMaterial, makeMaterial, vertexColorMaterial } from '../materials';
+import { liftMaterial, ropeMaterial, makeMaterial } from '../materials';
 import { createNetTexture, createBeltTexture } from '../liftTextures';
 import { addObstacle } from '../world/obstacles';
 import { addSolid } from './houseWalls.ts';
@@ -47,6 +47,7 @@ import { inItaly } from './border.ts';
 import { buyInternational, hasInternational, INTERNATIONAL_PRICE } from '../liftPass';
 import { formatChf } from '../career';
 import { settings } from '../settings';
+import { peopleMaterial } from './people.ts';
 import { buildSeated, seatedY, ADULT_OUTFITS, OUTFITS, type Seat } from './resortSkiers.ts';
 import { liftHours, isOpen, closedHint, slopeCrowd, type Hours } from './liftHours.ts';
 import { clockMinutes, TIME_SPEEDS } from '../dayClock';
@@ -2276,7 +2277,7 @@ export class ResortLifts {
             const matrices = new Float32Array(line.count * 16);
             const buffer = new pc.VertexBuffer(device, pc.VertexFormat.getDefaultInstancingFormat(device), line.count,
                 { usage: pc.BUFFER_DYNAMIC, data: matrices });
-            const instance = new pc.MeshInstance(mesh, vertexColorMaterial);
+            const instance = new pc.MeshInstance(mesh, peopleMaterial);
             instance.setInstancing(buffer, true);
             instance.instancingCount = 0;
             instance.cull = false;

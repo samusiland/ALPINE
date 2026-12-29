@@ -5,6 +5,7 @@ import { vertexColorMaterial } from '../materials';
 import { clockMinutes } from '../dayClock';
 import { weatherAt } from '../weatherCycle';
 import { buildRiders } from './resortSkiers.ts';
+import { peopleMaterial } from './people.ts';
 import type { ResortGround } from './resortGround.ts';
 
 // --------------------------------------------------
@@ -158,7 +159,7 @@ export class Paragliders {
         wing.addComponent('render', { meshInstances: [new pc.MeshInstance(this.wings[v % this.wings.length], vertexColorMaterial)], castShadows: true });
         root.addChild(wing);
         const people = new pc.Entity('pilot and passenger');
-        people.addComponent('render', { meshInstances: [new pc.MeshInstance(this.pairs[v % this.pairs.length], vertexColorMaterial)], castShadows: true });
+        people.addComponent('render', { meshInstances: [new pc.MeshInstance(this.pairs[v % this.pairs.length], peopleMaterial)], castShadows: true });
         root.addChild(people);
         app.root.addChild(root);
         // (just off the slope, a little out from the station)

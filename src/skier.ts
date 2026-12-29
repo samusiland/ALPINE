@@ -671,8 +671,11 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         lastSteering = 0;
         // (jogging: knees bent more to spring, leaning into it)
         const jog = jogAmount();
-        // (digging someone out: down on bent knees over the pit)
-        if (player.digging) return { ankle: 30, thighBack: 72, spine: 52, armForward: 50, armOut: 10, elbow: 40, poleAngle: 0 };
+        // (digging someone out: bending and rising with the shovel)
+        if (player.shovel >= 0) {
+            const { spine, knees } = player.shovelBody;
+            return { ankle: 6 + knees * 0.4, thighBack: 6 + knees, spine, armForward: 50, armOut: 10, elbow: 40, poleAngle: 0 };
+        }
         // (climbing steep rock: knees bent, leaning in to the mountain;
         // pressed flat against it when stones come down)
         const k = player.climbing ? (player.pressedToRock ? 1 : player.scramble) : player.onFoot ? player.scramble : 0;
@@ -920,6 +923,7 @@ export function updateSkierModel(
 ) {
     const wasFlipped = visualFlip, wasTurned = lastTurned, wasLeaning = player.carvingLean;
     carrySkis(player.onFoot);
+    loseSkis(player.swept && player.onFoot);
     // (scrambling up something steep on foot: skis on the back, hands free)
     // (on a sled too)
     backSkis(player.skisOnBack || player.sledding || (player.onFoot && !player.climbing && player.scramble > 0.15));
@@ -1201,7 +1205,7 @@ export function updateSkierModel(
 
     upperBody.setLocalPosition(0, hipY, hipZ);
     // (drilling: the right shoulder turned in behind the crank)
-    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist + walkTwist + 24 * fishStand, onSnow ? -lean * 0.55 : 0);
+    upperBody.setLocalEulerAngles(0, -hockeyTwist * 0.8 + upperTwist + walkTwist + 24 * fishStand + (player.shovel >= 0 ? player.shovelBody.twist : 0), onSnow ? -lean * 0.55 : 0);
 
     // Gentle breathing movement when standing still
     idleTime += dt;
@@ -1275,15 +1279,6 @@ export function updateSkierModel(
             elbow = 22 + 10 * walkAmount;
             armOut = 8;
             poleAngle = 18 - 14 * swing * walkAmount;
-        } else if (player.digging) {
-            // Shovelling: both hands on the shaft, a stab down into the
-            // snow, then a heave up and to the side
-            const t = performance.now() / 1000 * Math.PI * 2 / 1.1;
-            const heave = 0.5 + 0.5 * Math.sin(t);
-            armForward = 35 + 45 * heave + (arm.side > 0 ? 8 : 0);
-            elbow = 25 + 35 * (1 - heave);
-            armOut = 6;
-            poleAngle = 0;
         } else if ((player.climbing || (player.onFoot && player.scramble > 0.15 && !player.indoors)) && !player.riding) {
             // Climbing (skis on the back, both hands free): on easy ground
             // the arms swing; on steep rock each hand reaches up to the
@@ -1355,7 +1350,8 @@ export function updateSkierModel(
     const h = player.heading * Math.PI / 180;
     rig ??= {
         skier, lowerBody, upperBody, pelvis, spine, neck, legs, arms, footSpacing: FOOT_SPACING,
-        ankleHeight: ANKLE_HEIGHT, shin: SHIN_LENGTH, thigh: THIGH_LENGTH, shoulderHeight: SHOULDER_HEIGHT, neckHeight: NECK_HEIGHT
+        ankleHeight: ANKLE_HEIGHT, shin: SHIN_LENGTH, thigh: THIGH_LENGTH, shoulderHeight: SHOULDER_HEIGHT, neckHeight: NECK_HEIGHT,
+        shoulderWidth: SHOULDER_WIDTH, spineUp: SPINE_ABOVE_PELVIS, upperArm: UPPER_ARM_LENGTH, foreArm: FOREARM_LENGTH
     };
     updateFall(dt, rig, {
         flip: wasFlipped, turned: wasTurned, lean: wasLeaning,
@@ -1474,7 +1470,16 @@ function showGear() {
     const skisOn = !inCabin && !walking && !onBack && !scattered && !planted;
     for (const part of skiParts) part.enabled = skisOn;
     for (const part of poleParts) part.enabled = skisOn && !polesFlying;
-    if (carried) carried.enabled = (walking || onBack) && !inCabin && !scattered && !planted;
+    if (carried) carried.enabled = (walking || onBack) && !inCabin && !scattered && !planted && !lost;
+}
+
+// Caught in an avalanche on foot: it tears the skis off your shoulder (the
+// rescuers dig them out with you)
+let lost = false;
+function loseSkis(on: boolean) {
+    if (on === lost) return;
+    lost = on;
+    showGear();
 }
 
 // Ice fishing (resort/iceFishing.ts): skis and poles off, stuck upright

@@ -1,16 +1,16 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
-import { vertexColorMaterial } from '../materials';
 import { showTrick } from '../hud';
 import { setIndoorView } from '../camera';
 import { earn, career, formatChf } from '../career';
 import { weatherAt } from '../weatherCycle';
 import { findTreeCollision } from '../world/obstacles';
 import { noSnowAt } from '../world/ground';
-import { limb, type Person } from './resortSkiers.ts';
+import type { Person } from './resortSkiers.ts';
 import { crossedSkis } from './skiPatrol.ts';
 import { ROTOR_RADIUS } from './helicopter.ts';
+import { BAG_CORNERS, HANG, beamBetween, buildBag, buildHook, buildRescuer, crewEntity as entity } from './rescueCrew.ts';
 import type { ResortGround } from './resortGround.ts';
 
 // --------------------------------------------------
@@ -49,16 +49,13 @@ const CUT_TIME = 9;                           // seconds of the scene on the gro
 const MAX_SWING = 32;                         // degrees the cable can swing from straight down
 const BAG_AHEAD = 0.5;                        // metres the bag hangs in front of the rescuer
 const BAG_BELOW = 1.25;                       // ...and below the hook
-// the bag's corners, where its slings are sewn on (in its own frame)
-const BAG_CORNERS: Vec3Tuple[] = [[-0.27, 0.24, -0.8], [0.27, 0.24, -0.8], [-0.27, 0.24, 0.8], [0.27, 0.24, 0.8]];
-const HANG = 1.95;                            // metres from the hook down to the rescuer's boots
 const GRAVITY = 9.81;
 const AT_BASE = 35;                           // metres from the pad: landed at the base
 const PIN_ABOVE = 30;                         // the autopilot's hover: this high above the patient
 
 // The hoist: on the right side of the cabin, on its arm over the door
 // (in the helicopter's own frame: +x is its left, +z its nose)
-const HOIST_LOCAL: Vec3Tuple = [-1.55, 2.55, 0.55];
+export const HOIST_LOCAL: Vec3Tuple = [-1.55, 2.55, 0.55];
 
 export interface RescueFlight {
     position: pc.Vec3;              // the helicopter
@@ -121,10 +118,10 @@ export class HeliRescue {
         cable.addBeam([0, 0, 0], [0, -1, 0], 0.012, [40, 42, 46], 6);
         this.cable = entity('Hoist cable', cable);
         this.hook = entity('Hoist hook', buildHook());
-        this.rescuer = entity('Rescuer', buildRescuer('hang'));
-        this.kneeling = entity('Rescuer kneeling', buildRescuer('kneel'));
-        this.bag = entity('Rescue bag', buildBag(true));
-        this.emptyBag = entity('Rescue bag (empty)', buildBag(false));
+        this.rescuer = entity('Rescuer', buildRescuer('hang'), true);
+        this.kneeling = entity('Rescuer kneeling', buildRescuer('kneel'), true);
+        this.bag = entity('Rescue bag', buildBag(), true);
+        this.emptyBag = entity('Rescue bag (empty)', buildBag(null), true);
         const sling = new MeshBuilder();
         sling.addBeam([0, 0, 0], [0, -1, 0], 0.01, [36, 36, 38], 4);
         this.slings = [0, 1, 2, 3].map(k => entity(`Rescue bag sling ${k}`, sling));
@@ -650,19 +647,11 @@ export class HeliRescue {
 
 // ---------- WHAT IT LOOKS LIKE ----------
 
-function entity(name: string, b: MeshBuilder): pc.Entity {
-    const e = new pc.Entity(name);
-    e.addComponent('render', { meshInstances: [new pc.MeshInstance(b.toMesh(app.graphicsDevice), vertexColorMaterial)], castShadows: true, receiveShadows: true });
-    return e;
-}
-
-const RED: RGB = [196, 30, 34], BLACK: RGB = [32, 34, 38], REFLECT: RGB = [210, 214, 200];
-const WHITE: RGB = [236, 238, 240], STEEL: RGB = [150, 154, 160], ORANGE: RGB = [228, 92, 24];
-const SKIN: RGB = [224, 176, 142];
+const RED: RGB = [196, 30, 34], STEEL: RGB = [150, 154, 160];
 
 // The hoist on its arm over the right door: a short boom out from the
 // roof, the winch drum at its end
-function buildArm(): MeshBuilder {
+export function buildArm(): MeshBuilder {
     const m = new MeshBuilder();
     const [x, y, z] = HOIST_LOCAL;
     m.addBeam([-0.75, 2.35, z], [x + 0.05, y + 0.18, z], 0.06, STEEL, 8);
@@ -670,156 +659,4 @@ function buildArm(): MeshBuilder {
     m.addRoundedBox([x, y + 0.14, z], [0.34, 0.24, 0.42], 0.4, [60, 64, 70]);
     m.addBeam([x, y + 0.14, z - 0.2], [x, y + 0.14, z - 0.26], 0.1, RED, 10);
     return m;
-}
-
-// The hook: a heavy hook under a round bumper weight
-function buildHook(): MeshBuilder {
-    const m = new MeshBuilder();
-    m.addEllipsoid([0, 0.14, 0], [0.09, 0.12, 0.09], { sides: 10, stacks: 6, color: [230, 190, 30] });
-    m.addBeam([0, 0, 0], [0, -0.14, 0], 0.025, STEEL, 6);
-    m.addBeam([0, -0.14, 0], [0.06, -0.2, 0], 0.02, STEEL, 6);
-    m.addBeam([0.06, -0.2, 0], [0.05, -0.12, 0], 0.02, STEEL, 6);
-    return m;
-}
-
-// The rescuer: a red flight suit with black lower legs and shoulders,
-// reflective bands, the harness over it, a medical pack on the back,
-// mountain boots, gloves, a white helmet with the visor down.
-//   hang   on the cable: the right hand up on it, the left on the strop
-//          at the chest, legs a little bent and apart. Boots at 0, the
-//          hook at HANG
-//   kneel  on one knee by the patient (lying in front, +z), leaning
-//          over them, both hands down to them
-// Facing +z.
-type Joint = Vec3Tuple;
-function buildRescuer(pose: 'hang' | 'kneel'): MeshBuilder {
-    const m = new MeshBuilder();
-    const kneel = pose === 'kneel';
-    const DARK_RED: RGB = [150, 22, 26], PACK: RGB = [58, 62, 68], GLOVE: RGB = [28, 28, 30], VISOR: RGB = [22, 24, 28];
-    // where the joints are: [side] → ankle, toe, knee, hip
-    const legs: { ankle: Joint; toe: Joint; knee: Joint; hip: Joint }[] = kneel ? [
-        // left: the knee down in the snow, the boot behind, toe dug in
-        { hip: [0.11, 0.6, -0.02], knee: [0.12, 0.09, 0.14], ankle: [0.12, 0.13, -0.3], toe: [0.12, 0.04, -0.5] },
-        // right: the foot planted forward, the knee up
-        { hip: [-0.11, 0.6, -0.02], knee: [-0.14, 0.56, 0.4], ankle: [-0.13, 0.12, 0.33], toe: [-0.13, 0.05, 0.53] }
-    ] : [
-        { hip: [0.11, 0.92, 0], knee: [0.14, 0.5, 0.1], ankle: [0.13, 0.13, 0.0], toe: [0.13, 0.03, 0.2] },
-        { hip: [-0.11, 0.92, 0], knee: [-0.13, 0.52, 0.06], ankle: [-0.12, 0.13, -0.04], toe: [-0.12, 0.02, 0.16] }
-    ];
-    for (const L of legs) {
-        // the boot: a stiff mountain boot, laced, a thick sole
-        limb(m, L.ankle, L.toe, [0.062, 0.05], BLACK, 1.12, 10);
-        m.addEllipsoid(L.ankle, [0.066, 0.07, 0.07], { sides: 10, stacks: 6, color: BLACK });
-        limb(m, L.ankle, L.knee, [0.062, 0.058], BLACK, 1.06);
-        limb(m, L.knee, L.hip, [0.066, 0.09], RED, 1.06);
-        m.addEllipsoid(L.knee, [0.068, 0.07, 0.07], { sides: 10, stacks: 7, color: BLACK });
-        // (a reflective band round the shin)
-        const band: Joint = [L.ankle[0] * 0.5 + L.knee[0] * 0.5, L.ankle[1] * 0.45 + L.knee[1] * 0.55, L.ankle[2] * 0.45 + L.knee[2] * 0.55];
-        m.addEllipsoid(band, [0.066, 0.024, 0.066], { sides: 10, stacks: 4, color: REFLECT });
-        // the harness's leg loop at the top of the thigh
-        const loop: Joint = [L.hip[0] * 0.85 + L.knee[0] * 0.15, L.hip[1] * 0.85 + L.knee[1] * 0.15, L.hip[2] * 0.85 + L.knee[2] * 0.15];
-        m.addEllipsoid(loop, [0.096, 0.03, 0.096], { sides: 12, stacks: 4, color: [26, 26, 28] });
-    }
-    // the body: pelvis to shoulders, leaning over the patient when kneeling
-    const pelvisY = kneel ? 0.62 : 0.95;
-    const lean = kneel ? 0.62 : 0.03;              // forward (z) per metre up
-    const at = (y: number): [number, number] => [pelvisY + y, (y) * lean];
-    m.addEllipsoid([0, pelvisY, 0], [0.18, 0.11, 0.13], { sides: 14, stacks: 8, color: RED });
-    m.addLoft([0, 0.15, 0.32, 0.45, 0.52, 0.57].map((y, k) => ({
-        y: at(y)[0], z: at(y)[1],
-        w: [0.18, 0.168, 0.19, 0.205, 0.19, 0.09][k], d: [0.135, 0.128, 0.132, 0.12, 0.1, 0.08][k]
-    })), { sides: 20, steps: 3, color: (along, angle) => {
-        if (along > 0.4 && along < 0.47) return REFLECT;
-        if (along > 0.8 && Math.sin(angle) < 0.2) return BLACK;           // the black shoulders
-        if (Math.abs(Math.cos(angle)) < 0.05 && Math.sin(angle) > 0) return DARK_RED;   // the zip
-        return RED;
-    } });
-    // the harness: chest straps and the ring at the chest
-    const chest: Joint = [0, at(0.3)[0], at(0.3)[1] + 0.135];
-    for (const sd of [-1, 1]) {
-        m.addBeam([0.1 * sd, pelvisY - 0.02, 0.13], [0.03 * sd, chest[1], chest[2]], 0.02, [26, 26, 28], 6);
-        m.addBeam([0.03 * sd, chest[1], chest[2]], [0.13 * sd, at(0.53)[0], at(0.53)[1] + 0.05], 0.02, [26, 26, 28], 6);
-    }
-    m.addEllipsoid(chest, [0.035, 0.035, 0.02], { sides: 8, stacks: 5, color: STEEL });
-    // the medical pack on the back
-    const back: Joint = [0, at(0.3)[0], at(0.3)[1] - 0.2];
-    m.addRoundedBox(back, [0.3, 0.4, 0.14], 0.5, PACK);
-    m.addRoundedBox([back[0], back[1] + 0.06, back[2] - 0.075], [0.18, 0.04, 0.02], 0.4, REFLECT);
-    m.addRoundedBox([back[0], back[1] - 0.06, back[2] - 0.075], [0.07, 0.07, 0.02], 0.3, WHITE);   // the white cross
-    // neck, head, the white helmet and its visor
-    const neck: Joint = [0, at(0.57)[0] + 0.03, at(0.57)[1] + 0.01];
-    const head: Joint = kneel ? [0, neck[1] + 0.1, neck[2] + 0.1] : [0, neck[1] + 0.13, neck[2] + 0.01];
-    m.addBeam(neck, [head[0], head[1] - 0.08, head[2] - 0.01], 0.05, SKIN, 10);
-    m.addEllipsoid(head, [0.082, 0.104, 0.096], { sides: 14, stacks: 8, color: SKIN });
-    m.addEllipsoid([0, head[1] - 0.07, head[2] + 0.05], [0.058, 0.045, 0.048], { sides: 10, stacks: 6, color: SKIN });
-    m.addEllipsoid([0, head[1] + 0.035, head[2] - 0.008], [0.118, 0.115, 0.128], { sides: 18, stacks: 10, to: Math.PI * 0.6, color: WHITE });
-    m.addRoundedBox([0, head[1] + 0.14, head[2] - 0.01], [0.05, 0.02, 0.14], 0.5, [210, 212, 214]);      // a ridge on top
-    m.addSurface(1, 12, (r, c) => {
-        const a = (-64 + 128 * c / 12) * Math.PI / 180;
-        return [Math.sin(a) * 0.118, head[1] - 0.04 + r * 0.075, head[2] + Math.cos(a) * 0.124];
-    }, { facing: [0, 0, 1], color: () => VISOR });
-    // arms
-    const shoulderY = at(0.5)[0], shoulderZ = at(0.5)[1];
-    const arms: { elbow: Joint; hand: Joint }[] = kneel ? [
-        { elbow: [0.26, shoulderY - 0.24, shoulderZ + 0.2], hand: [0.14, 0.34, shoulderZ + 0.38] },
-        { elbow: [-0.26, shoulderY - 0.26, shoulderZ + 0.16], hand: [-0.16, 0.3, shoulderZ + 0.34] }
-    ] : [
-        { elbow: [0.24, shoulderY - 0.18, 0.14], hand: [0.04, chest[1] + 0.04, chest[2] + 0.05] },             // left on the strop
-        { elbow: [-0.24, shoulderY + 0.22, 0.05], hand: [-0.03, HANG - 0.1, 0.02] }                             // right up on the cable
-    ];
-    arms.forEach((A, k) => {
-        const sd = k === 0 ? 1 : -1;
-        const shoulder: Joint = [0.2 * sd, shoulderY, shoulderZ];
-        const wrist: Joint = [A.hand[0] + (A.elbow[0] - A.hand[0]) * 0.12, A.hand[1] + (A.elbow[1] - A.hand[1]) * 0.12, A.hand[2] + (A.elbow[2] - A.hand[2]) * 0.12];
-        limb(m, shoulder, A.elbow, [0.058, 0.05], RED, 1.06);
-        limb(m, A.elbow, wrist, [0.05, 0.042], RED, 1.03);
-        m.addEllipsoid(shoulder, [0.064, 0.064, 0.064], { sides: 10, stacks: 7, color: BLACK });
-        m.addEllipsoid(A.elbow, [0.05, 0.05, 0.05], { sides: 8, stacks: 6, color: RED });
-        m.addEllipsoid(A.hand, [0.045, 0.055, 0.04], { sides: 10, stacks: 7, color: GLOVE });
-    });
-    // (on the cable: the strop from the chest ring up to the hook)
-    if (!kneel) m.addBeam(chest, [0, HANG, 0], 0.018, ORANGE, 6);
-    return m;
-}
-
-// The rescue bag on its stretcher (lying along z, the head end at +z):
-// full, the patient strapped in, only their helmeted face showing; or
-// empty, as the rescuer brings it down, flat and open
-function buildBag(full: boolean): MeshBuilder {
-    const m = new MeshBuilder();
-    // (the stretcher's frame under it, and its rails)
-    m.addRoundedBox([0, 0.03, 0], [0.6, 0.05, 1.96], 0.4, [70, 74, 80]);
-    for (const sd of [-1, 1]) m.addBeam([0.29 * sd, 0.07, -0.95], [0.29 * sd, 0.07, 0.95], 0.018, STEEL, 6);
-    if (full) {
-        m.addRoundedBox([0, 0.15, 0], [0.54, 0.22, 1.86], 0.6, ORANGE);
-        m.addRoundedBox([0, 0.25, -0.06], [0.4, 0.05, 1.4], 0.6, [204, 72, 22]);
-        for (const u of [-0.55, -0.05, 0.42]) m.addRoundedBox([0, 0.265, u], [0.58, 0.025, 0.06], 0.4, BLACK);
-        m.addEllipsoid([0, 0.22, 0.76], [0.13, 0.12, 0.14], { sides: 14, stacks: 8, color: [40, 90, 190] });
-        m.addEllipsoid([0, 0.25, 0.85], [0.085, 0.06, 0.045], { sides: 10, stacks: 5, color: SKIN });
-        m.addRoundedBox([0, 0.27, 0.875], [0.15, 0.035, 0.02], 0.5, [24, 26, 30]);
-    } else {
-        // (open, the sides folded down, straps hanging loose)
-        m.addRoundedBox([0, 0.08, 0], [0.56, 0.07, 1.86], 0.5, ORANGE);
-        for (const sd of [-1, 1]) m.addRoundedBox([0.25 * sd, 0.12, 0], [0.06, 0.06, 1.8], 0.5, [204, 72, 22]);
-        for (const u of [-0.55, -0.05, 0.42]) m.addRoundedBox([0.18, 0.12, u], [0.24, 0.02, 0.05], 0.4, BLACK);
-    }
-    // (the sling loops at the corners)
-    for (const c of BAG_CORNERS) m.addEllipsoid(c, [0.025, 0.025, 0.025], { sides: 6, stacks: 4, color: STEEL });
-    return m;
-}
-
-// A thin beam (its mesh runs from 0 down to -1 along y) from one point to another
-function beamBetween(e: pc.Entity, from: pc.Vec3, to: pc.Vec3) {
-    const dir = new pc.Vec3(to.x - from.x, to.y - from.y, to.z - from.z);
-    const length = dir.length();
-    if (length < 0.02) { e.enabled = false; return; }
-    dir.mulScalar(1 / length);
-    const down = new pc.Vec3(0, -1, 0);
-    const axis = new pc.Vec3().cross(down, dir);
-    const q = new pc.Quat();
-    if (axis.length() > 1e-6) q.setFromAxisAngle(axis.normalize(), Math.acos(Math.max(-1, Math.min(1, down.dot(dir)))) * 180 / Math.PI);
-    else if (dir.y > 0) q.setFromAxisAngle(pc.Vec3.RIGHT, 180);
-    e.setPosition(from);
-    e.setRotation(q);
-    e.setLocalScale(1, length, 1);
 }

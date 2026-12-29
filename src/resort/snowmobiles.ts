@@ -46,10 +46,12 @@ interface Sled {
 
 export class Snowmobiles {
     private readonly ground: ResortGround;
+    private readonly closedAt: (x: number, z: number) => boolean;
     private readonly sleds: Sled[] = [];
 
-    constructor(ground: ResortGround, lines: Line[]) {
+    constructor(ground: ResortGround, lines: Line[], closedAt: (x: number, z: number) => boolean) {
         this.ground = ground;
+        this.closedAt = closedAt;
         const device = app.graphicsDevice;
         const body = new MeshBuilder();
         buildSnowmobile(body);
@@ -83,7 +85,8 @@ export class Snowmobiles {
                 if (duty) this.drive(sled, 0);
                 if (Math.hypot(sled.x - camera.x, sled.z - camera.z) > OUT_OF_SIGHT) sled.out = duty;
             }
-            if (!sled.out) { if (sled.entity.enabled) sled.entity.enabled = false; continue; }
+            // (never across your race)
+            if (!sled.out || this.closedAt(sled.x, sled.z)) { if (sled.entity.enabled) sled.entity.enabled = false; if (sled.out) this.drive(sled, dt); continue; }
             this.drive(sled, dt);
             if (!sled.entity.enabled) sled.entity.enabled = true;
             this.bump(sled);
