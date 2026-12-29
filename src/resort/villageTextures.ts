@@ -781,16 +781,15 @@ function toNormalTexture(picture: HTMLCanvasElement, reliefCanvas: HTMLCanvasEle
         raw[i] = painted[i * 4] / 255 * a + lum * (1 - a);
     }
     // (a small blur: soft edges look like rounded stone and wood)
-    const h = new Float32Array(raw.length);
+    // (across first, then up and down: a third of the adding up)
+    const rowSums = new Float32Array(raw.length), h = new Float32Array(raw.length);
     for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            let sum = 0;
-            for (let dy = -1; dy <= 1; dy++) {
-                const yy = Math.min(height - 1, Math.max(0, y + dy));
-                for (let dx = -1; dx <= 1; dx++) sum += raw[yy * width + (x + dx + width) % width];
-            }
-            h[y * width + x] = sum / 9;
-        }
+        const row = y * width;
+        for (let x = 0; x < width; x++) rowSums[row + x] = raw[row + (x ? x - 1 : width - 1)] + raw[row + x] + raw[row + (x < width - 1 ? x + 1 : 0)];
+    }
+    for (let y = 0; y < height; y++) {
+        const row = y * width, above = Math.max(0, y - 1) * width, below = Math.min(height - 1, y + 1) * width;
+        for (let x = 0; x < width; x++) h[row + x] = (rowSums[above + x] + rowSums[row + x] + rowSums[below + x]) / 9;
     }
     const out = canvas(width, height);
     const image = out.ctx.createImageData(width, height);

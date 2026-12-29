@@ -3,7 +3,8 @@ import { app } from '../engine';
 import type { LoadedGrid } from './load.ts';
 import { smoothStep } from './resortGround.ts';
 import { createTerrainMaterial } from './terrainMaterial.ts';
-import { lightOnlyMaps, type LightMap } from './terrainLight.ts';
+import { lightOnlyMaps } from './terrainLight.ts';
+import type { LightMap } from './landMath.ts';
 import type { RockTextures } from './rockTexture.ts';
 import type { MacroMaps } from './macroMaps.ts';
 

@@ -19,9 +19,9 @@ import type { Weather } from './settings';
 export type Medal = 0 | 1 | 2 | 3;              // none, bronze, silver, gold
 export const MEDAL_NAMES = ['NO MEDAL', 'BRONZE', 'SILVER', 'GOLD'] as const;
 const MEDAL_ICONS = ['⛷️', '🥉', '🥈', '🥇'] as const;
-// Each medal's time, against a decent, clean run on standard skis (gold
-// takes a good one)
-export const MEDAL_PACE: Record<1 | 2 | 3, number> = { 3: 0.97, 2: 1.05, 1: 1.2 };
+// Each medal's time, against a decent, clean run on standard skis in the
+// day's snow: gold takes a good one, a careful, clean one earns bronze
+export const MEDAL_PACE: Record<1 | 2 | 3, number> = { 3: 0.97, 2: 1.1, 1: 1.32 };
 const REWARD: Record<1 | 2 | 3, [chf: number, rep: number]> = { 1: [100, 60], 2: [100, 60], 3: [200, 120] };
 
 export interface Conditions { minutes: number; weather: Weather; fresh: number }   // (fresh: cm of new snow)

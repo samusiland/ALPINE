@@ -94,6 +94,17 @@ function build() {
     }
 }
 
+// The pole and the forearm both start at the fist: with the pole swung back
+// by `back` degrees (90 = along the forearm), how far it must be turned
+// aside so its shaft stays out of the sleeve (40° apart), also on the way
+// from one position to the next
+const APART = Math.cos(40 * Math.PI / 180);
+function poleYaw(back: number): number {
+    const along = Math.sin(back * Math.PI / 180);
+    const usual = 16 + 6 * Math.max(0, Math.min(1, (back - 90) / 35));
+    return along > APART ? Math.max(usual, Math.acos(APART / along) * 180 / Math.PI) : usual;
+}
+
 const ELBOW = 0.31;                 // from the fist to the elbow (m)
 const want = new pc.Vec3(), aim = new pc.Vec3();
 const elbow = new pc.Vec3(), toShoulder = new pc.Vec3(), armTurn = new pc.Quat();
@@ -136,26 +147,27 @@ export function updateHelmetView(dt: number, show: number, eye: pc.Vec3, turn: p
         } else if (player.airborne && player.grabbing) {
             // (a grab: the right hand reaches down to the ski, the left out for style)
             if (s < 0) { want.set(out * 0.24, -0.6, 0.6); aim.set(80, 4, -35); }
-            else { want.set(out * 0.6, -0.16, 0.66); aim.set(34, 34, 24); }
+            else { want.set(out * 0.6, -0.16, 0.66); aim.set(34, 34, 12); }
         } else if (player.airborne && player.flipInput !== 0) {
             // (tucked up tight to turn over fast)
             want.set(out * 0.3, -0.4, 0.58);
-            aim.set(62, 8, 24);
+            aim.set(38, 8, 10);
         } else if (player.airborne) {
             want.set(out * 0.56, -0.27 + 0.03 * Math.sin(clock * 5 + s), 0.72);
             aim.set(28, 20, 18);
         } else if (player.tucking && player.speed > 5) {
+            // (elbows down, the poles back over them and under the armpits)
             want.set(out * 0.15, -0.33, 0.62);
-            aim.set(76, 4, 26);
+            aim.set(78, 4, 52);
         } else {
             const inside = Math.max(0, lean * out), outside = Math.max(0, -lean * out);
             want.set(out * (0.42 + 0.06 * outside), -0.41 - 0.06 * inside + 0.05 * outside, 0.74 + 0.05 * inside);
-            aim.set(46, 8, 16);
+            aim.set(40, 8, 8);
             // (the pole comes forward, touches the snow and is left behind)
             if (plant > 0 && s === plantSide) {
                 const k = Math.sin(Math.PI * plant);
                 want.y += 0.05 * k; want.z += 0.13 * k;
-                aim.x -= 44 * k;
+                aim.x -= 40 * k;
             }
         }
         // (shaken by the snow, dropped by a landing)
@@ -173,7 +185,7 @@ export function updateHelmetView(dt: number, show: number, eye: pc.Vec3, turn: p
         // the forearm: up to the fist from an elbow lower, further out and behind
         arm.root.setLocalEulerAngles(-arm.aim.z, -s * 16, 0);
         // the fist: its grip upright, the pole's tip swung back and out
-        arm.fist.setLocalEulerAngles(arm.aim.z + arm.aim.x, s * 16, s * arm.aim.y);
+        arm.fist.setLocalEulerAngles(arm.aim.z + arm.aim.x, s * poleYaw(arm.aim.z + arm.aim.x), s * arm.aim.y);
         // the upper arm, from there back to the shoulder just under your chin
         arm.root.getLocalRotation().transformVector(elbow.set(0, 0, -ELBOW), elbow);
         elbow.add(arm.root.getLocalPosition());

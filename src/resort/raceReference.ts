@@ -39,6 +39,15 @@ const MEASURED: Record<string, number> = {
 // (a course that isn't in the list: the usual for its discipline)
 const USUAL: Record<string, number> = { slalom: 0.78, gs: 1, superg: 0.94, downhill: 0.96 };
 
+// Slow snow (new snow on the piste, slush): how much longer that run takes,
+// per unit of slowSnowAlong (snowConditions.ts; 1 = 9 cm of new snow).
+// Measured with the same skier, on the same courses, in both.
+const IN_SLOW_SNOW: Record<string, number> = { slalom: 0.08, gs: 0.05, superg: 0.065, downhill: 0.065 };
+
+export function slowSnowFactor(discipline: string, slowness: number): number {
+    return 1 + (IN_SLOW_SNOW[discipline] ?? 0.06) * slowness;
+}
+
 export function decentRun(raceId: string, discipline: string): number {
     return MEASURED[raceId] ?? USUAL[discipline] ?? 1;
 }

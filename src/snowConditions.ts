@@ -1,4 +1,4 @@
-import { clockMinutes, clockTotal, sunDirection } from './dayClock';
+import { clockMinutes, clockTotal, dateToday, sunDirection } from './dayClock';
 import { weatherAt, freshSnow, snowSinceGrooming, weatherHeld } from './weatherCycle';
 import { surfaceHeight, offPisteAmount, pisteAt, mogulAt } from './world/ground';
 import { SimplexNoise } from './world/noise';
@@ -79,7 +79,7 @@ export function enableSnowConditions(on: boolean, offset = 0) {
 }
 
 function air(altitude: number, at: number, weather: Weather): number {
-    const [low, high] = MONTHS[new Date().getMonth()];
+    const [low, high] = MONTHS[dateToday().month];
     const m = ((at % 1440) + 1440) % 1440;
     // warming from 7:00 to 14:30, cooling from then till 7:00 the next day
     let t: number;
@@ -122,6 +122,20 @@ export function snowHere(x: number, z: number): SnowHere {
     cacheAt = now; cacheX = x; cacheZ = z;
     cache = work(x, z, now);
     return cache;
+}
+
+// How much slower than usual the snow is along a line, right now: 0 on
+// groomed winter snow, about 1 under 9 cm of new snow, 2 or more in slush
+export function slowSnowAlong(line: [number, number][]): number {
+    if (!line.length) return 0;
+    const now = clockTotal();
+    let friction = 0, drag = 0, n = 0;
+    for (let i = 0; i < line.length; i += 4, n++) {
+        const s = work(line[i][0], line[i][1], now);
+        friction += s.friction;
+        drag += s.drag;
+    }
+    return Math.max(0, Math.min(3, 0.5 * (friction / n - 0.925) / 0.44 + 0.5 * drag / n / 0.001));
 }
 
 function work(x: number, z: number, now: number): SnowHere {

@@ -242,6 +242,11 @@ export class ResortForest {
     // ---------- EVERY FRAME ----------
 
     // Trees share the mountains' shadows (see terrainMaterial.ts)
+    // (the trees' shapes and pictures, ahead of time)
+    growTrees() {
+        this.kit ??= createTreeKit();
+    }
+
     useMountainLight(macro: MacroMaps) {
         const kit = this.kit ??= createTreeKit();
         kit.materials.forEach((material, i) => applyMountainLight(material, macro, kit.farFlags[i]));

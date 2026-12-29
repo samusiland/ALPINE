@@ -1,7 +1,7 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { sunAt, sunDirection } from '../dayClock';
-import type { LightBakeArea } from './terrainLight.ts';
+import type { LightBakeArea } from './landMath.ts';
 
 // --------------------------------------------------
 // MOUNTAIN SHADOWS THAT MOVE WITH THE SUN

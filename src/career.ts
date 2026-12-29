@@ -196,13 +196,18 @@ export function formatChf(amount: number): string {
 // ---------- EARNING ----------
 
 // Money and reputation, with a little message on screen
-export function earn(chf: number, reputation: number, reason: string) {
+// (`card`: a kind of news that comes again and again shows one card, kept
+// up to date, not a stack of them)
+export function earn(chf: number, reputation: number, reason: string, card = '') {
     const before = levelOf(career.reputation).level;
     career.chf += chf;
     career.reputation += reputation;
     dirty = true;
-    const parts = [chf ? `+${formatChf(chf)}` : '', reputation ? `+${reputation} REP` : ''].filter(Boolean).join('   ');
-    toast(reason, parts);
+    const shown = card ? toasts?.querySelector<HTMLDivElement>(`[data-card="${card}"]:not(.leaving)`) : null;
+    const repShown = reputation + (Number(shown?.dataset.rep) || 0);
+    const parts = [chf ? `+${formatChf(chf)}` : '', repShown ? `+${repShown} REP` : ''].filter(Boolean).join('   ');
+    const item = toast(reason, parts, false, shown);
+    if (card && item) { item.dataset.card = card; item.dataset.rep = String(repShown); }
     const after = levelOf(career.reputation);
     if (after.level > before) {
         // a new sponsor deal comes with every level
@@ -445,7 +450,7 @@ export function updateCareer(dt: number, state: { skiing: boolean; speed: number
             const old = career.stats.topSpeed;
             career.stats.topSpeed = state.speed;
             if (state.speed * 3.6 >= 60 && old * 3.6 >= 30) {
-                earn(0, 10, `NEW TOP SPEED ${Math.round(state.speed * 3.6)} KM/H`);
+                earn(0, 10, `NEW TOP SPEED ${Math.round(state.speed * 3.6)} KM/H`, 'top-speed');
             }
         }
     }
@@ -516,9 +521,18 @@ export function refreshBadge() {
     (badge.querySelector('.career-bar span') as HTMLSpanElement).style.width = `${Math.round(level.progress * 100)}%`;
 }
 
-function toast(title: string, detail: string, big = false) {
+const leaving = new WeakMap<HTMLDivElement, number[]>();       // (the timers that take a card away)
+// `again`: a card still up, to bring up to date instead of adding one
+function toast(title: string, detail: string, big = false, again: HTMLDivElement | null = null): HTMLDivElement | null {
     ensureElements();
-    if (!toasts) return;
+    if (!toasts) return null;
+    if (again) {
+        again.children[0].textContent = title;
+        again.children[1].textContent = detail;
+        for (const timer of leaving.get(again) ?? []) window.clearTimeout(timer);
+        leaveLater(again, big);
+        return again;
+    }
     const item = document.createElement('div');
     item.className = big ? 'career-toast big' : 'career-toast';
     const t = document.createElement('div');
@@ -531,8 +545,15 @@ function toast(title: string, detail: string, big = false) {
     toasts.appendChild(item);
     // (no more than 4 at once)
     while (toasts.children.length > 4) toasts.firstChild!.remove();
-    window.setTimeout(() => item.classList.add('leaving'), big ? 4200 : 2600);
-    window.setTimeout(() => item.remove(), big ? 4800 : 3200);
+    leaveLater(item, big);
+    return item;
+}
+
+function leaveLater(item: HTMLDivElement, big: boolean) {
+    leaving.set(item, [
+        window.setTimeout(() => item.classList.add('leaving'), big ? 4200 : 2600),
+        window.setTimeout(() => item.remove(), big ? 4800 : 3200)
+    ]);
 }
 
 function escapeHtml(text: string): string {

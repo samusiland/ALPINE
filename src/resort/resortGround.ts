@@ -1,3 +1,4 @@
+import { EROSION_SEED, erosionAt } from './landMath.ts';
 import type { Lift, Piste, PisteDifficulty, Point } from './types.ts';
 import type { LoadedGrid, LoadedResort } from './load.ts';
 import { gridHeight } from './load.ts';
@@ -130,7 +131,7 @@ export class ResortGround {
     private readonly index = new Map<number, number[]>();     // cell -> index entries
     private readonly terrain: LoadedGrid;
     private readonly groomedMask: Float32Array;               // per terrain grid point, 0..1
-    private readonly noise = new SimplexNoise(2026);
+    private readonly noise = new SimplexNoise(EROSION_SEED);
     // where snow lies in the Matterhorn's gullies (grid points, 0..1)
     private faceSnowGrid: { c0: number; r0: number; w: number; rows: number; data: Float32Array } | null = null;
     // the mogul runs (moguls.ts)
@@ -1199,27 +1200,37 @@ export class ResortGround {
         return Number.isNaN(far) ? 0 : far;
     }
 
-    // The satellite heights have one point every 10 m, which smooths
-    // mountains into round blobs. Real slopes are carved by erosion into
-    // rocky ribs and gullies, and open snowfields roll gently. This adds
-    // that missing detail: "ridged" noise (sharp crests, rounded
-    // hollows), strongest on steep ground, none on the groomed pistes.
+    // The ribs, gullies and rolls the 10 m height map smooths away
+    // (landMath.ts); none on the groomed pistes
     erosion(x: number, z: number): number {
-        const offPiste = 1 - this.packed(x, z);
-        if (offPiste <= 0) return 0;
-        const [gx, gz] = this.gradient(x, z);
-        const steep = smoothStep((Math.hypot(gx, gz) - 0.3) / 0.6);
-        const n = this.noise;
-        // (crests rounded off a little, so they never get steeper than
-        // you can push up: sqrt(n² + k) instead of |n|)
-        const ridged = (f: number, seed: number) => {
-            const v = n.noise(x * f + seed, z * f - seed);
-            const crest = 1 - Math.sqrt(v * v + 0.03);
-            return crest * crest - 0.4;
+        return erosionAt(this.noise, this.terrain, x, z, 1 - this.packed(x, z));
+    }
+
+    // At every height point: how groomed the snow is, and how groomed or
+    // packed (for the mountain-wide pictures: landMath.ts)
+    snowGrids(): { groomed: Float32Array; packed: Float32Array } {
+        const { columns, rows, spacing, minX, minZ } = this.terrain;
+        const groomed = this.groomedMask.slice();
+        for (let r = 0; r < rows; r++) groomed[r * columns + columns - 1] = 0;
+        groomed.fill(0, (rows - 1) * columns);
+        const packed = groomed.slice();
+        // (only near the sled and mogul runs is it any different)
+        const near = (x0: number, z0: number, x1: number, z1: number) => {
+            for (let r = Math.max(0, Math.ceil((z0 - minZ) / spacing)); r < rows && minZ + r * spacing <= z1; r++) {
+                for (let c = Math.max(0, Math.ceil((x0 - minX) / spacing)); c < columns && minX + c * spacing <= x1; c++) {
+                    packed[r * columns + c] = this.packed(minX + c * spacing, minZ + r * spacing);
+                }
+            }
         };
-        const rolls = n.noise(x / 70 + 300, z / 70) * 1.4 + n.noise(x / 23 - 90, z / 23) * 0.4;
-        const ribs = steep > 0 ? steep * (ridged(1 / 95, 11) * 9 + ridged(1 / 38, 57) * 2.6 + ridged(1 / 17, 91) * 0.6) : 0;
-        return (rolls + ribs) * offPiste;
+        const reach = SLED_WALL_WIDTH + SLED_BANK;
+        for (const line of this.sledLines) {
+            for (let i = 1; i < line.points.length; i++) {
+                const [ax, az] = line.points[i - 1], [bx, bz] = line.points[i], pad = line.half + reach;
+                near(Math.min(ax, bx) - pad, Math.min(az, bz) - pad, Math.max(ax, bx) + pad, Math.max(az, bz) + pad);
+            }
+        }
+        for (const m of this.moguls) near(m.minX, m.minZ, m.maxX, m.maxZ);
+        return { groomed, packed };
     }
 
     // The land: satellite heights plus erosion (what the terrain shows)
@@ -1229,22 +1240,6 @@ export class ResortGround {
         // (a frozen lake: level, its bank blending into the hillside)
         const lake = this.lakes.length ? this.lakeHit(x, z) : null;
         return lake ? h + (lake.level - h) * lake.amount : h;
-    }
-
-    // How steep the satellite heights are (rise per metre east, south),
-    // smoothly blended between the height points
-    private gradient(x: number, z: number): [number, number] {
-        const g = this.terrain, h = g.heights;
-        const fc = (x - g.minX) / g.spacing, fr = (z - g.minZ) / g.spacing;
-        if (fc < 1 || fr < 1 || fc >= g.columns - 2 || fr >= g.rows - 2) return [0, 0];
-        const c = Math.floor(fc), r = Math.floor(fr), tc = fc - c, tr = fr - r;
-        const W = g.columns, s2 = 2 * g.spacing;
-        const gxAt = (i: number) => (h[i + 1] - h[i - 1]) / s2;
-        const gzAt = (i: number) => (h[i + W] - h[i - W]) / s2;
-        const i = r * W + c;
-        const blend = (f: (i: number) => number) =>
-            (f(i) * (1 - tc) + f(i + 1) * tc) * (1 - tr) + (f(i + W) * (1 - tc) + f(i + W + 1) * tc) * tr;
-        return [blend(gxAt), blend(gzAt)];
     }
 
     // The snow surface as it is DRAWN up close: the terrain mesh has a

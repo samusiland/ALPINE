@@ -21,7 +21,7 @@ import type { Point } from './types.ts';
 // THE SKI JUMP (an event hill at Sunnegga)
 // Not a permanent part of Zermatt: a temporary competition hill, as
 // resorts build for a jumping event. A scaffold in-run on the open slope
-// east of Sunnegga, above the Leisee, and a landing hill built up of
+// east of Sunnegga, beside the Leisee, and a landing hill built up of
 // snow on the natural slope below it:
 //   IN-RUN       wooden track on a steel scaffold, 35° steep, a curve
 //                and the take-off table (10° down); tracks keep you
@@ -40,9 +40,10 @@ import type { Point } from './types.ts';
 // (highest and lowest dropped).
 // --------------------------------------------------
 
-// Where: the slope above the Leisee, east of Sunnegga, facing down to the
-// south-west (the search below fits the hill to the real ground there)
-const SITE = { x: 4085, z: -5901, heading: -46 };
+// Where: the slope east of the Leisee, by Sunnegga, facing down to the
+// south (the search below fits the hill to the real ground there). Chosen
+// for the least snow built up, clear of the lake and of every piste
+const SITE = { x: 3989, z: -5841, heading: -4 };
 
 const RAD = Math.PI / 180;
 const INRUN_ANGLE = 35;          // degrees, the steep straight of the in-run
@@ -208,20 +209,21 @@ export class ResortSkiJump {
         // little, for the place where it needs the least snow built up
         // (and stays clear of lifts, houses and the lake)
         let best: { score: number; ox: number; oz: number; h: number } | null = null;
-        for (let turn = -8; turn <= 8; turn += 4) {
+        for (let turn = -4; turn <= 4; turn += 4) {
             const h = (SITE.heading + turn) * RAD, dx = Math.sin(h), dz = Math.cos(h);
-            for (let shift = -40; shift <= 90; shift += 5) {
+            for (let shift = -20; shift <= 20; shift += 5) {
                 const ox = SITE.x + dx * shift, oz = SITE.z + dz * shift;
                 const fit = this.fit(ox, oz, dx, dz, (x, z) => g.baseHeight(x, z));
                 if (!fit) continue;
-                if (!best || fit.score < best.score) best = { score: fit.score, ox, oz, h: SITE.heading + turn };
+                if (best && fit.score >= best.score) continue;
+                this.stand(ox, oz, h, fit.edge);
+                if (this.floodsLake()) continue;
+                best = { score: fit.score, ox, oz, h: SITE.heading + turn };
             }
         }
         const chosen = best ?? { ox: SITE.x, oz: SITE.z, h: SITE.heading, score: 0 };
         const h = chosen.h * RAD;
-        this.dx = Math.sin(h); this.dz = Math.cos(h);
-        this.px = this.dz; this.pz = -this.dx;
-        this.ex = chosen.ox; this.ez = chosen.oz;
+        this.stand(chosen.ox, chosen.oz, h, 0);
 
         // groomed (no drifts, no erosion's ridges), then the exact height
         const line: Point[] = [];
@@ -243,6 +245,26 @@ export class ResortSkiJump {
         const deckCorners = [this.at(-this.inrunLength - PLATFORM, -PLATFORM_HALF), this.at(-this.inrunLength - PLATFORM, PLATFORM_HALF), this.at(0, -PLATFORM_HALF), this.at(0, PLATFORM_HALF)];
         g.addDeck({ ...box(deckCorners, 1), top: (x, z) => this.deckTop(x, z) });
         return chosen.h;
+    }
+
+    // The hill's frame: its edge at (ox, oz), so high, facing h
+    private stand(ox: number, oz: number, h: number, edge: number) {
+        this.dx = Math.sin(h); this.dz = Math.cos(h);
+        this.px = this.dz; this.pz = -this.dx;
+        this.ex = ox; this.ez = oz; this.ey = edge;
+    }
+
+    // Would its snow lie on a frozen lake (or on its bank)? The ice must
+    // stay level: people fish there
+    private floodsLake(): boolean {
+        const g = this.ground, far = this.end + BLEND + 80;
+        for (const { box } of blockBoxes(g.resort.lifts, g.resort.water).water) {
+            if (this.ex < box[0] - far || this.ex > box[2] + far || this.ez < box[1] - far || this.ez > box[3] + far) continue;
+            for (let x = box[0] - 12; x <= box[2] + 12; x += 5) for (let z = box[1] - 12; z <= box[3] + 12; z += 5) {
+                if (g.lakeAmount(x, z) > 0 && Math.abs(this.snowFill(x, z)) > 0.01) return true;
+            }
+        }
+        return false;
     }
 
     // How high the edge should be at (ox, oz): the landing hill set into

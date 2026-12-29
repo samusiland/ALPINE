@@ -24,6 +24,8 @@ import { vertexColorMaterial } from '../materials';
 import { player } from '../player';
 import { settings } from '../settings';
 import { scoreKnockdown } from '../tricks';
+import { showTrick } from '../hud';
+import { firstSteps } from '../firstSteps';
 import type { ResortGround, PisteShape } from './resortGround.ts';
 import type { Point } from './types.ts';
 
@@ -46,6 +48,7 @@ const SPAWN_FAR = 450;
 const RECYCLE_DISTANCE = 650;     // further away than this: move near the player again
 const VISIBLE_DISTANCE = 600;
 
+const FIRST_RUN_CLEAR = 180;      // ...and on your very first metres nobody is closer than this
 const HIT_DISTANCE = 0.95;        // metres between centres that counts as a hit
 const HIT_MIN_SPEED = 2.5;        // m/s: slower than this you just bump past
 const DOWN_TIME = 3.5;            // seconds lying in the snow
@@ -851,7 +854,8 @@ export class ResortSkiers {
         const free = near.filter(l => !taken.has(l));
         if (free.length > 0) near = free;
         // at the start nobody can see them appear, so they may be close
-        const closest = this.started ? SPAWN_NEAR : 15;
+        // (a new player's first metres: the piste to themselves)
+        const closest = firstSteps() === 0 ? FIRST_RUN_CLEAR : this.started ? SPAWN_NEAR : 15;
         for (let attempt = 0; attempt < 25 && near.length > 0; attempt++) {
             const line = near[Math.floor(Math.random() * near.length)];
             const at = Math.random() * line.length;
@@ -1077,6 +1081,11 @@ export class ResortSkiers {
         const vx = Math.sin(rad) * player.speed, vz = Math.cos(rad) * player.speed;
         person.knock(vx, vz);
         player.speed *= person.kind === 'kid' ? 0.92 : 0.8;   // the bump slows you down
+        // (on the first run: nothing to be proud of)
+        if (firstSteps() < 2) {
+            showTrick('CAREFUL! GIVE THE OTHERS PLENTY OF ROOM', 2.5);
+            return;
+        }
         scoreKnockdown(person.label, person.points);
 
         // The whole class knocked over in one go: bonus

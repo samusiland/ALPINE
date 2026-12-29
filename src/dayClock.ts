@@ -39,8 +39,30 @@ export function holdClock(at: number | null) {
     }
     jumped++;
 }
+// Work something out as it would be with the clock held at a time of day
+// (the clock itself, and the light, don't notice)
+export function asIfHeldAt<T>(at: number, work: () => T): T {
+    const before = { total, minutes, held };
+    held ??= { total, minutes };
+    total = Math.floor(total / 1440) * 1440 + at;
+    minutes = at;
+    try {
+        return work();
+    } finally {
+        ({ total, minutes, held } = before);
+    }
+}
 export function clockHeld(): boolean {
     return !!held;
+}
+
+// Today's date. (While the clock is held: the date in UTC, the same moment
+// all over the world, so the Run of the Day has the same sun and snow
+// for everyone)
+export function dateToday(): { year: number; month: number; day: number } {
+    const now = new Date();
+    return held ? { year: now.getUTCFullYear(), month: now.getUTCMonth(), day: now.getUTCDate() }
+        : { year: now.getFullYear(), month: now.getMonth(), day: now.getDate() };
 }
 
 export function advanceClock(dt: number) {
@@ -83,9 +105,9 @@ export function formatClock(at = minutes): string {
 // clockwise) of the sun at a time on today's date: the usual
 // astronomer's formulas (good to a fraction of a degree)
 export function sunAt(at = minutes): { elevation: number; azimuth: number } {
-    const now = new Date();
-    const start = Date.UTC(now.getFullYear(), 0, 0);
-    const day = Math.floor((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - start) / 86400000);
+    const now = dateToday();
+    const start = Date.UTC(now.year, 0, 0);
+    const day = Math.floor((Date.UTC(now.year, now.month, now.day) - start) / 86400000);
     const rad = Math.PI / 180;
     const declination = -23.44 * Math.cos(2 * Math.PI / 365 * (day + 10));
     const b = 2 * Math.PI / 365 * (day - 81);

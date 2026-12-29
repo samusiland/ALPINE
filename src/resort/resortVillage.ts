@@ -8,8 +8,8 @@ import { insidePolygon } from './osm.ts';
 import { HOME_CUT_CHUNK } from './homeInterior.ts';
 import { addHouse } from './houseWalls.ts';
 import {
-    createFacadeTextures, createRailingTexture, createSignAtlas, FACADE_BAYS, MAX_SIGNS, WINDOW_LAYOUTS,
-    type FacadeStyle, type SignAtlas, type SignLook
+    createRailingTexture, createSignAtlas, FACADE_BAYS, MAX_SIGNS, WINDOW_LAYOUTS,
+    type FacadeStyle, type FacadeTextures, type SignAtlas, type SignLook
 } from './villageTextures.ts';
 import { WindowDetails } from './windowDetails.ts';
 import type { MacroMaps } from './macroMaps.ts';
@@ -71,28 +71,29 @@ class VillageMesh {
     colors: number[] = [];
     indices: number[] = [];
 
-    private vertex(x: number, y: number, z: number, n: pc.Vec3, u: number, v: number, c: RGB) {
-        this.positions.push(x, y, z);
-        this.normals.push(n.x, n.y, n.z);
-        this.uvs.push(u, v);
-        this.colors.push(Math.min(255, c[0] * 255), Math.min(255, c[1] * 255), Math.min(255, c[2] * 255), 255);
-        return this.positions.length / 3 - 1;
-    }
-
     // A flat face with 3 or 4 corners. If `outward` is given the face is
     // turned to point that way (whatever order the corners came in).
+    // (called some 200,000 times while the village is built: plain sums)
     face(corners: number[][], uv: number[][] | null, color: RGB, outward?: number[]) {
-        const [a, b, c] = corners.map(p => new pc.Vec3(p[0], p[1], p[2]));
-        const n = new pc.Vec3().cross(new pc.Vec3().sub2(b, a), new pc.Vec3().sub2(c, a));
-        if (n.lengthSq() < 1e-12) return;
-        n.normalize();
-        if (outward && n.x * outward[0] + n.y * outward[1] + n.z * outward[2] < 0) {
-            corners = corners.slice().reverse();
-            uv = uv ? uv.slice().reverse() : null;
-            n.mulScalar(-1);
+        const [a, b, c] = corners;
+        const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+        const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+        let nx = uy * vz - vy * uz, ny = uz * vx - vz * ux, nz = ux * vy - vx * uy;
+        const length2 = nx * nx + ny * ny + nz * nz;
+        if (length2 < 1e-12) return;
+        const flip = !!outward && nx * outward[0] + ny * outward[1] + nz * outward[2] < 0;
+        const k = (flip ? -1 : 1) / Math.sqrt(length2);
+        nx *= k; ny *= k; nz *= k;
+        const first = this.positions.length / 3, count = corners.length;
+        const red = Math.min(255, color[0] * 255), green = Math.min(255, color[1] * 255), blue = Math.min(255, color[2] * 255);
+        for (let i = 0; i < count; i++) {
+            const j = flip ? count - 1 - i : i, p = corners[j];
+            this.positions.push(p[0], p[1], p[2]);
+            this.normals.push(nx, ny, nz);
+            if (uv) this.uvs.push(uv[j][0], uv[j][1]); else this.uvs.push(0.5, 0.5);
+            this.colors.push(red, green, blue, 255);
         }
-        const first = corners.map((p, i) => this.vertex(p[0], p[1], p[2], n, uv ? uv[i][0] : 0.5, uv ? uv[i][1] : 0.5, color))[0];
-        if (corners.length === 4) this.indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+        if (count === 4) this.indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
         else this.indices.push(first, first + 1, first + 2);
     }
 
@@ -159,7 +160,7 @@ export function wallTopOf(outline: object): number | undefined {
     return wallTops.get(outline);
 }
 
-export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear: ((x: number, z: number) => boolean) | undefined,
+export function createVillage(ground: ResortGround, macro: MacroMaps, textures: FacadeTextures, keepClear: ((x: number, z: number) => boolean) | undefined,
     streets: StreetIndex, places: Place[]) {
     // ---------- 1. WHAT EACH BUILDING IS ----------
     const plans: Plan[] = [];
@@ -214,7 +215,6 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, keepClear:
     signed.forEach((p, i) => p.sign = i);
 
     // ---------- 2. MATERIALS ----------
-    const textures = createFacadeTextures();
     const materials = new Map<MaterialKey, pc.StandardMaterial>();
     const make = (key: MaterialKey, setup: (m: pc.StandardMaterial) => void) => {
         const m = new pc.StandardMaterial();

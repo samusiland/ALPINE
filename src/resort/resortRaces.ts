@@ -25,9 +25,10 @@ import type { Point } from './types.ts';
 import { offerChallenge, hideOffer, challengeTarget, type Challenge } from '../challengeLink';
 import { showTrick } from '../hud';
 import { pickToday, medalFor, countTry, dayFinished, registerDayCourse, dayKey, copyShareText, shareText, MEDAL_NAMES, MEDAL_PACE, type Conditions, type Medal } from '../runOfTheDay';
-import { decentRun } from './raceReference.ts';
-import { holdClock, clockHeld } from '../dayClock';
-import { holdWeather } from '../weatherCycle';
+import { decentRun, slowSnowFactor } from './raceReference.ts';
+import { asIfHeldAt, holdClock, clockHeld } from '../dayClock';
+import { asIfWeather, holdWeather } from '../weatherCycle';
+import { slowSnowAlong } from '../snowConditions';
 import { useStandardGear } from '../equipment';
 
 // --------------------------------------------------
@@ -95,6 +96,13 @@ const FASTER = 0.94;                // the rivals: this much faster than the slo
 // Never slower than the old times, though.
 // (Easy keeps the old times: a perfect run by the simple model, times `pace`.)
 const MARGIN = [1.03, 1.02, 0.99, 0.98, 0.96, 0.93, 0.91, 0.88, 0.87, 0.86];
+// Slalom has its own: skiing it well takes practice, and a careful, clean run
+// takes about a quarter longer than a decent one. In the small races the
+// field is as mixed as in a real club race (`SLALOM_SPREAD`: times the usual
+// gaps between the racers), so the careful run ends up in the middle of it;
+// up the levels they get faster and closer together.
+const SLALOM_MARGIN = [1.1, 1.08, 1.06, 1.03, 1, 0.96, 0.92, 0.88, 0.87, 0.86];
+const SLALOM_SPREAD = [4.5, 4.2, 3.8, 3.2, 2.6, 2.2, 1.8, 1.4, 1, 1];
 const START_REACH = 14;             // metres: this close to a start you can enter
 const OFF_COURSE = 70;              // metres from the line: out of the race
 const IDLE_LIMIT = 25;              // seconds standing still: out of the race
@@ -351,9 +359,11 @@ export class ResortRaces {
         for (const race of this.races) {
             const e = race.slot.level >= ELITE_FROM ? elite : 1;
             const perfect = race.ideal[race.ideal.length - 1];
-            const closer = this.difficulty === 'easy' ? 1
-                : Math.min(1, decentRun(race.id, race.slot.discipline) * perfect * MARGIN[Math.min(MARGIN.length, race.slot.level) - 1] / race.field[0].base);
-            for (const f of race.field) f.time = f.base * k * e * closer;
+            const slalom = race.slot.discipline === 'slalom', easy = this.difficulty === 'easy', first = race.field[0].base;
+            const at = Math.min(MARGIN.length, race.slot.level) - 1;
+            const closer = easy ? 1 : Math.min(1, decentRun(race.id, race.slot.discipline) * perfect * (slalom ? SLALOM_MARGIN : MARGIN)[at] / first);
+            const spread = slalom && !easy ? SLALOM_SPREAD[at] : 1;
+            for (const f of race.field) f.time = (first + (f.base - first) * spread) * k * e * closer;
         }
     }
 
@@ -373,7 +383,7 @@ export class ResortRaces {
     // The day's course as a race of its own: the medals are its field, so
     // the splits and the live gap are against gold
 
-    private day: { key: string; race: Race; from: Race; conditions: Conditions } | null = null;
+    private day: { key: string; race: Race; from: Race; slower: number; conditions: Conditions } | null = null;
 
     private today(): NonNullable<ResortRaces['day']> | null {
         if (this.day?.key === dayKey()) return this.day;
@@ -382,21 +392,30 @@ export class ResortRaces {
         if (!list.length) return null;
         const pick = pickToday(list.map(r => r.id));
         const from = list.find(r => r.id === pick.id)!;
-        const perfect = this.reference(from);
+        const slower = this.daySnow(from, pick.conditions);
+        const perfect = this.reference(from) * slower;
         const field = ([3, 2, 1] as const).map(m => ({ name: MEDAL_NAMES[m], nation: '', time: perfect * MEDAL_PACE[m], base: perfect * MEDAL_PACE[m] }));
         const key = dayKey();
         // (only the day's own ghost and splits are kept: yesterday's go)
         try {
             for (const k of Object.keys(localStorage)) if (k.includes('day-2') && k.startsWith('alpine.') && !k.includes(`day-${key}`)) localStorage.removeItem(k);
         } catch { /* no storage */ }
-        this.day = { key, from, conditions: pick.conditions, race: { ...from, id: `day-${key}`, field, gates: from.gates.map(g => ({ ...g })), solidPosts: [], course: null, dye: null } };
+        this.day = { key, from, slower, conditions: pick.conditions, race: { ...from, id: `day-${key}`, field, gates: from.gates.map(g => ({ ...g })), solidPosts: [], course: null, dye: null } };
         return this.day;
     }
 
     // A decent, clean run on this course, in seconds
     private reference(race: Race): number {
-        const id = race === this.day?.race ? this.day.from.id : race.id;
-        return decentRun(id, race.slot.discipline) * race.ideal[race.ideal.length - 1];
+        const day = race === this.day?.race ? this.day : null;
+        return decentRun(day?.from.id ?? race.id, race.slot.discipline) * race.ideal[race.ideal.length - 1] * (day?.slower ?? 1);
+    }
+
+    // How much longer that run takes in the day's snow (1 = no longer).
+    // Worked out from the day's own conditions, to whole percents, so the
+    // medal times are the same for everyone
+    private daySnow(race: Race, c: Conditions): number {
+        const slowness = asIfHeldAt(c.minutes, () => asIfWeather(c, () => slowSnowAlong(race.line)));
+        return Math.round(slowSnowFactor(race.slot.discipline, slowness) * 100) / 100;
     }
 
     private isDay(race: Race | null): boolean {

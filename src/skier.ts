@@ -790,6 +790,7 @@ const BODY_MIDDLE = new pc.Vec3(0, 0.9, 0);
 let visualFlip = 0;
 let slideStance = 0;
 const skiRest = [0, 0];                  // how much higher the snow is under each ski than between them (m)
+const MOST_ROLL = 68;               // degrees: the feet follow a lean up to this (further over, one leg gets too short)
 const SKI_RESTS = [-0.5, 0, 0.35, 0.7];  // where along a ski that's measured (m ahead of the boot)
 let grabAmount = 0;
 
@@ -1083,7 +1084,7 @@ export function updateSkierModel(
     // 2. Leaning tips the body; move each foot up or down so both skis
     //    stay on the snow (the inside foot comes up, the outside goes down)
     const edgeRoll = onSnow ? (lean + legRoll) * (1 - crash) : 0;
-    const edgeTan = Math.tan(Math.max(-50, Math.min(50, edgeRoll)) * Math.PI / 180);
+    const edgeTan = Math.tan(Math.max(-MOST_ROLL, Math.min(MOST_ROLL, edgeRoll)) * Math.PI / 180);
     const footLift = legs.map(leg => -leg.side * FOOT_SPACING * edgeTan);
 
     // Each ski lies on the snow under it: across a slope the uphill leg
@@ -1092,13 +1093,14 @@ export function updateSkierModel(
     const skiing = onSnow && crash === 0 && !player.onFoot && !player.sledding && !player.fishing && player.sliding < 0;
     const legsYaw = (facingHeading + hockeyTwist) * Math.PI / 180, legsX = Math.sin(legsYaw), legsZ = Math.cos(legsYaw);
     const under = player.y + lift(), nose = Math.tan(slopePitch * Math.PI / 180);
+    const apart = FOOT_SPACING * Math.hypot(1, edgeTan);        // (leaning, the skis stand further apart)
     legs.forEach((leg, i) => {
         let rest = 0;
         if (skiing) {
             rest = -Infinity;
             for (const along of SKI_RESTS) {
-                const x = player.x + legsZ * leg.side * FOOT_SPACING + legsX * along;
-                const z = player.z - legsX * leg.side * FOOT_SPACING + legsZ * along;
+                const x = player.x + legsZ * leg.side * apart + legsX * along;
+                const z = player.z - legsX * leg.side * apart + legsZ * along;
                 rest = Math.max(rest, surfaceHeight(x, z) + drawnLift(x, z) - (under - nose * along));
             }
             rest = Math.max(-0.12, Math.min(0.16, rest));

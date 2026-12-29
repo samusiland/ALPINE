@@ -8,7 +8,9 @@ import { createMacroMaps } from './macroMaps.ts';
 import { ResortForest } from './resortForest.ts';
 import { setWorldScale } from '../weather';
 import { ResortMap } from './resortMap.ts';
-import { bakeTerrainLight, gridSampler } from './terrainLight.ts';
+import { heightSampler, highestPoint, type HeightGrid } from './landMath.ts';
+import { askAboutLand, askAboutWideLand } from './landHelper.ts';
+import { createFacadeTextures } from './villageTextures.ts';
 import { createRockTextures } from './rockTexture.ts';
 import { createVillage } from './resortVillage.ts';
 import type { WindowDetails } from './windowDetails.ts';
@@ -199,33 +201,33 @@ export function createResortWorld(slug: string): World {
             await nextFrame();
             forest = new ResortForest(ground);
 
-            // Shadows of the mountains and light from the sky, worked
-            // out once (see terrainLight.ts)
+            // Shadows of the mountains, light from the sky and the pictures
+            // of the ridges: worked out by a helper on another processor
+            // core (landHelper.ts), while the lifts and railways are built
+            const toSun = sun.up.clone().normalize();
+            const { heightAt, wide } = heightSampler(resort.terrain, resort.backdrop);
+            const plain = ({ minX, minZ, spacing, columns, rows, heights }: HeightGrid): HeightGrid => ({ minX, minZ, spacing, columns, rows, heights });
+            const terrainGrid = plain(resort.terrain), backdropGrid = plain(resort.backdrop);
+            const highest = highestPoint(terrainGrid, backdropGrid), sunAt = { x: toSun.x, y: toSun.y, z: toSun.z };
+            const land = askAboutLand({ land: 'near', terrain: terrainGrid, backdrop: backdropGrid, ...ground.snowGrids(), forest: forest.density, highest, toSun: sunAt });
+            const wideLand = askAboutWideLand({ land: 'wide', backdrop: backdropGrid, highest, toSun: sunAt });
+            // (the lifts go first: the village leaves their stations clear)
+            onProgress('Building the lifts');
+            await nextFrame();
+            lifts = new ResortLifts(ground);
+            onProgress('Laying the railways');
+            await nextFrame();
+            railways = new ResortRailways(ground, (x, z) => lifts.keepsClear(x, z));
+            carpets = new ResortCarpets(ground);
             onProgress('Following the sun');
             await nextFrame();
-            const started = performance.now();
-            const toSun = sun.up.clone().normalize();
-            const detailed = gridSampler(resort.terrain), wide = gridSampler(resort.backdrop);
-            const heightAt = (x: number, z: number) => {
-                const h = detailed(x, z);
-                return Number.isNaN(h) ? wide(x, z) : h;
-            };
-            let highest = 0;
-            for (const h of resort.terrain.heights) highest = Math.max(highest, h);
-            for (const h of resort.backdrop.heights) highest = Math.max(highest, h);
-            const t = resort.terrain, b = resort.backdrop;
-            const LIGHT_SPACING = 20;
-            const terrainLight = bakeTerrainLight({
-                minX: t.minX, minZ: t.minZ, spacing: LIGHT_SPACING,
-                columns: Math.floor((t.columns - 1) * t.spacing / LIGHT_SPACING) + 1,
-                rows: Math.floor((t.rows - 1) * t.spacing / LIGHT_SPACING) + 1
-            }, heightAt, highest, toSun);
-            const backdropLight = bakeTerrainLight({
-                minX: b.minX, minZ: b.minZ, spacing: b.spacing * 2,
-                columns: Math.floor((b.columns - 1) / 2) + 1,
-                rows: Math.floor((b.rows - 1) / 2) + 1
-            }, wide, highest, toSun);
-            console.log(`ALPINE: light baked in ${Math.round(performance.now() - started)} ms`);
+            const rock = createRockTextures();
+            // the glaciers' crevasses (holes in the terrain's snow, walls under it)
+            crevasses = new Crevasses(ground);
+            forest.growTrees();
+            const houseTextures = createFacadeTextures();
+            const { light: terrainLight, macro: pictures } = await land;
+            const backdropLight = await wideLand;
 
             // (and from now on they move with the sun: sunShadows.ts)
             const shadows = new SunShadows([
@@ -239,28 +241,17 @@ export function createResortWorld(slug: string): World {
             settings.weather = weatherAt();
             setDaylight(look => daylight.setWeather(look));
 
-            const rock = createRockTextures();
-            const macro = createMacroMaps(ground, forest.density, terrainLight);
+            const macro = createMacroMaps(ground, pictures);
             macro.sun = shadows.map(0);
             forest.useMountainLight(macro);
             terrain = new ResortTerrain(ground, macro, rock);
-            // the glaciers' crevasses (holes in the terrain's snow, walls under it)
-            crevasses = new Crevasses(ground);
             crevasses.enableHoles(terrain.material);
             crevasses.useMountainLight(macro);
             createBackdrop(resort.backdrop, terrain.extent, backdropLight, rock, shadows.map(1));
-            // (the lifts go first: the village leaves their stations clear)
-            onProgress('Building the lifts');
-            await nextFrame();
-            lifts = new ResortLifts(ground);
-            onProgress('Laying the railways');
-            await nextFrame();
-            railways = new ResortRailways(ground, (x, z) => lifts.keepsClear(x, z));
-            carpets = new ResortCarpets(ground);
             onProgress('Building the village');
             await nextFrame();
             const streetList = village.streets.filter(s => nearHouses(ground, s.points));
-            const { middle, church, windows } = createVillage(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z),
+            const { middle, church, windows } = createVillage(ground, macro, houseTextures, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z),
                 new StreetIndex(streetList), village.places);
             windowDetails = windows;
             onProgress('Clearing the streets');

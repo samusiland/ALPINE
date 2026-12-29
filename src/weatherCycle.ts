@@ -65,6 +65,11 @@ let fixed: { weather: Weather; fresh: number } | null = null;
 export function holdWeather(to: { weather: Weather; fresh: number } | null) {
     fixed = to;
 }
+export function asIfWeather<T>(is: { weather: Weather; fresh: number }, work: () => T): T {
+    const before = fixed;
+    fixed = is;
+    try { return work(); } finally { fixed = before; }
+}
 export function weatherHeld(): boolean {
     return !!fixed;
 }
@@ -87,7 +92,7 @@ export function freshSnow(): number {
 
 // How much deeper the powder is than usual (1 = usual)
 export function powderDepth(): number {
-    return 1 + Math.min(1.5, fresh / 30);
+    return 1 + Math.min(1.5, freshSnow() / 30);
 }
 
 // Every frame (in the resort): the weather of now, and the snow fallen.
