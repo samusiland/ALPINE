@@ -1547,6 +1547,26 @@ export function setSkiShape(length: number, waist: number) {
     carried?.findByName('Carried Ski Planks')?.setLocalScale(Math.min(1.4, waist / SKI_MODEL_WAIST), 1, length / SKI_MODEL_LENGTH);
 }
 
+// Where a ski's track comes out from under it, in the world (side +1 or -1,
+// as the legs): just inside its trailing end, where it last touches the snow
+// (the very end curves up). `travel`: the way you're going (a unit vector).
+// Swung round sideways (a hockey stop) the whole ski scrapes: its middle.
+const TAIL_CONTACT = -0.72, TIP_CONTACT = 0.70;     // along the model ski (buildSki)
+const skiEnd = new pc.Vec3();
+let trackSkis: pc.Entity[] | null = null;
+// (`share`: only this much of the way there from under the boot)
+export function skiTrackStart(side: number, travelX: number, travelZ: number, out: pc.Vec3, share = 1): pc.Vec3 {
+    trackSkis ??= legs.map(leg => skier.find(node => node.name === 'Ski' && node.isDescendantOf(leg.foot))[0] as pc.Entity);
+    const world = trackSkis[legs.findIndex(leg => leg.side === side)].getWorldTransform();
+    world.getZ(skiEnd);
+    const length = Math.hypot(skiEnd.x, skiEnd.z) || 1;
+    const along = (skiEnd.x * travelX + skiEnd.z * travelZ) / length;
+    const sideways = Math.min(1, Math.sqrt(Math.max(0, 1 - along * along)) / 0.6);
+    // (skiing backwards the tips trail)
+    skiEnd.set(0, 0, (along < 0 ? TIP_CONTACT : TAIL_CONTACT) * (1 - sideways) * share);
+    return world.transformPoint(skiEnd, out);
+}
+
 // ---------- SPEED FLYING ----------
 // Speed riders fly without poles: hidden while the wing is out
 export function showPoles(visible: boolean) {

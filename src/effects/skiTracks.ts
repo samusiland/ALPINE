@@ -3,6 +3,7 @@ import { app, sun } from '../engine';
 import { groundHeight, drawnLift, offPisteAmount } from '../world/ground';
 import { player } from '../player';
 import { trackMaterial } from '../materials';
+import { skiTrackStart } from '../skier';
 
 // --------------------------------------------------
 // SKI TRACKS
@@ -41,7 +42,8 @@ import { trackMaterial } from '../materials';
 
 const POINTS_PER_TRACK = 2400;      // track points kept per ribbon (about 700 m)
 const POINT_SPACING = 0.3;          // metres between track points
-const TAIL_OFFSET = 0.8;            // the track starts at the ski tails, this far behind the boots
+const FALL_OFFSET = 0.8;            // tumbling (the skis are anywhere): the smear starts this far behind you
+const WIDEST_STANCE = 0.6;          // metres from your middle: no ski's track is further out than this
 const TELEPORT = 15;                // metres moved between two frames that can't be skiing
 const LIFT = 0.025;                 // how far above the snow (avoids flickering)
 
@@ -88,6 +90,9 @@ let changed = false;
 const lastCentre = new pc.Vec3();     // where the last point was laid
 const weights = [1, 0, 0];            // how much of each layer shows now
 const lastPosition = new pc.Vec3();   // (for the blending: how far you moved)
+let back = FALL_OFFSET;               // how far behind you the tracks start now
+const aside = [-0.12, 0.12];          // ...and how far to the side, each ski's
+const start = new pc.Vec3();
 
 function vertexIndex(ribbon: number, point: number, column: number): number {
     return (ribbon * POINTS_PER_TRACK + point) * COLUMNS + column;
@@ -265,6 +270,12 @@ function layerLooks(braking: boolean, hockeyStopping: boolean): { looks: Look[];
     return { looks: [groove, scrape, POWDER], targets: [Math.max(0, 1 - scraping - trench), scraping, trench] };
 }
 
+// How far the top of the ski is above the snow, at a point on its base
+const SKI_THICK = 0.02;
+function aboveSnow(p: pc.Vec3): number {
+    return p.y + SKI_THICK - groundHeight(p.x, p.z) - drawnLift(p.x, p.z);
+}
+
 export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
     // (moved far in one go: a teleport, a rescue, the map; start afresh
     // rather than draw a track all the way from where you were)
@@ -290,18 +301,38 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
         weights[layer] += (targets[layer] - weights[layer]) * (1 - Math.exp(-moved / BLEND_METRES[layer]));
     }
 
-    // The track begins behind the skis (at the tails), never on top of them
-    const trackX = player.x - forwardX * TAIL_OFFSET;
-    const trackZ = player.z - forwardZ * TAIL_OFFSET;
+    // Each track comes out from under its own ski's tail, wherever the ski
+    // is now: the stance is wider in a turn, and every pair has its length
+    if (player.crashTimer > 0) {
+        back = FALL_OFFSET;
+        aside[0] = -CARVE.offset; aside[1] = CARVE.offset;
+    } else {
+        let behind = 0;
+        for (let ski = 0; ski < SKIS; ski++) {
+            const side = ski === 0 ? -1 : 1;
+            // (in deep snow the tails sink in: the trench starts where the
+            // ski goes under, or there'd be a gap of smooth snow over them)
+            const boot = aboveSnow(skiTrackStart(side, forwardX, forwardZ, start, 0));
+            const tail = aboveSnow(skiTrackStart(side, forwardX, forwardZ, start));
+            if (tail < 0) skiTrackStart(side, forwardX, forwardZ, start, boot > 0 ? boot / (boot - tail) : 0);
+            const dx = start.x - player.x, dz = start.z - player.z;
+            // (the two skis' average: on skins they slide forward in turn)
+            behind -= (dx * forwardX + dz * forwardZ) / SKIS;
+            aside[ski] = Math.max(-WIDEST_STANCE, Math.min(WIDEST_STANCE, dx * rightX + dz * rightZ));
+        }
+        // (never back over the track just laid, as the skis swing straight again)
+        back = breakPending ? behind : Math.min(behind, back + moved * 0.9);
+    }
+    const trackX = player.x - forwardX * back;
+    const trackZ = player.z - forwardZ * back;
 
     const writeAll = (slot: number, visible: boolean) => {
         for (let layer = 0; layer < LAYERS; layer++) {
             const look = looks[layer];
             for (let ski = 0; ski < SKIS; ski++) {
-                const sign = ski === 0 ? -1 : 1;
                 const ribbon = layer * SKIS + ski;
                 writeRow(positions, colors, vertexIndex(ribbon, slot, 0),
-                    trackX + rightX * look.offset * sign, trackZ + rightZ * look.offset * sign,
+                    trackX + rightX * aside[ski], trackZ + rightZ * aside[ski],
                     rightX, rightZ, look, visible ? weights[layer] : 0, travelled + ski * 3.7);
             }
         }
