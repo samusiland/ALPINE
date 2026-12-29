@@ -191,7 +191,7 @@ const PLACE_SHARE = [1, 0.6, 0.4, 0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06];
 
 // The other racers (made up), with their country
 const RIVALS: [string, string][] = [
-    ['L. Brunner', 'SUI'], ['M. Aebischer', 'SUI'], ['N. Zurbriggen', 'SUI'], ['J. Imboden', 'SUI'], ['S. Perren', 'SUI'],
+    ['L. Brunner', 'SUI'], ['M. Aebischer', 'SUI'], ['N. Zurwerra', 'SUI'], ['J. Imboden', 'SUI'], ['S. Perren', 'SUI'],
     ['F. Hofer', 'AUT'], ['T. Gruber', 'AUT'], ['K. Steiner', 'AUT'], ['P. Moretti', 'ITA'], ['A. Colombo', 'ITA'],
     ['L. Durand', 'FRA'], ['Th. Garnier', 'FRA'], ['E. Lindqvist', 'SWE'], ['O. Haugen', 'NOR'], ['H. Solberg', 'NOR'],
     ['B. Weiss', 'GER'], ['C. McAllister', 'CAN'], ['R. Novak', 'SLO'], ['D. Kowalski', 'POL'], ['J. Walker', 'USA']

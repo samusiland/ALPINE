@@ -67,9 +67,29 @@ function circuitOf(level: number): Circuit {
 export function setSeasonRaces(list: SeasonRace[]) {
     races = list;
     const s = state();
-    if (s) replaceMissing(s);
+    if (s) {
+        renameRacers(s);
+        replaceMissing(s);
+    }
     // (a saved season whose races aren't here any more: start a new one)
     if (!s || s.events.some(id => !races.some(r => r.id === id))) startSeason();
+}
+
+// Racers who have been given another name since the season was saved:
+// they keep their points
+const RENAMED: Record<string, string> = { 'N. Zurbriggen': 'N. Zurwerra' };
+
+function renameRacers(s: SeasonSave) {
+    let changed = false;
+    for (const [was, now] of Object.entries(RENAMED)) {
+        if (!(was in s.standings)) continue;
+        s.standings[now] = (s.standings[now] ?? 0) + s.standings[was];
+        s.nations[now] = s.nations[was];
+        delete s.standings[was];
+        delete s.nations[was];
+        changed = true;
+    }
+    if (changed) saveCareer();
 }
 
 // A course the resort no longer races on (it chose a better piste for
