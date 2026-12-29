@@ -7,6 +7,7 @@ import type { LoftRing, RGB, Vec3Tuple } from './meshBuilder';
 import { clothFolds, buildFist, buildPoleStrap } from './skierDetail';
 import { pathAngle } from './wingsuitFlight';
 import { powderDepth } from './weatherCycle';
+import { updateFall, type Rig } from './falls';
 import { BONE, bindPositions, buildPants, buildJacket, buildSleeves } from './skierClothes';
 import type { BindMeasurements } from './skierClothes';
 import {
@@ -827,7 +828,8 @@ const SINK_STANDING = 0.04;
 const SINK_FLOATING = 0;
 const SINK_TURNING = 0.02;
 
-// ---------- A CRASH ----------
+// ---------- A CRASH ON A SLED ----------
+// (on skis: falls.ts)
 // Losing balance (the knees go, arms fly up), falling onto the hip
 // (speeding up as you go, a little bounce as you hit the snow), sliding
 // and turning on the snow while you're still moving, then getting up:
@@ -859,7 +861,7 @@ function crashState(): { phase: 'falling' | 'down' | 'up'; fall: number; up: num
 
 // 0 = standing, 1 = lying in the snow
 function crashPose(): number {
-    return player.crashTimer > 0 ? crashState().down : 0;
+    return player.crashTimer > 0 && player.sledding ? crashState().down : 0;
 }
 
 // Called every frame: which way a new crash falls, the bounce, the spin
@@ -873,7 +875,7 @@ function updateCrash(dt: number): { roll: number; spin: number } {
         crashSpinRate = (Math.random() < 0.5 ? -1 : 1) * Math.min(45, player.speed * 3);
     }
     crashWas = player.crashTimer;
-    if (player.crashTimer <= 0) {
+    if (player.crashTimer <= 0 || !player.sledding) {
         crashSpin = approach(crashSpin, 0, 6, dt);
         return { roll: 0, spin: crashSpin };
     }
@@ -916,6 +918,7 @@ export function updateSkierModel(
     braking: boolean,
     hockeyStopping: boolean
 ) {
+    const wasFlipped = visualFlip, wasTurned = lastTurned, wasLeaning = player.carvingLean;
     carrySkis(player.onFoot);
     // (scrambling up something steep on foot: skis on the back, hands free)
     // (on a sled too)
@@ -1347,7 +1350,22 @@ export function updateSkierModel(
     // Hands holding something: they go exactly where it is. (The right
     // one first: the left may be on something the right one holds.)
     for (const side of [-1, 1]) holdOn(arms.find(a => a.side === side)!, dt);
+
+    // Falling, lying there, getting up again (falls.ts): instead of all this
+    const h = player.heading * Math.PI / 180;
+    rig ??= {
+        skier, lowerBody, upperBody, pelvis, spine, neck, legs, arms, footSpacing: FOOT_SPACING,
+        ankleHeight: ANKLE_HEIGHT, shin: SHIN_LENGTH, thigh: THIGH_LENGTH, shoulderHeight: SHOULDER_HEIGHT, neckHeight: NECK_HEIGHT
+    };
+    updateFall(dt, rig, {
+        flip: wasFlipped, turned: wasTurned, lean: wasLeaning,
+        uphillLeft: slopeAlong(player.x, player.z, Math.cos(h), -Math.sin(h)) > 0
+    }, player.crashTimer > 0 ? crashState().up : 0, !scattered && !onBack && !player.onFoot);
+    lastTurned = player.landedRotation + player.airRotation;
 }
+
+let rig: Rig | null = null;
+let lastTurned = 0;             // how far round you were turned, last frame (degrees)
 
 // ---------- HANDS ON THINGS ----------
 // A hand on a drill's handle or a reel's crank has to be exactly there,

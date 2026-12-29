@@ -4,6 +4,7 @@ import { app, cameraEntity } from '../engine';
 import { groundHeight, offPisteAmount } from '../world/ground';
 import { player } from '../player';
 import { snowHere } from '../snowConditions';
+import { fall } from '../falls';
 
 // --------------------------------------------------
 // SNOW SPRAY
@@ -47,7 +48,7 @@ const uvs = new Float32Array(MAX_PARTICLES * 4 * 2);
 const colors = new Uint8Array(MAX_PARTICLES * 4 * 4);
 let mesh: pc.Mesh;
 
-const emitTimers = { carve: 0, skid: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0 };
+const emitTimers = { carve: 0, skid: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0, fall: 0, shakeOff: 0 };
 let lastCrashTimer = 0;
 
 // ---------- THE PUFF PICTURE ----------
@@ -353,9 +354,38 @@ export function updateSnowSpray(
     }
 
     if (player.crashTimer > lastCrashTimer + 0.5) {
-        burst(90, 1.4);
+        // (losing it: the skis scrape; the big one comes as the body lands)
+        if (player.sledding) burst(90, 1.4);
+        else burst(26, 0.7);
     }
     lastCrashTimer = player.crashTimer;
+    const snowy = 1 - 0.6 * Math.min(1, player.onRock);
+    if (fall.impact > 0) {
+        // the body hits the snow: up all round, and a wave thrown on ahead
+        const hard = fall.impact;
+        burst(Math.round((24 + 30 * hard) * snowy), 0.9 + 0.6 * hard);
+        for (let i = 0; i < 50 * hard * snowy; i++) {
+            const out = random(-1, 1), on = random(0.35, 1) * (speed + 3);
+            const sx = player.x + forwardX * random(0, 0.8) + leftX * out * 0.5, sz = player.z + forwardZ * random(0, 0.8) + leftZ * out * 0.5;
+            spawn(sx, groundHeight(sx, sz) + 0.15, sz,
+                forwardX * on + leftX * out * 2.6, random(1.2, 3.6) * (0.6 + 0.5 * hard), forwardZ * on + leftZ * out * 2.6,
+                random(0.7, 1.4), random(0.07, 0.2), random(1.5, 3), random(0.35, 0.65));
+        }
+    }
+    // sliding along: the body ploughs, snow curls up at both sides and over it
+    emit('fall', fall.down > 0.5 && speed > 1.5 ? (24 + 80 * Math.min(1, speed / 14)) * snowy : 0, dt, () => {
+        const s = Math.random() < 0.5 ? -1 : 1, along = random(-0.7, 0.5);
+        const sx = player.x + forwardX * along + leftX * s * random(0.3, 0.55), sz = player.z + forwardZ * along + leftZ * s * random(0.3, 0.55);
+        const up = Math.min(1.3, 0.35 + speed / 14);
+        spawn(sx, groundHeight(sx, sz) + 0.08, sz,
+            forwardX * speed * random(0.25, 0.6) + leftX * s * random(1.2, 3.4) * up, random(0.8, 2.4) * up, forwardZ * speed * random(0.25, 0.6) + leftZ * s * random(1.2, 3.4) * up,
+            random(0.5, 1), random(0.07, 0.17), random(1.6, 3), random(0.3, 0.5));
+    });
+    // getting up: the snow falls off your jacket
+    emit('shakeOff', fall.active && fall.down > 0.15 && fall.down < 0.85 && player.crashTimer < 0.9 ? 34 * snowy : 0, dt, () => {
+        const sx = player.x + random(-0.35, 0.35), sz = player.z + random(-0.35, 0.35);
+        spawn(sx, groundHeight(sx, sz) + random(0.4, 1.1), sz, random(-0.4, 0.4), random(-0.6, 0.2), random(-0.4, 0.4), random(0.4, 0.8), random(0.05, 0.12), random(1, 2), random(0.4, 0.6));
+    });
 
     // ---------- MOVE AND DRAW ----------
     const drag = Math.exp(-AIR_DRAG * dt);

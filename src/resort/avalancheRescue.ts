@@ -203,9 +203,15 @@ export class AvalancheRescue {
         // of the middle streams (where the snow piles up deepest)
         const paths = state.paths;
         const middle = paths.slice(Math.floor(paths.length / 3), Math.ceil(paths.length * 2 / 3));
-        const path = middle[Math.floor(Math.random() * middle.length)] ?? paths[0];
-        const n = path.length / 2;
-        const back = Math.min(n - 1, 2 + Math.floor(Math.random() * 5));      // (3 m between points)
+        // (a few places, until one is properly deep; or else the deepest)
+        const deep = (x: number, z: number) => this.ground.extraHeight?.(x, z) ?? 0;
+        let path = paths[0], n = path.length / 2, back = 0, deepest = -1;
+        for (let k = 0; k < 40 && deepest < 1; k++) {
+            const p = middle[Math.floor(Math.random() * middle.length)] ?? paths[0], count = p.length / 2;
+            const from = Math.min(count - 1, 2 + Math.floor(Math.random() * 5));      // (3 m between points)
+            const here = deep(p[(count - 1 - from) * 2], p[(count - 1 - from) * 2 + 1]);
+            if (here > deepest) { deepest = here; path = p; n = count; back = from; }
+        }
         const vx = path[(n - 1 - back) * 2], vz = path[(n - 1 - back) * 2 + 1];
         this.victim = { x: vx + (Math.random() - 0.5) * 3, z: vz + (Math.random() - 0.5) * 3, depth: 0.7 + Math.random() * 0.9 };
         let sx = 0, sz = 0;

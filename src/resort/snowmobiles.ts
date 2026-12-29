@@ -147,6 +147,7 @@ export class Snowmobiles {
         if (player.speed > 3 && player.crashTimer <= 0 && !player.onFoot) {
             showTrick('HIT A SNOWMOBILE!');
             player.crashTimer = CRASH_DURATION;
+            player.fallCause = 'hit';
             player.speed *= 0.3;
             player.airRotation = 0;
             player.flipRotation = 0;

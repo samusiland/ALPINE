@@ -5,7 +5,8 @@ import { createPostEffects, cameraFrame } from './postEffects';
 import { showSpeed, showPiste, showAltitude, showControls, showSnow, showTrick, updateControlsFade } from './hud';
 import { updateGlider } from './glider';
 import { updateRocket } from './rocket';
-import { updateYardSale } from './yardSale';
+import { updateYardSale, yardSaleBlocked } from './yardSale';
+import { fallTime } from './falls';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { updateSkillChain } from './skillChain';
@@ -209,6 +210,9 @@ app.on('update', (dt: number) => {
     }
 
     const input = readInput();
+
+    // (a really big crash: a moment of slow motion, never in a race)
+    dt *= fallTime(dt, !yardSaleBlocked());
 
     // The lifts run first: they move the player while they ride them
     safely('the world (before you)', () => world.beforePlayer(dt, input));

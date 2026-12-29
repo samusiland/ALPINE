@@ -8,6 +8,7 @@ import { settings, saveSettings } from './settings';
 import { lookStick } from './input';
 import { isReplay } from './replay';
 import { showTrick } from './hud';
+import { fall } from './falls';
 
 // --------------------------------------------------
 // THIRD-PERSON CHASE CAMERA
@@ -216,6 +217,10 @@ const showcasePosition = new pc.Vec3();
 const showcaseTarget = new pc.Vec3();
 const ridePosition = new pc.Vec3();
 const rideTarget = new pc.Vec3();
+let fallAmount = 0;          // 0..1: you're down, the camera comes closer
+let rocky = 0;               // 0..1: falling down rocks, it looks down on you over their edge
+let jolt = 0;                // ...and is shaken as you hit the snow
+let joltClock = 0;
 const finalPosition = new pc.Vec3();
 const finalTarget = new pc.Vec3();
 
@@ -318,8 +323,15 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     // ridge past you to your guide (and the drop on both sides)
     climbAmount = approach(climbAmount, player.climbing ? 1 : 0, 1.5, dt === 0 ? 1 : dt);
     const climb = easeInOut(climbAmount);
-    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly + 4 * suit - 3.3 * foot + 15 * heli + 3.5 * climb) * settings.cameraDistance;
-    const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly + 1.0 * suit - 1.1 * foot + 3.5 * heli + 1.3 * climb) * settings.cameraDistance;
+    // A fall: down closer to you, and a jolt as you hit the snow
+    fallAmount = approach(fallAmount, fall.active && player.crashTimer > 0.6 && !player.tumbling ? 1 : 0, fall.active ? 3 : 2, dt === 0 ? 1 : dt);
+    const down = easeInOut(fallAmount);
+    rocky = approach(rocky, player.tumbling && player.crashTimer > 0 ? 1 : 0, player.tumbling ? 3.5 : 1.5, dt === 0 ? 1 : dt);
+    if (fall.impact > 0) jolt = Math.max(jolt, fall.impact);
+    jolt *= Math.exp(-6 * dt);
+    joltClock += dt;
+    const distance = (BASE_DISTANCE + SPEED_DISTANCE * speedAmount + 6 * fly + 4 * suit - 3.3 * foot + 15 * heli + 3.5 * climb) * settings.cameraDistance * (1 - 0.3 * down);
+    const height = (BASE_HEIGHT + 0.5 * speedAmount + 1.2 * fly + 1.0 * suit - 1.1 * foot + 3.5 * heli + 1.3 * climb) * settings.cameraDistance * (1 - 0.34 * down) + 3.6 * rocky;
 
     // (looking around: the camera swings round the skier, and up or down)
     const viewRadians = (yaw + lookYaw) * Math.PI / 180;
@@ -330,7 +342,16 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     const z = player.z - Math.cos(viewRadians) * across;
 
     // Stay above the snow behind the skier (it's uphill, so it can be high)
-    const wantedY = Math.max(focusY + up, surfaceHeight(x, z) + MIN_CLEARANCE);
+    let wantedY = Math.max(focusY + up, surfaceHeight(x, z) + MIN_CLEARANCE);
+    // (falling down rocks: high enough to see you over the edges between)
+    if (rocky > 0.01) {
+        let clear = wantedY;
+        for (const t of [0.25, 0.5, 0.75]) {
+            const over = surfaceHeight(x + (player.x - x) * t, z + (player.z - z) * t) + 0.5;
+            clear = Math.max(clear, (over - (feet.y + 0.6) * t) / (1 - t));
+        }
+        wantedY += Math.min(14, clear - wantedY) * rocky;
+    }
     if (dt === 0) cameraY = wantedY;
     else if (flying) cameraY = wantedY + (cameraY - lastWantedY) * Math.exp(-HEIGHT_SMOOTHING * dt);
     else cameraY = approach(cameraY, wantedY, HEIGHT_SMOOTHING, dt);
@@ -366,7 +387,8 @@ export function updateCamera(dt: number, menuOpen: boolean) {
 
     // (looking around, it looks at the skier, not ahead down the slope;
     // from over your head nearly straight down at you)
-    const ahead = LOOK_AHEAD * (1 - 0.5 * foot) * (1 - Math.min(1, (Math.abs(lookYaw) + Math.abs(lookPitch)) / 35))
+    // (fallen: at you too, not down the slope)
+    const ahead = LOOK_AHEAD * (1 - 0.5 * foot) * (1 - 0.6 * Math.max(down, rocky)) * (1 - Math.min(1, (Math.abs(lookYaw) + Math.abs(lookPitch)) / 35))
         * (nearWall ? Math.max(0.3, Math.min(1, room / 3)) : 1);
     chaseTarget.set(
         player.x + forwardX * ahead,
@@ -627,6 +649,13 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     hideBody(ownEyes || (helmet > 0.6 && mix < 0.4), !ownEyes && helmetPeek > 0.5);
     finalPosition.lerp(chasePosition, showcasePosition, mix);
     finalTarget.lerp(chaseTarget, showcaseTarget, mix);
+    if (jolt > 0.01) {
+        const s = jolt * 0.16 * (1 - mix);
+        finalPosition.x += Math.sin(joltClock * 47) * s * 0.6;
+        finalPosition.y += Math.sin(joltClock * 61 + 1) * s;
+        finalTarget.x += Math.sin(joltClock * 53 + 2) * s * 0.7;
+        finalTarget.y -= Math.sin(joltClock * 39) * s * 0.8;
+    }
 
     cameraEntity.setPosition(finalPosition);
     // (your own arms, and walls right beside the camera: drawn from nearer

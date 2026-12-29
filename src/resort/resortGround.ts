@@ -1307,7 +1307,8 @@ export class ResortGround {
 
     // The snow surface: the land plus natural bumps off the piste
     // Something lying on the snow that you stand on (avalanche debris:
-    // resort/resortAvalanche.ts), in metres; null = nothing
+    // resort/avalancheDebris.ts), in metres; null = nothing. (Not part of
+    // the drawn terrain: it draws itself, on top)
     extraHeight: ((x: number, z: number) => number) | null = null;
 
     // Built structures you ski on that aren't snow (the ski jump's
@@ -1331,7 +1332,7 @@ export class ResortGround {
 
     // What you stand on: the snow, or a deck above it
     surfaceHeight(x: number, z: number): number {
-        const snow = this.snowHeight(x, z);
+        const snow = this.snowHeight(x, z) + (this.extraHeight ? this.extraHeight(x, z) : 0);
         return this.decks.length ? Math.max(snow, this.deckTop(x, z)) : snow;
     }
 
@@ -1339,7 +1340,7 @@ export class ResortGround {
     // moguls to include: the far terrain squares, too coarse to show them,
     // leave them out)
     snowHeight(x: number, z: number, moguls = 1): number {
-        let base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0) + (this.extraHeight ? this.extraHeight(x, z) : 0);
+        let base = this.landHeight(x, z) + (this.builtUp.length ? this.built(x, z) : 0);
         if (this.moguls.length && moguls > 0) base += this.mogulHeight(x, z) * moguls;
         // (no drifts on a frozen lake: the wind sweeps it flat)
         const powder = (1 - this.packed(x, z)) * (1 - this.lakeAmount(x, z));

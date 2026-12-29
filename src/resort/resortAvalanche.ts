@@ -8,7 +8,9 @@ import { career, earn, formatChf, spend } from '../career';
 import { avalancheDanger, hasKit, RESCUE_PRICE } from '../avalanche';
 import { playWhumpf, setAvalancheSound } from '../audio';
 import { snapCamera } from '../camera';
-import { applyMountainLight } from './terrainMaterial.ts';
+import { createDebrisMaterial } from './terrainMaterial.ts';
+import { AvalancheDebris, noise, type CrownPoint } from './avalancheDebris.ts';
+import type { RockTextures } from './rockTexture.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 
@@ -18,8 +20,8 @@ import type { ResortGround } from './resortGround.ts';
 // snowpack: a "whumpf", a crack across the slope above you, and the
 // slab slides. It's a river of snow: a row of streams side by side,
 // each running down the fall line, faster on steep ground, slower on
-// gentle ground, until it stops in a pile of lumpy debris. A powder
-// cloud boils up from its front.
+// gentle ground, until it stops in a pile of lumpy debris (see
+// avalancheDebris.ts). A powder cloud boils up from its front.
 //
 // Caught in it (it reaches you): you're swept along and buried where it
 // stops. With a transceiver you're found and dug out quickly; without
@@ -38,15 +40,15 @@ const MU = 0.4;                     // the flowing snow's friction: it stops on 
 const DRAG = 0.0042;                // ...and its drag: about 30 m/s at most on a steep slope
 const BODY = 28;                    // metres of flowing snow behind each stream's front
 const SAMPLE = 3;                   // metres between the points of a stream's path
-const ROWS = 56;                    // the debris mesh: rows along each stream (closer together at the pile)
-const BLOCKS = 16;                  // chunks of hard snow in the pile, for each stream
-const SUB = 3;                      // the debris mesh: columns from one stream to the next
+const START_ZONE = 45;              // metres: the slab goes from here altogether, nothing stays
+const FLANK = 42;                   // metres: how far the crown's wall runs down each side
 const CARRIED = 6;                  // seconds swept along at most, before it buries you
 const RESCUE_KIT = 6;               // seconds buried, with a transceiver
 const RESCUE_SEARCH = 10;           // ...without
 const CLOSE_CALL = 35;              // metres: it passed you this close, you got away
 const FORGET_FAR = 3000;            // metres away: its debris is cleared away
-const FORGET_AFTER = 900;           // seconds
+const FORGET_AFTER = 900;           // seconds...
+const FORGET_NEAR = 600;            // ...unless you're still this close to it
 
 // the powder cloud
 const PUFFS = 1400;
@@ -59,6 +61,7 @@ interface Stream {
     delay: number;                  // seconds until the crack reaches it
     path: number[];                 // x, z, x, z... from the crown to the front
     walked: number;                 // metres since the last path point
+    far: number;                    // metres from the crown
     stopped: boolean;
     emit: number;
 }
@@ -76,11 +79,10 @@ interface Slide {
     age: number;
     closest: number;                // metres: how close it came to you
     caughtYou: boolean;
-    blocks: pc.Entity | null;       // the lumps of snow in the pile (once it has stopped)
-    mesh: pc.Mesh;
-    instance: pc.MeshInstance;
-    entity: pc.Entity;
-    redraw: number;
+    spacing: number;                // metres from one stream to the next, at the crown
+    debris: AvalancheDebris;
+    broken: number;                 // the crown: how much of its sides is drawn (0..2)
+    done: boolean;                  // all has settled: the chunks lie on it, you can stand on it
 }
 
 export class ResortAvalanche {
@@ -97,33 +99,38 @@ export class ResortAvalanche {
     private carried = 0;
     private restX = 0;
     private restZ = 0;
-    private debrisMaterial: pc.StandardMaterial;
+    private readonly debrisMaterial: pc.StandardMaterial;
     private readonly puffs: Puff[] = [];
     private nextPuff = 0;
     private puffMesh: pc.Mesh;
     private readonly puffPositions = new Float32Array(PUFFS * 12);
     private readonly puffColors = new Uint8Array(PUFFS * 16);
-    private top: number[] = [];                  // the debris sheet's thickness at each point
-    private sheet: number[] = [];                // ...and the points themselves
-    private columns = 0;                         // ...in rows of this many
 
-    constructor(ground: ResortGround, rescueSpot: () => { x: number; z: number; heading: number }, macro: MacroMaps) {
+    constructor(ground: ResortGround, rescueSpot: () => { x: number; z: number; heading: number }, macro: MacroMaps, rock: RockTextures) {
         this.ground = ground;
         this.rescueSpot = rescueSpot;
-        const m = new pc.StandardMaterial();
-        m.diffuse = new pc.Color(1, 1, 1);
-        m.diffuseVertexColor = true;
-        m.useMetalness = true;
-        m.metalness = 0;
-        m.gloss = 0.25;
-        // (lit like the mountain's own snow, in its sun and shadow; and
-        // drawn just in front of the snow it lies on, never through it)
-        m.depthBias = -4;
-        m.slopeDepthBias = -4;
-        applyMountainLight(m, macro);
-        m.update();
-        this.debrisMaterial = m;
+        this.debrisMaterial = createDebrisMaterial(macro, rock);
+        this.warmUp();
         this.puffMesh = this.createCloud();
+    }
+
+    // (its shader is made while the game loads, not when the first slab
+    // breaks: one triangle too small to see, always drawn)
+    private warmUp() {
+        const mesh = new pc.Mesh(app.graphicsDevice);
+        mesh.setPositions([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        mesh.setNormals([0, 1, 0, 0, 1, 0, 0, 1, 0]);
+        mesh.setVertexStream(pc.SEMANTIC_TANGENT, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], 4);
+        mesh.setUvs(0, [0, 0, 0, 0, 0, 0]);
+        mesh.setUvs(1, [0, 0, 0, 0, 0, 0]);
+        mesh.setColors32([255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0]);
+        mesh.setIndices([0, 1, 2]);
+        mesh.update();
+        const instance = new pc.MeshInstance(mesh, this.debrisMaterial);
+        instance.cull = false;
+        const entity = new pc.Entity('Avalanche debris shader');
+        entity.addComponent('render', { meshInstances: [instance], castShadows: false, receiveShadows: true });
+        app.root.addChild(entity);
     }
 
     // ---------- SETTING ONE OFF ----------
@@ -181,11 +188,11 @@ export class ResortAvalanche {
         return this.slidesHere(x, z) > 0;
     }
 
-    // Is a slide still running? Where did each of its streams stop (its
+    // Is a slide still running (or its snow still settling)? Where did each of its streams stop (its
     // path, crown to front)? null: no slide
     slideState(): { running: boolean; paths: number[][] } | null {
         if (!this.slide) return null;
-        return { running: this.running(), paths: this.slide.streams.map(s => s.path.concat([s.x, s.z])) };
+        return { running: !this.slide.done, paths: this.slide.streams.map(s => s.path.concat([s.x, s.z])) };
     }
 
     // The slab breaks: the crack opens across the slope above you
@@ -212,18 +219,14 @@ export class ResortAvalanche {
             const l = s.steep || 1;
             streams.push({
                 x: sx, z: sz, dx: -s.gx / l, dz: -s.gz / l, v: 3,
-                delay: Math.abs(across) / 45, path: [sx, sz], walked: 0, stopped: false, emit: 0
+                delay: Math.abs(across) / 45, path: [sx, sz], walked: 0, far: 0, stopped: false, emit: 0
             });
         }
-        const mesh = new pc.Mesh(app.graphicsDevice);
-        const instance = new pc.MeshInstance(mesh, this.debrisMaterial);
-        const entity = new pc.Entity('Avalanche debris');
-        entity.addComponent('render', { meshInstances: [instance], castShadows: true, receiveShadows: true });
-        app.root.addChild(entity);
         this.slide = {
-            streams, crown, depth: 0.6 + danger * 0.12 + Math.random() * 0.3,
-            age: 0, closest: Infinity, caughtYou: false, blocks: null, mesh, instance, entity, redraw: 0
+            streams, crown, depth: 0.6 + danger * 0.12 + Math.random() * 0.3, age: 0, closest: Infinity, caughtYou: false,
+            spacing: width / (count - 1), debris: new AvalancheDebris(this.ground, this.debrisMaterial), broken: 0, done: false
         };
+        this.breakCrown();
         this.cooldown = COOLDOWN;
         playWhumpf();
         showTrick(message, 4);
@@ -256,12 +259,12 @@ export class ResortAvalanche {
             s.v = Math.max(0, s.v + (G * (sin - MU * cos) - DRAG * s.v * s.v) * dt);
             // (and none runs on for more than a minute: on a long gentle
             // slope a stream could otherwise creep along for ever)
-            if ((s.v < 0.5 && slide.age > 3) || slide.age > 60) { s.stopped = true; continue; }
+            if ((s.v < 0.5 && slide.age > 3) || slide.age > 60) { this.stop(s); continue; }
             const step = s.v * dt;
             s.x += s.dx * step;
             s.z += s.dz * step;
             s.walked += step;
-            if (s.walked >= SAMPLE) { s.walked = 0; s.path.push(s.x, s.z); }
+            if (s.walked >= SAMPLE) { s.walked = 0; s.path.push(s.x, s.z); this.leave(s); }
             // the powder cloud boils up from the fast front
             if (s.v > 6) {
                 s.emit += dt * s.v * 0.6;
@@ -341,6 +344,7 @@ export class ResortAvalanche {
             player.heading = Math.atan2(s.dx, s.dz) * 180 / Math.PI;
             player.speed = 0;               // (not your speed: no top-speed records in it)
             player.airborne = false;
+            player.fallCause = 'avalanche';
             player.crashTimer = Math.max(player.crashTimer, 1.5);
             this.carried += dt;
             if (s.stopped || !this.running() || this.carried > CARRIED || s.v < 4 && this.carried > 2) {
@@ -353,6 +357,7 @@ export class ResortAvalanche {
         }
         this.buried += dt;
         player.speed = 0;
+        player.fallCause = '';
         player.x = this.restX; player.z = this.restZ;
         player.y = this.ground.surfaceHeight(player.x, player.z);
         player.crashTimer = Math.max(player.crashTimer, 1);
@@ -396,12 +401,18 @@ export class ResortAvalanche {
                         showTrick('CAUGHT IN THE AVALANCHE', 3);
                     }
                 }
-                slide.redraw -= dt;
-                if (slide.redraw <= 0) { slide.redraw = 0.15; this.buildDebris(); }
-                if (!this.running()) {
-                    this.buildDebris();
-                    this.buildBlocks();
-                    if (!slide.caughtYou && slide.closest < CLOSE_CALL) earn(0, 40, 'YOU OUTRAN THE AVALANCHE');
+                if (!this.running() && !slide.caughtYou && slide.closest < CLOSE_CALL) earn(0, 40, 'YOU OUTRAN THE AVALANCHE');
+            }
+            if (!slide.done) {
+                slide.debris.update(dt);
+                // (the wall runs down the sides as the snow beside it goes)
+                if (slide.broken < 2 && slide.age > (slide.broken ? 6 : 3)) { slide.broken++; this.breakCrown(); }
+                if (!this.running() && slide.broken === 2 && slide.debris.settled) {
+                    slide.done = true;
+                    slide.debris.addChunks();
+                    // (only now: while it runs, the flowing snow follows
+                    // the slope underneath, not its own debris)
+                    this.ground.extraHeight = (x, z) => slide.debris.thickness(x, z);
                 }
             }
             if (this.caught) this.carry(dt);
@@ -417,269 +428,96 @@ export class ResortAvalanche {
             setAvalancheSound(loud, pan);
             // (gone, when you're far away or long after)
             const c = slide.crown[Math.floor(slide.crown.length / 2)];
-            if (!this.caught && !this.running() && (slide.age > FORGET_AFTER || Math.hypot(player.x - c.x, player.z - c.z) > FORGET_FAR)) this.clear();
+            const away = Math.hypot(player.x - c.x, player.z - c.z);
+            if (!this.caught && !this.running() && (away > FORGET_FAR || slide.age > FORGET_AFTER && away > FORGET_NEAR)) this.clear();
+            else slide.debris.lift(Math.hypot(cam.x - c.x, cam.z - c.z));
         }
         this.drawCloud(dt);
-    }
-
-    // ---------- STANDING ON THE DEBRIS ----------
-    // The pile is up to a couple of metres deep: you (and anything put
-    // on it) stand on top of it, not on the snow underneath. Its points
-    // are sorted into 4 m cells, so finding the nearest few is quick.
-    private debrisCells = new Map<number, number[]>();
-    // the blocks lying on the debris, solid to stand on: where each is,
-    // its footprint and how high it stands above the sheet, in 4 m cells
-    private blockCells = new Map<number, Block[]>();
-    private debrisBox = { minX: 0, maxX: -1, minZ: 0, maxZ: -1 };
-
-    private indexDebris(columns: number) {
-        const cells = new Map<number, number[]>();
-        const box = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
-        const count = ROWS * columns;
-        for (let k = 0; k < count; k++) {
-            const x = this.sheet[k * 3], z = this.sheet[k * 3 + 2];
-            const key = cellKey(Math.floor(x / 4), Math.floor(z / 4));
-            const list = cells.get(key);
-            if (list) list.push(k); else cells.set(key, [k]);
-            box.minX = Math.min(box.minX, x); box.maxX = Math.max(box.maxX, x);
-            box.minZ = Math.min(box.minZ, z); box.maxZ = Math.max(box.maxZ, z);
-        }
-        this.debrisCells = cells;
-        this.debrisBox = box;
-        // (only once it has stopped: while it runs, the flowing snow
-        // follows the slope underneath, not its own debris)
-        this.ground.extraHeight = this.running() ? null : (x, z) => this.debrisThickness(x, z);
-    }
-
-    // How deep the debris is here (0 off it): the nearby points' depths,
-    // the closest counting most
-    debrisThickness(x: number, z: number): number {
-        const b = this.debrisBox;
-        if (x < b.minX - 4 || x > b.maxX + 4 || z < b.minZ - 4 || z > b.maxZ + 4) return 0;
-        const cx = Math.floor(x / 4), cz = Math.floor(z / 4);
-        let sum = 0, weights = 0, nearest = Infinity;
-        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-            const list = this.debrisCells.get(cellKey(cx + i, cz + j));
-            if (!list) continue;
-            for (const k of list) {
-                const d2 = (this.sheet[k * 3] - x) ** 2 + (this.sheet[k * 3 + 2] - z) ** 2;
-                if (d2 > 36) continue;
-                nearest = Math.min(nearest, d2);
-                const w = 1 / (d2 + 0.5);
-                sum += this.top[k] * w;
-                weights += w;
-            }
-        }
-        if (!weights) return 0;
-        // (thinning out past the outermost points)
-        const sheet = sum / weights * (1 - Math.min(1, Math.max(0, Math.sqrt(nearest) - 3) / 3));
-        return sheet + this.blockHeight(x, z);
-    }
-
-    // The blocks are solid: how high the tallest one here stands above
-    // the sheet (a rounded top, so you ski up and over rather than into)
-    private blockHeight(x: number, z: number): number {
-        if (!this.blockCells.size) return 0;
-        const cx = Math.floor(x / 4), cz = Math.floor(z / 4);
-        let best = 0;
-        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-            const list = this.blockCells.get(cellKey(cx + i, cz + j));
-            if (!list) continue;
-            for (const b of list) {
-                const dx = x - b.x, dz = z - b.z;
-                // (into the block's own turned frame)
-                const u = (dx * b.c + dz * b.s) / b.rx, v = (-dx * b.s + dz * b.c) / b.rz;
-                const r2 = u * u + v * v;
-                if (r2 >= 1) continue;
-                best = Math.max(best, b.top * Math.sqrt(1 - r2));
-            }
-        }
-        return best;
     }
 
     private clear() {
         if (!this.slide) return;
         this.ground.extraHeight = null;
-        this.debrisCells = new Map();
-        this.blockCells = new Map();
-        this.debrisBox = { minX: 0, maxX: -1, minZ: 0, maxZ: -1 };
-        this.slide.entity.destroy();
-        this.slide.blocks?.destroy();
-        this.slide.mesh.destroy();
+        this.slide.debris.destroy();
         this.slide = null;
         setAvalancheSound(0, 0);
     }
 
-    // ---------- THE DEBRIS ----------
-    // One sheet over the snow: a column for each stream (and a thin
-    // edge either side), rows from the crown to the front. Thin near the
-    // crown (the slab has gone, the old snow below shows), piled up
-    // thick and lumpy where it stopped. And the crown: the fresh, blue-
-    // white wall where the slab broke away.
-    private buildDebris() {
-        this.ground.extraHeight = null;         // (built on the bare snow, not on itself; set again below)
+    // ---------- WHAT IT LEAVES (avalancheDebris.ts) ----------
+
+    // The snow a stream leaves behind, at its front: all of it slides over
+    // the bed; where it slows down, more and more of it stays
+    private leave(s: Stream) {
         const slide = this.slide!;
-        const g = this.ground;
-        const list = slide.streams;
-        const positions: number[] = [], colors: number[] = [], indices: number[] = [];
-        // a point along a stream's path, a share of the way to its front
-        const along = (s: Stream, share: number): [number, number] => {
-            const p = [...s.path, s.x, s.z], n = p.length / 2;      // (the path, and the front now)
-            if (n < 2) return [p[0], p[1]];
-            let total = 0;
-            for (let k = 1; k < n; k++) total += Math.hypot(p[k * 2] - p[k * 2 - 2], p[k * 2 + 1] - p[k * 2 - 1]);
-            let want = share * total;
+        slide.debris.scour(s.x, s.z, slide.spacing * 0.75 + 2.5);
+        s.far += SAMPLE;
+        if (s.far < START_ZONE) return;
+        const stays = 1 - smoothstep(6, 18, s.v);
+        if (stays > 0.02) slide.debris.pile(s.x, s.z, slide.depth * 0.17 * stays, slide.spacing * 0.9);
+    }
+
+    // A stream stops: what was still running behind its front piles up on it
+    private stop(s: Stream) {
+        s.stopped = true;
+        if (s.far < START_ZONE) return;
+        const slide = this.slide!, n = s.path.length / 2;
+        for (let k = Math.max(0, n - 9); k < n; k++) {
+            const near = (k - (n - 9)) / 9;
+            slide.debris.pile(s.path[k * 2], s.path[k * 2 + 1], slide.depth * 0.2 * Math.sin(near * Math.PI * 0.8 + 0.3), slide.spacing);
+        }
+    }
+
+    // The fracture line: across the top, and some way down each side,
+    // getting lower. It breaks in steps and notches, never straight
+    private breakCrown() {
+        const slide = this.slide!, list = slide.streams, crown = slide.crown, last = crown.length - 1;
+        const rough: { x: number; z: number; share: number }[] = [];
+        // (down one side: along the outer stream's own path, a little outside it)
+        const side = (s: Stream, other: Stream) => {
+            const points: { x: number; z: number; share: number }[] = [];
+            const n = Math.min(s.path.length / 2, Math.floor(FLANK / SAMPLE));
             for (let k = 1; k < n; k++) {
-                const l = Math.hypot(p[k * 2] - p[k * 2 - 2], p[k * 2 + 1] - p[k * 2 - 1]);
-                if (want <= l || k === n - 1) {
-                    const t = l > 0 ? Math.min(1, want / l) : 0;
-                    return [p[k * 2 - 2] + (p[k * 2] - p[k * 2 - 2]) * t, p[k * 2 - 1] + (p[k * 2 + 1] - p[k * 2 - 1]) * t];
-                }
-                want -= l;
+                const x = s.path[k * 2], z = s.path[k * 2 + 1];
+                let tx = x - s.path[k * 2 - 2], tz = z - s.path[k * 2 - 1];
+                const l = Math.hypot(tx, tz) || 1;
+                tx /= l; tz /= l;
+                // (away from the other side)
+                const away = (other.path[0] - s.path[0]) * -tz + (other.path[1] - s.path[1]) * tx > 0 ? -1 : 1;
+                points.push({ x: x - tz * away * 3.5, z: z + tx * away * 3.5, share: Math.pow(1 - k / n, 0.7) });
             }
-            return [p[p.length - 2], p[p.length - 1]];
+            return points;
         };
-        const running = this.running();
-        const n = list.length;
-        const inner = (n - 1) * SUB + 1;
-        const columns = inner + 4;
-        this.columns = columns;
-        // (a few metres out from a side point a, away from its neighbour b)
-        const out = (a: [number, number], b: [number, number], d: number): [number, number] => {
-            const dx = a[0] - b[0], dz = a[1] - b[1], l = Math.hypot(dx, dz) || 1;
-            return [a[0] + dx / l * d, a[1] + dz / l * d];
-        };
-        for (let j = 0; j < ROWS; j++) {
-            const share = rowShare(j);
-            const row: [number, number][] = list.map(s => along(s, share));
-            // the streams, with SUB columns between each two
-            const points: [number, number][] = [];
-            for (let i = 0; i < n - 1; i++) {
-                for (let k = 0; k < SUB; k++) {
-                    const t = k / SUB;
-                    points.push([row[i][0] + (row[i + 1][0] - row[i][0]) * t, row[i][1] + (row[i + 1][1] - row[i][1]) * t]);
-                }
-            }
-            points.push(row[n - 1]);
-            const last = points.length - 1;
-            // and the thin edges either side, thinning out to the snow
-            const full = [out(points[0], points[1], 5), out(points[0], points[1], 2.5), ...points, out(points[last], points[last - 1], 2.5), out(points[last], points[last - 1], 5)];
-            for (let i = 0; i < columns; i++) {
-                const [x, z] = full[i];
-                // across: rounded, highest in the middle, thin at the sides
-                const across = i === 0 || i === columns - 1 ? 0
-                    : i === 1 || i === columns - 2 ? 0.12
-                    : Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * (i - 2) / (inner - 1))), 0.6);
-                // along: a thin bed below the crown (the slab gone, the old
-                // snow scoured), the deposit piled up near the front, and a
-                // rounded toe
-                const pile = Math.exp(-Math.pow((share - 0.82) / 0.15, 2));
-                const t = Math.min(1, Math.max(0, (1 - share) / 0.05));
-                const toe = t * t * (3 - 2 * t);
-                // lumpy, in metre-sized and smaller lumps (fixed to the ground,
-                // so they stay put while it's drawn again and again)
-                const lumps = 0.5 + 0.9 * valueNoise(x / 3.4, z / 3.4) + 0.4 * (valueNoise(x / 1.2 + 37, z / 1.2) - 0.5);
-                let thick = (0.07 + (running ? 0.5 : 1.45) * pile * slide.depth * lumps) * across * (0.15 + 0.85 * toe);
-                // (never closer to the snow than this, or the snow's own
-                // triangles poke through between its points)
-                thick = Math.max(thick, 0.1);
-                if (i === 0 || i === columns - 1 || j === ROWS - 1) thick = 0.03;
-                positions.push(x, g.drawnHeight(x, z) + thick, z);
-                this.top[j * columns + i] = thick;
-                // fresh debris bright and a little blue; the bed a touch greyer
-                const deposit = Math.min(1, pile * 2.2);
-                const grain = valueNoise(x / 2.2 + 11, z / 2.2);
-                const shade = 226 + deposit * 18 + grain * 8;
-                colors.push(shade - 7, shade - 3, Math.min(255, shade + 5), 255);
+        rough.push(...side(list[0], list[last]).reverse());
+        for (const p of crown) rough.push({ ...p, share: 1 });
+        rough.push(...side(list[last], list[0]));
+        // (which way is out: away from the middle of the slab)
+        const middle = list[Math.floor(last / 2)], m = Math.min(middle.path.length / 2 - 1, 5);
+        const inX = middle.path[m * 2], inZ = middle.path[m * 2 + 1];
+        const line: CrownPoint[] = [];
+        for (let k = 0; k < rough.length - 1; k++) {
+            const p = rough[k], q = rough[k + 1], l = Math.hypot(q.x - p.x, q.z - p.z);
+            const steps = Math.max(1, Math.round(l / 1.1));
+            for (let i = 0; i < steps; i++) {
+                const t = i / steps;
+                line.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t, ox: 0, oz: 0, wall: (p.share + (q.share - p.share) * t) * slide.depth });
             }
         }
-        for (let j = 0; j < ROWS - 1; j++) {
-            for (let i = 0; i < columns - 1; i++) {
-                const a = j * columns + i, b = a + 1, c = a + columns, d = c + 1;
-                indices.push(a, c, b, b, c, d);
-            }
-        }
-        // the crown: a wall the slab's thickness high, with its lip above
-        const base = positions.length / 3;
-        const crown = slide.crown;
-        for (let i = 0; i < crown.length; i++) {
-            const s = list[i];
-            const { x, z } = crown[i];
-            const y = g.drawnHeight(x, z);
-            // (uphill: back from the way the stream first ran)
-            const ux = -(s.path.length >= 4 ? s.path[2] - s.path[0] : s.dx), uz = -(s.path.length >= 4 ? s.path[3] - s.path[1] : s.dz);
-            const ul = Math.hypot(ux, uz) || 1;
-            const lx = x + ux / ul * 2.5, lz = z + uz / ul * 2.5;
-            const wall = slide.depth * (0.6 + 0.4 * Math.sin(Math.min(1, i / (crown.length - 1)) * Math.PI));
-            positions.push(x, y + 0.15, z, x, y + wall, z, lx, g.drawnHeight(lx, lz) + 0.02, lz);
-            colors.push(196, 212, 234, 255, 214, 226, 242, 255, 240, 244, 250, 255);
-        }
-        for (let i = 0; i < crown.length - 1; i++) {
-            const a = base + i * 3, b = base + (i + 1) * 3;
-            indices.push(a, b, a + 1, a + 1, b, b + 1);            // the wall
-            indices.push(a + 1, b + 1, a + 2, a + 2, b + 1, b + 2);    // the lip
-        }
-        this.sheet = positions.slice(0, ROWS * this.columns * 3);
-        this.indexDebris(this.columns);
-        const normals = pc.calculateNormals(positions, indices);
-        const mesh = slide.mesh;
-        mesh.clear(true, false);
-        mesh.setPositions(positions);
-        mesh.setNormals(normals);
-        mesh.setColors32(colors);
-        mesh.setIndices(indices);
-        mesh.update();
-        slide.instance.mesh = mesh;         // (its shader, set up again for the new data)
-    }
-
-    // The pile: blocks and balls of hard snow, big and small, lying
-    // about on the debris where it stopped
-    private buildBlocks() {
-        const standOn = this.ground.extraHeight;
-        this.ground.extraHeight = null;         // (placed from the bare snow, like the sheet)
-        try { this.placeBlocks(); } finally { this.ground.extraHeight = standOn; }
-    }
-
-    private placeBlocks() {
-        this.blockCells = new Map();
-        const slide = this.slide!;
-        const columns = this.columns;
-        const positions: number[] = [], colors: number[] = [], indices: number[] = [];
-        const first = ROWS - Math.round(ROWS * 0.45);
-        const count = slide.streams.length * BLOCKS;
-        const at = (i: number, j: number, k: number) => this.sheet[(j * columns + i) * 3 + k];
-        const deepest = Math.max(0.3, ...this.top);
-        // chunks of the broken slab, rolled round and dumped where the
-        // pile is deep: mostly small, now and then a big one
-        for (let tries = 0, placed = 0; placed < count && tries < count * 6; tries++) {
-            const i = 2 + Math.floor(Math.random() * (columns - 5));
-            const j = first + Math.floor(Math.random() * (ROWS - 2 - first));
-            const thick = this.top[j * columns + i];
-            if (thick < 0.25 || Math.random() > thick / deepest) continue;
-            placed++;
-            const u = Math.random(), v = Math.random();
-            const mix = (k: number) => (at(i, j, k) * (1 - u) + at(i + 1, j, k) * u) * (1 - v) + (at(i, j + 1, k) * (1 - u) + at(i + 1, j + 1, k) * u) * v;
-            const size = (0.12 + Math.pow(Math.random(), 3) * 0.8) * (0.7 + 0.5 * Math.min(1, thick));
-            const block = addLump(positions, colors, indices, mix(0), mix(1), mix(2), size, Math.random() * Math.PI);
-            // (solid to stand on: see blockHeight)
-            if (block.top > 0.08) {
-                const key = cellKey(Math.floor(block.x / 4), Math.floor(block.z / 4));
-                const list = this.blockCells.get(key);
-                if (list) list.push(block); else this.blockCells.set(key, [block]);
-            }
-        }
-        const mesh = new pc.Mesh(app.graphicsDevice);
-        mesh.setPositions(positions);
-        mesh.setNormals(pc.calculateNormals(positions, indices));
-        mesh.setColors32(colors);
-        mesh.setIndices(indices);
-        mesh.update();
-        const entity = new pc.Entity('Avalanche blocks');
-        // (no shadows of their own: on these lumps, self-shadowing left
-        // dark criss-cross lines; the sheet's shading gives them shade)
-        entity.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, this.debrisMaterial)], castShadows: false, receiveShadows: true });
-        app.root.addChild(entity);
-        slide.blocks = entity;
+        const outward = line.map((p, k) => {
+            const a = line[Math.max(0, k - 5)], b = line[Math.min(line.length - 1, k + 5)];
+            let ox = -(b.z - a.z), oz = b.x - a.x;
+            const l = Math.hypot(ox, oz) || 1;
+            const out = ox * (p.x - inX) + oz * (p.z - inZ) >= 0 ? 1 : -1;
+            ox *= out / l; oz *= out / l;
+            return [ox, oz];
+        });
+        line.forEach((p, k) => {
+            const [ox, oz] = outward[k];
+            const step = (noise(p.x / 7, p.z / 7) - 0.5) * 5 + (noise(p.x / 1.9 + 5, p.z / 1.9) - 0.5) * 1.1;
+            p.x += ox * step; p.z += oz * step;
+            p.ox = ox; p.oz = oz;
+            p.wall *= 0.8 + 0.4 * noise(p.x / 9 + 3, p.z / 9);
+        });
+        slide.debris.setCrown(line);
     }
 
     // ---------- THE POWDER CLOUD ----------
@@ -773,67 +611,9 @@ export class ResortAvalanche {
     }
 }
 
-// The debris rows: how far along the path each is (closer together
-// towards the front, where it piles up)
-function cellKey(cx: number, cz: number): number {
-    return (cx + 32768) * 65536 + (cz + 32768);
-}
-
-function rowShare(j: number): number {
-    const t = j / (ROWS - 1);
-    return 1 - Math.pow(1 - t, 1.8);
-}
-
-// A block lying on the debris, for standing on: its middle, its
-// footprint's radii (turned by c, s) and its top above the sheet
-interface Block { x: number; z: number; rx: number; rz: number; c: number; s: number; top: number }
-
-// One chunk of hard snow: a block of the broken slab, its corners
-// rounded off as it tumbled, lying tilted and half sunk in the pile (y:
-// the pile's surface), lit a little brighter on top
-function addLump(positions: number[], colors: number[], indices: number[], x: number, y: number, z: number, size: number, turn: number): Block {
-    const base = positions.length / 3;
-    const RINGS = 8, SIDES = 12;
-    const sx = size * (0.8 + Math.random() * 0.5), sy = size * (0.5 + Math.random() * 0.3), sz = size * (0.7 + Math.random() * 0.5);
-    const c = Math.cos(turn), s = Math.sin(turn);
-    const tilt = (Math.random() - 0.5) * 0.6, tc = Math.cos(tilt), ts = Math.sin(tilt);
-    const seed = [Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3];
-    const middle = y + sy * 0.25;           // (the lower part in the pile)
-    // (squarer than a ball: a superellipsoid)
-    const square = (v: number) => Math.sign(v) * Math.pow(Math.abs(v), 0.6);
-    for (let r = 0; r <= RINGS; r++) {
-        const lat = (r / RINGS - 0.5) * Math.PI;
-        const cl = Math.cos(lat), sl = Math.sin(lat);
-        for (let k = 0; k < SIDES; k++) {
-            const lon = k / SIDES * Math.PI * 2;
-            const co = Math.cos(lon), so = Math.sin(lon);
-            // its own broad dents and bulges
-            const bump = 1 + 0.12 * Math.sin(2 * lon + seed[0]) * cl + 0.08 * Math.sin(3 * lat + seed[1]) + 0.05 * Math.sin(5 * lon + seed[2]) * cl;
-            const px = square(cl) * square(co) * sx * bump, py = square(sl) * sy * bump, pz = square(cl) * square(so) * sz * bump;
-            const ty = py * tc - pz * ts, tz = py * ts + pz * tc;
-            positions.push(x + px * c - tz * s, middle + ty, z + px * s + tz * c);
-            const shade = 226 + (sl + 1) * 11 + Math.random() * 4;
-            colors.push(shade - 7, shade - 3, Math.min(255, shade + 4), 255);
-        }
-    }
-    for (let r = 0; r < RINGS; r++) {
-        for (let k = 0; k < SIDES; k++) {
-            const a = base + r * SIDES + k, b = base + r * SIDES + (k + 1) % SIDES;
-            // (wound so its faces look outwards)
-            indices.push(a, a + SIDES, b, b, a + SIDES, b + SIDES);
-        }
-    }
-    return { x, z, rx: sx * 0.85, rz: sz * 0.85, c, s, top: sy * 1.2 - 0.03 };
-}
-
-// Smooth noise 0..1 (for the debris' lumps)
-function valueNoise(x: number, z: number): number {
-    const ix = Math.floor(x), iz = Math.floor(z);
-    const fx = x - ix, fz = z - iz;
-    const h = (a: number, b: number) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
-    const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
-    const a = h(ix, iz), b = h(ix + 1, iz), c = h(ix, iz + 1), d = h(ix + 1, iz + 1);
-    return (a + (b - a) * sx) * (1 - sz) + (c + (d - c) * sx) * sz;
+function smoothstep(from: number, to: number, v: number): number {
+    const t = Math.min(1, Math.max(0, (v - from) / (to - from)));
+    return t * t * (3 - 2 * t);
 }
 
 // A billowing puff: lumpy round blobs, each lit from above and shaded

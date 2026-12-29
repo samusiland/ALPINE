@@ -332,6 +332,7 @@ export class Snowcats {
             if (Math.hypot(player.x - cx, player.z - cz) < 0.5 && player.y < cy + 0.9 && player.y > cy - 1.5 && player.speed > 2) {
                 showTrick('CAUGHT IN A WINCH CABLE!');
                 player.crashTimer = CRASH_DURATION;
+                player.fallCause = 'mogul';       // (tripped: over the tips)
                 player.speed *= 0.2;
                 player.airRotation = 0;
                 player.flipRotation = 0;
@@ -361,6 +362,7 @@ export class Snowcats {
         if (player.speed > 3 && player.crashTimer <= 0 && !player.onFoot) {
             showTrick('HIT A SNOW GROOMER!');
             player.crashTimer = CRASH_DURATION;
+            player.fallCause = 'hit';
             player.speed *= 0.3;
             player.airRotation = 0;
             player.flipRotation = 0;

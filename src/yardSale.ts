@@ -54,6 +54,11 @@ export function setYardSaleBlocked(fn: () => boolean) {
     blocked = fn;
 }
 
+// (nor slow motion: main.ts)
+export function yardSaleBlocked(): boolean {
+    return blocked();
+}
+
 function meshes() {
     if (skiMesh) return;
     const ski = new MeshBuilder();

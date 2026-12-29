@@ -15,6 +15,7 @@ import {
     mogulAt
 } from './world/ground';
 import type { GroundFeature } from './world/ground';
+import type { FallCause } from './falls';
 import { findCollision, findTreeCollision, pushOut, type TreeTrunk } from './world/obstacles';
 import { standAt } from './world/decks';
 import { judgeLanding, endRun, scoreSlide } from './tricks';
@@ -183,6 +184,8 @@ export const player = {
     landingCompression: 0,
     tucking: false,
     crashTimer: 0,            // > 0 while lying in the snow after a crash
+    fallCause: '' as FallCause,   // what threw you (falls.ts: how you go down)
+    crashSpeed: 0,            // how fast you were going just before it (m/s)
     onRock: 0,                // how rocky it is under the skis (0 snow .. 1 bare rock; 0 in the air)
     tumbling: false,          // crashed on rocks: falling down them until there is snow
     riding: false,            // sitting on the chairlift
@@ -558,6 +561,7 @@ function land(groundY: number, frame: PlayerFrame) {
 
     if (quality === 'crash') {
         player.crashTimer = CRASH_DURATION;
+        player.fallCause = 'landing';
         player.speed *= 0.4;
         player.landedRotation = 0;
     } else if (quality === 'sketchy') {
@@ -618,6 +622,7 @@ function hitRocks(dt: number) {
     if (player.airborne || rockGrace > 0 || player.speed < 1 || rock < ROCK_CRASH) return;
     showTrick('ON THE ROCKS!');
     player.crashTimer = CRASH_DURATION;
+    player.fallCause = 'rocks';
     player.tumbling = true;
     tumbleTime = 0;
     player.speed = Math.max(TUMBLE_SPEED, player.speed * 0.5);
@@ -665,6 +670,7 @@ function hitTrees() {
     if (hardHit) {
         showTrick(`HIT ${tree.name ?? 'A TREE'}!`);
         player.crashTimer = CRASH_DURATION;
+        player.fallCause = 'hit';
         player.airRotation = 0;
         player.flipRotation = 0;
         player.landedRotation = 0;
@@ -783,6 +789,7 @@ function endSlide(pop: number) {
 function bail(message: string) {
     showTrick(message);
     player.crashTimer = CRASH_DURATION;
+    player.fallCause = 'rail';
     player.speed *= 0.3;
     player.airRotation = 0;
     player.flipRotation = 0;
@@ -1240,6 +1247,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
                 if (mogulPush > MOGUL_BUCK && player.crashTimer <= 0) {
                     showTrick('BUCKED OFF BY A MOGUL!');
                     player.crashTimer = CRASH_DURATION;
+                    player.fallCause = 'mogul';
                     player.speed *= 0.35;
                     player.airRotation = 0;
                     player.flipRotation = 0;
@@ -1280,6 +1288,7 @@ function physicsStep(dt: number, frame: PlayerFrame) {
 
 // ---------- CALLED ONCE PER FRAME ----------
 export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
+    if (player.crashTimer <= 0) player.crashSpeed = player.speed;
     const frame: PlayerFrame = {
         steering: 0,
         braking: false,

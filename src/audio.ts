@@ -28,6 +28,7 @@ import { offPisteAmount, noSnowAt } from './world/ground';
 import { findTreeCollision } from './world/obstacles';
 import { sunAt, clockMinutes } from './dayClock';
 import { snowHere } from './snowConditions';
+import { fall } from './falls';
 
 let context: AudioContext | null = null;
 let master: GainNode;
@@ -810,9 +811,23 @@ export function updateAudio(dt: number, frame: PlayerFrame | null) {
     // Crash (a bad landing or a tree): big thud, then tumbling in the snow
     // with the skis clattering
     const crashed = player.crashTimer > 0;
-    if (crashed && !wasCrashed) {
-        thump(0.75, 65, 0.35);
-        burst({ volume: 0.45, seconds: 0.5, frequency: 1300 });
+    // (losing it: the skis scrape and catch; the thud is when the body lands,
+    // see falls.ts. Into a tree or on a sled: at once)
+    const straightInto = crashed && !wasCrashed && (player.fallCause === 'hit' || player.sledding);
+    if (crashed && !wasCrashed && !straightInto) {
+        burst({ volume: 0.22, seconds: 0.28, frequency: 2600, sweepTo: 900, attack: 0.02 });
+        burst({ volume: 0.1, seconds: 0.04, frequency: 1900, type: 'bandpass', q: 5, delay: 0.05, pan: -0.4 });
+    }
+    if (straightInto) {
+        thump(0.8, 90, 0.18);
+        burst({ volume: 0.35, seconds: 0.09, frequency: 1100, type: 'bandpass', q: 1.5 });
+    }
+    if (fall.impact > 0 || crashed && !wasCrashed && player.sledding) {
+        const hard = player.sledding ? 1 : Math.min(1.25, 0.55 + 0.5 * fall.impact);
+        thump(0.75 * hard, 65, 0.35);
+        thump(0.4 * hard, 42, 0.5);
+        burst({ volume: 0.45 * hard, seconds: 0.5, frequency: 1300 });
+        burst({ volume: 0.3 * hard, seconds: 0.8, frequency: 420, brown: true, attack: 0.03 });
         for (let i = 0; i < 5; i++) {
             const t = 0.2 + i * random(0.12, 0.22);
             thump(0.3 / (i + 1), random(70, 110), 0.2, t, random(-0.4, 0.4));

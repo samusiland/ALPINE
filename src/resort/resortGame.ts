@@ -332,7 +332,7 @@ export function createResortWorld(slug: string): World {
             properties.interior.setHelicopter(() => heli.circles());
             // (now the helicopter can find a spot for your own helipad)
             properties.outside.refresh();
-            avalanche = new ResortAvalanche(ground, () => heli.rescueSpot(), macro);
+            avalanche = new ResortAvalanche(ground, () => heli.rescueSpot(), macro, rock);
             rescue = new AvalancheRescue(ground, avalanche, macro);
             // (P is the probe while you search for someone buried)
             setPhotoBlocked(() => rescue.active);

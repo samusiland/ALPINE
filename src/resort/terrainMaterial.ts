@@ -627,3 +627,87 @@ export function applyMountainLight(material: pc.StandardMaterial, macro: MacroMa
     material.setParameter('mountainSunArea', macro.area);
     material.update();
 }
+
+// --------------------------------------------------
+// AVALANCHE DEBRIS (resort/avalancheDebris.ts)
+// The mountain's own snow, so it is exactly the same where the debris
+// thins out, with three things on top:
+//   - vertex red (less = more): the bed the slab slid on, a touch greyer
+//   - texture coordinates 1, x: how broken up it is: lumps of all
+//     sizes packed together, darker and bluer in the gaps
+//   - y: how deep it lies: no rock shows through
+// --------------------------------------------------
+
+const DEBRIS_SHARED = `
+vec3 tDebris;           // broken up, deep, the bed (each 0..1)
+vec3 tLumps;            // the lumps: their slope along world x and z, and the gaps between them
+
+// Lumps packed together, each a rounded top of its own height leaning its
+// own way, running into the next in a soft hollow
+vec3 debrisLumps(vec2 p) {
+    vec2 cell = floor(p), f = fract(p), slope = vec2(0.0);
+    float d1 = 9.0, d2 = 9.0, sum = 0.0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j)), c = cell + g;
+        float h1 = glintHash(c), h2 = glintHash(c + 57.3);
+        vec2 r = g + vec2(h1, h2) - f;
+        // (some lumps bigger than others: they push the small ones aside)
+        float d = dot(r, r) - 0.22 * fract(h1 * 17.0 + h2 * 5.0);
+        float w = exp(-11.0 * d);
+        slope += w * (r * 1.7 + vec2(fract(h2 * 31.0), fract(h1 * 43.0)) * 0.7 - 0.35);
+        sum += w;
+        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+    }
+    float gap = 1.0 - smoothstep(0.0, 0.34, d2 - d1);
+    return vec3(slope / sum, gap * gap);
+}
+void debrisSurface() {
+    tLumps = vec3(0.0);
+    if (tDebris.x < 0.004) return;
+    vec2 p = vPositionW.xz;
+    float pixel = max(length(tDx), length(tDy));
+    // (each size only where a lump is a few pixels wide)
+    float big = 1.0 - smoothstep(0.25, 0.8, pixel), mid = 1.0 - smoothstep(0.09, 0.3, pixel), small = 1.0 - smoothstep(0.03, 0.1, pixel);
+    // (some places are blocky, others ground down fine; and nothing lies in rows)
+    float blocky = smoothstep(0.25, 0.75, lakeNoise(p / 5.3));
+    vec2 q = p + (vec2(lakeNoise(p / 1.3), lakeNoise(p / 1.3 + 41.0)) - 0.5) * 0.35;
+    if (big > 0.0) tLumps += debrisLumps(q / 1.5) * vec3(0.4, 0.4, 0.45) * big * blocky;
+    if (mid > 0.0) tLumps += debrisLumps(vec2(p.x * 0.8 + p.y * 0.6, p.y * 0.8 - p.x * 0.6) / 0.55 + 9.1) * vec3(0.36, 0.36, 0.4) * mid * (0.4 + 0.6 * blocky);
+    if (small > 0.0) tLumps += debrisLumps(p.yx / 0.19 + 4.7) * vec3(0.24, 0.24, 0.25) * small;
+    tLumps *= tDebris.x;
+}
+`;
+
+function swap(source: string, from: string, to: string): string {
+    if (!source.includes(from)) throw new Error(`the snow shader changed: "${from.slice(0, 60)}" is gone`);
+    return source.replace(from, () => to);
+}
+
+export function createDebrisMaterial(macro: MacroMaps, rock: RockTextures): pc.StandardMaterial {
+    const material = createTerrainMaterial(macro, rock);
+    let albedo = swap(ALBEDO, 'void getAlbedo() {', `${DEBRIS_SHARED}
+void getAlbedo() {
+    tDebris = vec3({STD_DIFFUSE_TEXTURE_UV}, 1.0 - vVertexColor.r);`);
+    albedo = swap(albedo, 'tMogul = macroStrength > 0.5 ? 1.0 - vVertexColor.r : 0.0;', 'tMogul = 0.0;');
+    albedo = swap(albedo, '    vec4 rockNear = vec4(0.5);', `    rockAmount *= 1.0 - tDebris.y;
+    debrisSurface();
+    // the bed: older, harder snow, greyer in patches
+    snow *= mix(vec3(1.0), vec3(0.88, 0.905, 0.945), tDebris.z * (0.55 + 0.45 * rockFar.a) * (1.0 - tDebris.x));
+    // the debris: shaded in its gaps (further off, on average a little grey)
+    float gaps = clamp(tLumps.z, 0.0, 1.0);
+    snow *= mix(vec3(1.0), vec3(0.93, 0.945, 0.965), tDebris.x) * mix(vec3(1.0), vec3(0.62, 0.7, 0.82), gaps * 0.6);
+    tGlint *= 1.0 - 0.8 * tDebris.x;
+    vec4 rockNear = vec4(0.5);`);
+    let normal = swap(NORMAL, '* macroStrength * (1.0 - 0.6 * tSteep);', '* macroStrength * (1.0 - 0.6 * tSteep) * (1.0 - tDebris.y);');
+    normal = swap(normal, 'snowN = normalize(mix(snowN, base, tIce));', `snowN = normalize(mix(snowN, base, max(tIce, tDebris.z * 0.5 * (1.0 - tDebris.x))));
+    snowN = normalize(snowN - vec3(tLumps.x, 0.0, tLumps.y));`);
+    const chunks = material.getShaderChunks(pc.SHADERLANGUAGE_GLSL);
+    chunks.set('diffusePS', albedo);
+    chunks.set('normalMapPS', normal);
+    // (drawn just in front of the snow it lies on: only just, or the
+    // screen-space shading takes its edge for a step)
+    material.depthBias = -2;
+    material.slopeDepthBias = -1;
+    material.update();
+    return material;
+}
