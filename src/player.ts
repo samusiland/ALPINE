@@ -186,6 +186,8 @@ export const player = {
     crashTimer: 0,            // > 0 while lying in the snow after a crash
     fallCause: '' as FallCause,   // what threw you (falls.ts: how you go down)
     crashSpeed: 0,            // how fast you were going just before it (m/s)
+    rubble: 0,                // on avalanche debris, 0..1 (resort/resortAvalanche.ts)
+    smashed: [] as { x: number; y: number; z: number; size: number }[],     // chunks of it you just burst (for the snow thrown up)
     onRock: 0,                // how rocky it is under the skis (0 snow .. 1 bare rock; 0 in the air)
     tumbling: false,          // crashed on rocks: falling down them until there is snow
     riding: false,            // sitting on the chairlift
@@ -451,6 +453,7 @@ export function resetPlayer() {
     player.carveTime = 0;
     player.landingCompression = 0;
     player.crashTimer = 0;
+    player.rubble = 0;
     player.onRock = 0;
     player.tumbling = false;
     tumbleTime = 0;
@@ -1093,6 +1096,9 @@ function physicsStep(dt: number, frame: PlayerFrame) {
         // Air resistance grows with speed squared
         const airDrag = player.tucking ? AIR_DRAG_TUCK * gear.tuckDrag : AIR_DRAG_UPRIGHT * gear.uprightDrag;
         acceleration -= (airDrag + POWDER_PLOUGH * depth * powder + snow.drag) * player.speed * player.speed;
+
+        // Avalanche debris: hard lumps, they shake the speed out of you
+        if (player.rubble > 0) acceleration -= player.rubble * (0.8 + 0.022 * player.speed * player.speed) * Math.min(1, player.speed / 2);
 
         // --- Steering ---
         // A real ski turns because it is tipped on its edge: its curved

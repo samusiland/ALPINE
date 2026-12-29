@@ -48,7 +48,7 @@ const uvs = new Float32Array(MAX_PARTICLES * 4 * 2);
 const colors = new Uint8Array(MAX_PARTICLES * 4 * 4);
 let mesh: pc.Mesh;
 
-const emitTimers = { carve: 0, skid: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0, fall: 0, shakeOff: 0 };
+const emitTimers = { carve: 0, skid: 0, brake: 0, powder: 0, powderTurn: 0, faceShot: 0, fall: 0, shakeOff: 0, rubble: 0 };
 let lastCrashTimer = 0;
 
 // ---------- THE PUFF PICTURE ----------
@@ -359,6 +359,19 @@ export function updateSnowSpray(
         else burst(26, 0.7);
     }
     lastCrashTimer = player.crashTimer;
+    // chunks of avalanche debris bursting on the skis; lumps kicked up off the pile
+    for (const c of player.smashed) {
+        for (let i = 0; i < 10 + 40 * c.size; i++) {
+            spawn(c.x + random(-1, 1) * c.size, c.y + random(0.05, 1) * c.size, c.z + random(-1, 1) * c.size,
+                forwardX * speed * random(0.3, 0.9) + random(-1.8, 1.8), random(0.6, 3), forwardZ * speed * random(0.3, 0.9) + random(-1.8, 1.8),
+                random(0.5, 1), random(0.05, 0.15), random(0.8, 2), random(0.5, 0.8));
+        }
+    }
+    player.smashed.length = 0;
+    emit('rubble', player.rubble > 0.3 && speed > 2 && !player.airborne ? 45 * player.rubble * Math.min(1, speed / 9) : 0, dt, () => {
+        const sx = player.x + forwardX * random(-0.7, 0.9) + leftX * random(-0.4, 0.4), sz = player.z + forwardZ * random(-0.7, 0.9) + leftZ * random(-0.4, 0.4);
+        spawn(sx, groundHeight(sx, sz) + 0.05, sz, forwardX * speed * 0.5 + random(-1.2, 1.2), random(0.6, 2.2), forwardZ * speed * 0.5 + random(-1.2, 1.2), random(0.4, 0.8), random(0.04, 0.1), random(0.8, 2), random(0.5, 0.8));
+    });
     const snowy = 1 - 0.6 * Math.min(1, player.onRock);
     if (fall.impact > 0) {
         // the body hits the snow: up all round, and a wave thrown on ahead

@@ -28,7 +28,8 @@ const DEEPEST = 3.4;                // metres: the pile never gets much deeper
 const SETTLE = 1.3;                 // how quickly it piles up (a second)
 const BUDGET = 1.5;                  // ms a frame for drawing it anew while it moves
 const LIP = 12;                     // metres back from the crown until the untouched snow is level again
-const CHUNKS = 2200;                // at most
+const CHUNKS = 260;                 // at most, a tile
+const REST = 1.2;                   // seconds a tile has been still before the chunks on it are drawn
 
 interface Tile {
     i0: number; j0: number;
@@ -36,6 +37,8 @@ interface Tile {
     goal: Float32Array;             // snow left here in the end...
     now: Float32Array;              // ...and so far
     settling: boolean;
+    still: number;                  // seconds since anything moved here
+    chunked: boolean;
     dirty: number;                  // 2: changed, 1: only a neighbour did (its edge), 0: drawn as it is
     humps: Float32Array;            // its own bumps (worked out once: see depth; 0 = not yet)
     lumps: Float32Array;
@@ -48,7 +51,9 @@ interface Tile {
 
 // A chunk lying on the debris, for standing on: its middle, its
 // footprint's radii (turned by c, s) and its top above the snow
-interface Block { x: number; z: number; rx: number; rz: number; c: number; s: number; top: number }
+// (and where it is in its mesh, so it can be smashed)
+export interface Block { x: number; z: number; rx: number; rz: number; c: number; s: number; top: number; from: number; to: number; pile: Pile | null }
+interface Pile { mesh: pc.Mesh; positions: Float32Array }
 
 // One point of the fracture line: where, which way the untouched snow is, how high the wall
 export interface CrownPoint { x: number; z: number; ox: number; oz: number; wall: number }
@@ -116,7 +121,7 @@ export class AvalancheDebris {
         if (!tile) {
             tile = {
                 i0: ti * N, j0: tj * N, bed: new Float32Array(N * N), goal: new Float32Array(N * N), now: new Float32Array(N * N),
-                settling: false, dirty: 0, humps: new Float32Array(N * N), lumps: new Float32Array(N * N), base: null, slopes: null, colors: null, entity: null, mesh: null
+                settling: false, still: 0, chunked: false, dirty: 0, humps: new Float32Array(N * N), lumps: new Float32Array(N * N), base: null, slopes: null, colors: null, entity: null, mesh: null
             };
             this.tiles.set(key, tile);
         }
@@ -127,7 +132,8 @@ export class AvalancheDebris {
     update(dt: number, all = false) {
         const k = all ? 1 : 1 - Math.exp(-SETTLE * dt);
         for (const tile of this.tiles.values()) {
-            if (!tile.settling) continue;
+            if (!tile.settling) { tile.still += dt; continue; }
+            tile.still = 0;
             let left = 0;
             for (let n = 0; n < N * N; n++) {
                 const d = tile.goal[n] - tile.now[n];
@@ -161,7 +167,7 @@ export class AvalancheDebris {
     // runs on evenly from each to the next)
     private finishing = false;
     get settled(): boolean {
-        for (const tile of this.tiles.values()) if (tile.dirty || tile.settling) return false;
+        for (const tile of this.tiles.values()) if (tile.dirty || tile.settling || !tile.chunked) return false;
         if (this.finishing) return true;
         this.finishing = true;
         for (const tile of this.tiles.values()) tile.dirty = 1;
@@ -345,7 +351,7 @@ export class AvalancheDebris {
     }
 
     // (how high the untouched snow above the crown stands over the drawn mountain)
-    private lip(x: number, z: number): number {
+    lip(x: number, z: number): number {
         const b = this.crownBox;
         if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return 0;
         let best = Infinity, height = 0;
@@ -365,25 +371,34 @@ export class AvalancheDebris {
     // Pieces of the broken slab, lying about where the pile is deep and
     // along its edges: mostly small, now and then a big one
 
-    addChunks() {
-        const spots: { i: number; j: number; deep: number }[] = [];
+    // (one tile at a time, as soon as the snow on it lies still; none
+    // right where you are: `clear`)
+    addChunks(clear: { x: number; z: number }) {
         for (const tile of this.tiles.values()) {
-            for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-                const deep = this.depth(tile.i0 + i, tile.j0 + j);
-                if (deep > 0.12) spots.push({ i: tile.i0 + i, j: tile.j0 + j, deep });
-            }
+            if (tile.chunked || tile.settling || tile.dirty || tile.still < REST) continue;
+            tile.chunked = true;
+            this.chunksOn(tile, clear);
+            return;
+        }
+    }
+
+    private chunksOn(tile: Tile, clear: { x: number; z: number }) {
+        const spots: { i: number; j: number }[] = [];
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+            if (tile.now[j * N + i] > 0.3 && this.depth(tile.i0 + i, tile.j0 + j) > 0.12) spots.push({ i: tile.i0 + i, j: tile.j0 + j });
         }
         if (!spots.length) return;
         const count = Math.min(CHUNKS, Math.round(spots.length * 0.22));
+        const made: Block[] = [];
         const out: Chunky = { positions: [], colors: [], indices: [], uv1: [] };
         for (let n = 0; n < count; n++) {
             const spot = spots[Math.floor(Math.random() * spots.length)];
             const x = this.minX + (spot.i + Math.random()) * S, z = this.minZ + (spot.j + Math.random()) * S;
             const deep = this.sheet(x, z);
-            if (deep < 0.05) continue;
-            const size = (0.09 + Math.pow(Math.random(), 5) * 0.8) * (0.7 + 0.4 * Math.min(1, deep));
+            if (deep < 0.05 || Math.hypot(x - clear.x, z - clear.z) < 4) continue;
+            const size = (0.09 + Math.pow(Math.random(), 5) * 0.95) * (0.7 + 0.4 * Math.min(1, deep));
             const block = addChunk(out, x, this.ground.drawnHeight(x, z) + deep, z, size, Math.random() * Math.PI);
-            if (block.top < 0.12) continue;
+            made.push(block);
             const key = cellKey(Math.floor(x / 4), Math.floor(z / 4));
             const list = this.blocks.get(key);
             if (list) list.push(block); else this.blocks.set(key, [block]);
@@ -398,11 +413,13 @@ export class AvalancheDebris {
         }
         const mesh = new pc.Mesh(app.graphicsDevice);
         fill(mesh, positions, normals, tangents, uv0, new Float32Array(out.uv1), new Uint8Array(out.colors), out.indices);
+        const pile: Pile = { mesh, positions };
+        for (const block of made) block.pile = pile;
         const entity = new pc.Entity('Avalanche chunks');
         // (they throw no shadow: on such small lumps the sun's shadow map
         // is too coarse, it left dark criss-cross lines on them)
         entity.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, this.material)], castShadows: false, receiveShadows: true });
-        this.root.addChild(entity);
+        (tile.entity ?? this.root).addChild(entity);
     }
 
     // ---------- STANDING ON IT ----------
@@ -429,6 +446,16 @@ export class AvalancheDebris {
         return Math.max(lip, this.sheet(x, z) + this.blockHeight(x, z));
     }
 
+    // The same for a pair of skis pointing along (fx, fz): stiff boards lie
+    // on the tops of the lumps under them, they don't sink in between
+    underSkis(x: number, z: number, fx: number, fz: number): number {
+        const here = this.thickness(x, z), pile = this.pileAt(x, z);
+        if (pile < 0.05) return here;
+        let top = pile;
+        for (const d of [-0.75, -0.4, 0.4, 0.75]) top = Math.max(top, this.pileAt(x + fx * d, z + fz * d));
+        return here + Math.min(0.3, top - pile) + 0.04 * Math.min(1, pile / 0.3);
+    }
+
     // (a chunk's rounded top, so you ski up and over it rather than into it)
     private blockHeight(x: number, z: number): number {
         if (!this.blocks.size) return 0;
@@ -438,6 +465,7 @@ export class AvalancheDebris {
             const list = this.blocks.get(cellKey(cx + i, cz + j));
             if (!list) continue;
             for (const b of list) {
+                if (b.top < 0.12) continue;
                 const dx = x - b.x, dz = z - b.z;
                 const u = (dx * b.c + dz * b.s) / b.rx, v = (-dx * b.s + dz * b.c) / b.rz;
                 const r2 = u * u + v * v;
@@ -447,11 +475,55 @@ export class AvalancheDebris {
         return best;
     }
 
+    // How deep the deposit is here, without the chunks and the lip
+    pileAt(x: number, z: number): number {
+        const b = this.box;
+        return x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ ? 0 : this.sheet(x, z);
+    }
+
+    // The chunks within r of a point
+    touching(x: number, z: number, r: number): Block[] {
+        const found: Block[] = [];
+        if (!this.blocks.size) return found;
+        const cx = Math.floor(x / 4), cz = Math.floor(z / 4);
+        for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+            for (const b of this.blocks.get(cellKey(cx + i, cz + j)) ?? []) {
+                if (Math.hypot(x - b.x, z - b.z) < r + Math.max(b.rx, b.rz)) found.push(b);
+            }
+        }
+        return found;
+    }
+
+    // Knocked to bits: it's gone
+    smash(gone: Block[]) {
+        const piles = new Set<Pile>();
+        for (const b of gone) {
+            const key = cellKey(Math.floor(b.x / 4), Math.floor(b.z / 4)), list = this.blocks.get(key);
+            if (list) this.blocks.set(key, list.filter(o => o !== b));
+            if (!b.pile) continue;
+            // (all its points in one place, under the snow)
+            const p = b.pile.positions;
+            for (let k = b.from; k < b.to; k++) { p[k * 3] = b.x; p[k * 3 + 1] = p[b.from * 3 + 1]; p[k * 3 + 2] = b.z; }
+            piles.add(b.pile);
+        }
+        for (const pile of piles) {
+            pile.mesh.setPositions(pile.positions);
+            pile.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
+        }
+    }
+
     // Seen from far away the mountain is drawn with fewer points: the
-    // debris is held a little higher there, so it isn't inside it
-    lift(distance: number) {
-        const y = Math.max(0, Math.min(1.5, (distance - 350) / 700));
-        if (Math.abs(this.root.getLocalPosition().y - y) > 0.02 || (y === 0 && this.root.getLocalPosition().y > 0)) this.root.setLocalPosition(0, y, 0);
+    // debris there is held a little higher, so it isn't inside it. (Each
+    // tile by its own distance: near you it lies exactly where you stand)
+    lift(camera: pc.Vec3) {
+        const raise = (e: pc.Entity, x: number, z: number) => {
+            const y = Math.max(0, Math.min(1.5, (Math.hypot(camera.x - x, camera.z - z) - 400) / 700));
+            const was = e.getLocalPosition().y;
+            if (Math.abs(was - y) > 0.02 || (y === 0 && was > 0)) e.setLocalPosition(0, y, 0);
+        };
+        for (const t of this.tiles.values()) if (t.entity) raise(t.entity, this.minX + (t.i0 + N / 2) * S, this.minZ + (t.j0 + N / 2) * S);
+        const c = this.crownBox;
+        if (this.crownEntity) raise(this.crownEntity, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2);
     }
 
     destroy() {
@@ -535,7 +607,7 @@ function addChunk(out: Chunky, x: number, y: number, z: number, size: number, tu
         const a = first + r * SIDES + k, b = first + r * SIDES + (k + 1) % SIDES;
         out.indices.push(a, a + SIDES, b, b, a + SIDES, b + SIDES);
     }
-    return { x, z, rx: sx * 0.85, rz: sz * 0.85, c, s, top: sy * 0.85 };
+    return { x, z, rx: sx * 0.85, rz: sz * 0.85, c, s, top: sy * 0.85, from: first, to: out.positions.length / 3, pile: null };
 }
 
 // Smooth noise 0..1

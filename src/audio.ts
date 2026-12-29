@@ -256,6 +256,13 @@ export function burst(b: Burst) {
 }
 
 // A deep "thud" (a tone that drops in pitch quickly), felt more than heard
+// Hard snow breaking (a chunk of avalanche debris on your skis)
+export function crunch(strength: number) {
+    thump(0.3 * strength, 85, 0.14);
+    burst({ volume: 0.3 * strength, seconds: 0.16, frequency: 1900, sweepTo: 700 });
+    for (let i = 0; i < 5; i++) burst({ volume: 0.09 * strength, seconds: 0.03, frequency: random(1500, 3200), type: 'bandpass', q: 3, delay: random(0.01, 0.16) });
+}
+
 export function thump(volume: number, pitch: number, seconds = 0.25, delay = 0, panning = 0) {
     if (!context || volume <= 0.001) return;
     const ctx = context;

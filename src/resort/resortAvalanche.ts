@@ -1,15 +1,15 @@
 import * as pc from 'playcanvas';
 import { app, cameraEntity } from '../engine';
-import { player, placePlayer } from '../player';
+import { player, placePlayer, CRASH_DURATION } from '../player';
 import { stowSkis } from '../skier';
 import { showTrick, showHint, setFade } from '../hud';
 import { offPisteAmount, pisteAt } from '../world/ground';
 import { career, earn, formatChf, spend } from '../career';
 import { avalancheDanger, hasKit, RESCUE_PRICE } from '../avalanche';
-import { playWhumpf, setAvalancheSound } from '../audio';
+import { crunch, playWhumpf, setAvalancheSound } from '../audio';
 import { snapCamera } from '../camera';
 import { createDebrisMaterial } from './terrainMaterial.ts';
-import { AvalancheDebris, noise, type CrownPoint } from './avalancheDebris.ts';
+import { AvalancheDebris, noise, type Block, type CrownPoint } from './avalancheDebris.ts';
 import type { RockTextures } from './rockTexture.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
@@ -47,6 +47,8 @@ const RESCUE_KIT = 6;               // seconds buried, with a transceiver
 const RESCUE_SEARCH = 10;           // ...without
 const CLOSE_CALL = 35;              // metres: it passed you this close, you got away
 const FORGET_FAR = 3000;            // metres away: its debris is cleared away
+const BIG_BLOCK = 0.34;              // metres: a chunk this high stops you, a smaller one bursts
+const KNOCK_DOWN = 5;               // m/s: run into one faster than this and you fall
 const FORGET_AFTER = 900;           // seconds...
 const FORGET_NEAR = 600;            // ...unless you're still this close to it
 
@@ -82,7 +84,7 @@ interface Slide {
     spacing: number;                // metres from one stream to the next, at the crown
     debris: AvalancheDebris;
     broken: number;                 // the crown: how much of its sides is drawn (0..2)
-    done: boolean;                  // all has settled: the chunks lie on it, you can stand on it
+    done: boolean;                  // all has settled, the chunks lie on it
 }
 
 export class ResortAvalanche {
@@ -136,10 +138,11 @@ export class ResortAvalanche {
     // ---------- SETTING ONE OFF ----------
 
     // How steep the slope is here, in degrees, and which way is up
+    // (the mountain's own: the slide runs over it, not over its own debris)
     private slope(x: number, z: number) {
         const g = this.ground, e = 4;
-        const gx = (g.surfaceHeight(x + e, z) - g.surfaceHeight(x - e, z)) / (2 * e);
-        const gz = (g.surfaceHeight(x, z + e) - g.surfaceHeight(x, z - e)) / (2 * e);
+        const gx = (g.snowHeight(x + e, z) - g.snowHeight(x - e, z)) / (2 * e);
+        const gz = (g.snowHeight(x, z + e) - g.snowHeight(x, z - e)) / (2 * e);
         const steep = Math.hypot(gx, gz);
         return { angle: Math.atan(steep) * 180 / Math.PI, gx, gz, steep };
     }
@@ -227,6 +230,14 @@ export class ResortAvalanche {
             spacing: width / (count - 1), debris: new AvalancheDebris(this.ground, this.debrisMaterial), broken: 0, done: false
         };
         this.breakCrown();
+        // (from now on you stand on what it leaves, as it piles up)
+        const debris = this.slide.debris;
+        this.ground.extraHeight = (px, pz) => {
+            if (player.onFoot || Math.abs(px - player.x) > 4 || Math.abs(pz - player.z) > 4) return debris.thickness(px, pz);
+            const h = player.heading * Math.PI / 180;
+            return debris.underSkis(px, pz, Math.sin(h), Math.cos(h));
+        };
+        this.lastLip = debris.lip(player.x, player.z);
         this.cooldown = COOLDOWN;
         playWhumpf();
         showTrick(message, 4);
@@ -270,7 +281,7 @@ export class ResortAvalanche {
                 s.emit += dt * s.v * 0.6;
                 while (s.emit >= 1) {
                     s.emit--;
-                    this.puff(s.x + (Math.random() - 0.5) * 6, g.surfaceHeight(s.x, s.z) + 3, s.z + (Math.random() - 0.5) * 6,
+                    this.puff(s.x + (Math.random() - 0.5) * 6, g.snowHeight(s.x, s.z) + 3, s.z + (Math.random() - 0.5) * 6,
                         s.dx * s.v * 0.55 + (Math.random() - 0.5) * 4, 2 + Math.random() * 4, s.dz * s.v * 0.55 + (Math.random() - 0.5) * 4,
                         Math.min(1, s.v / 25));
                 }
@@ -405,16 +416,16 @@ export class ResortAvalanche {
             }
             if (!slide.done) {
                 slide.debris.update(dt);
+                slide.debris.addChunks(player);
                 // (the wall runs down the sides as the snow beside it goes)
-                if (slide.broken < 2 && slide.age > (slide.broken ? 6 : 3)) { slide.broken++; this.breakCrown(); }
-                if (!this.running() && slide.broken === 2 && slide.debris.settled) {
-                    slide.done = true;
-                    slide.debris.addChunks();
-                    // (only now: while it runs, the flowing snow follows
-                    // the slope underneath, not its own debris)
-                    this.ground.extraHeight = (x, z) => slide.debris.thickness(x, z);
+                if (slide.broken < 2 && slide.age > (slide.broken ? 6 : 3)) {
+                    slide.broken++;
+                    this.breakCrown();
+                    this.lastLip = slide.debris.lip(player.x, player.z);
                 }
+                if (!this.running() && slide.broken === 2 && slide.debris.settled) slide.done = true;
             }
+            if (!this.caught) this.meet(slide.debris);
             if (this.caught) this.carry(dt);
             // the sound: the nearest moving front
             let near = Infinity, pan = 0;
@@ -430,13 +441,96 @@ export class ResortAvalanche {
             const c = slide.crown[Math.floor(slide.crown.length / 2)];
             const away = Math.hypot(player.x - c.x, player.z - c.z);
             if (!this.caught && !this.running() && (away > FORGET_FAR || slide.age > FORGET_AFTER && away > FORGET_NEAR)) this.clear();
-            else slide.debris.lift(Math.hypot(cam.x - c.x, cam.z - c.z));
+            else slide.debris.lift(cam);
         }
         this.drawCloud(dt);
     }
 
+    // ---------- SKIING INTO WHAT IT LEFT ----------
+    // Debris is no powder: it sets hard as concrete in minutes. Over the
+    // pile you're shaken about and slowed down (player.rubble, see
+    // player.ts); small chunks burst on your skis; a big one stops you,
+    // and so does the wall of the crown: fast, you go over your tips
+    private lastX = 0;
+    private lastZ = 0;
+    private lastY = 0;
+    private lastLip = 0;
+
+    private meet(debris: AvalancheDebris) {
+        const x0 = this.lastX, z0 = this.lastZ, y0 = this.lastY, lip0 = this.lastLip;
+        this.lastX = player.x; this.lastZ = player.z; this.lastY = player.y;
+        this.lastLip = debris.lip(player.x, player.z);
+        const skiing = !player.riding && !player.onFoot && !player.climbing && !player.indoors && !player.gliding && !player.wingsuit;
+        const pile = skiing && !player.airborne ? debris.pileAt(player.x, player.z) : 0;
+        player.rubble = smoothstep(0.05, 0.45, pile);
+        if (!skiing || Math.hypot(player.x - x0, player.z - z0) > 4) return;      // (moved: the map, a restart)
+
+        // the wall, from below: its top is well above where your boots
+        // were a moment ago (the ground has lifted you onto it by now)
+        if (this.lastLip - lip0 > 0.35 && this.ground.surfaceHeight(player.x, player.z) - y0 > 0.3) {
+            player.x = x0; player.z = z0;
+            player.airborne = false;
+            player.verticalVelocity = 0;
+            this.lastX = x0; this.lastZ = z0; this.lastLip = lip0;
+            this.knock('INTO THE WALL OF THE AVALANCHE!', 0);
+            player.y = this.lastY = this.ground.surfaceHeight(player.x, player.z);
+            return;
+        }
+        const h = player.heading * Math.PI / 180, fx = Math.sin(h), fz = Math.cos(h);
+        // (the front of the skis gets there first)
+        const near = debris.touching(player.x + fx * 0.45, player.z + fz * 0.45, 0.55);
+        if (!near.length) return;
+        const small: Block[] = [];
+        for (const b of near) {
+            // (jumped over)
+            const foot = this.ground.snowHeight(b.x, b.z) + debris.pileAt(b.x, b.z);
+            if (player.y > foot + b.top) continue;
+            if (b.top < BIG_BLOCK) { if (player.speed > 1.5) small.push(b); continue; }
+            // round it, or against it
+            let nx = player.x - b.x, nz = player.z - b.z;
+            const d = Math.hypot(nx, nz) || 1, clear = Math.max(b.rx, b.rz) + 0.5;
+            nx /= d; nz /= d;
+            const into = -(fx * nx + fz * nz);
+            if (into <= 0.15 && d >= clear) continue;
+            if (d < clear) { player.x = b.x + nx * clear; player.z = b.z + nz * clear; }
+            if (into > 0.45) this.knock('HIT A BLOCK OF SNOW!', 1 - into);
+            // (a glancing knock: turned aside, along it)
+            else if (into > 0) {
+                player.speed *= 1 - 0.5 * into;
+                const side = Math.sign(fx * nz - fz * nx) || 1;
+                player.heading -= side * into * 40;
+            }
+            if (!player.airborne) player.y = this.ground.surfaceHeight(player.x, player.z);
+            this.lastX = player.x; this.lastZ = player.z;
+        }
+        if (!small.length) return;
+        debris.smash(small);
+        let weight = 0;
+        for (const b of small) {
+            weight += b.top;
+            player.smashed.push({ x: b.x, y: this.ground.surfaceHeight(b.x, b.z), z: b.z, size: b.top });
+        }
+        player.speed *= Math.max(0.6, 1 - weight * 0.35);
+        player.landingCompression = Math.max(player.landingCompression, Math.min(0.14, weight * 0.3));
+        crunch(Math.min(1, weight * 1.6));
+    }
+
+    // Stopped dead by something hard (`keep`: the share of your speed left)
+    private knock(message: string, keep: number) {
+        if (player.speed > KNOCK_DOWN && player.crashTimer <= 0) {
+            showTrick(message);
+            player.crashTimer = CRASH_DURATION;
+            player.fallCause = 'mogul';             // (over the tips)
+            player.airRotation = 0;
+            player.flipRotation = 0;
+            player.landedRotation = 0;
+            player.speed *= Math.max(0.25, keep);
+        } else player.speed *= Math.max(0, Math.min(0.7, keep));
+    }
+
     private clear() {
         if (!this.slide) return;
+        player.rubble = 0;
         this.ground.extraHeight = null;
         this.slide.debris.destroy();
         this.slide = null;
@@ -592,7 +686,7 @@ export class ResortAvalanche {
             const t = p.age / p.life;
             const half = p.size * (1 + p.growth * Math.sqrt(t)) / 2;
             // (not sunk into the slope: the bottom of a big puff would show a hard edge)
-            p.y = Math.max(p.y, this.ground.surfaceHeight(p.x, p.z) + half * 0.55);
+            p.y = Math.max(p.y, this.ground.snowHeight(p.x, p.z) + half * 0.55);
             const alpha = p.opacity * Math.min(1, t * 6) * Math.pow(1 - t, 1.6) * 255;
             const rx = right.x * half, ry = right.y * half, rz = right.z * half;
             const ux = up.x * half, uy = up.y * half, uz = up.z * half;
