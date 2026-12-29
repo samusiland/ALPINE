@@ -4,7 +4,8 @@ import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { player } from '../player';
 import { settings } from '../settings';
 import { applyMountainLight } from './terrainMaterial.ts';
-import { buildNetwork, type Way } from './villagePeople.ts';
+import { roomAt } from './keepOut.ts';
+import { buildNetwork, type OpenWay, type Way } from './villagePeople.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -256,7 +257,7 @@ export class Vehicle {
 export class VillageTraffic {
     private readonly ground: ResortGround;
     private readonly middle: Point;
-    readonly ways: Way[];
+    readonly ways: OpenWay[];
     private readonly ends: Map<string, { way: number; atStart: boolean }[]>;
     private readonly keyOf: (p: Point) => string;
     private readonly cumulative: number[] = [];
@@ -268,7 +269,7 @@ export class VillageTraffic {
     constructor(ground: ResortGround, macro: MacroMaps, streets: Street[], middle: Point) {
         this.ground = ground;
         this.middle = middle;
-        const network = buildNetwork(streets, middle, ROAD_KINDS, 3.5);
+        const network = buildNetwork(streets, middle, ROAD_KINDS, 3.5, 1.1);
         this.ways = network.ways;
         this.ends = network.ends;
         this.keyOf = network.keyOf;
@@ -345,7 +346,7 @@ export class VillageTraffic {
             v.forward = Math.random() < 0.5;
             v.distance = Math.random() * this.ways[v.way].length;
             this.locate(v, 0);
-            if (!this.vehicles.some(o => Math.hypot(o.x - v.x, o.z - v.z) < 15)) break;
+            if (roomAt(this.ways[v.way], v.distance, 0).open && !this.vehicles.some(o => Math.hypot(o.x - v.x, o.z - v.z) < 15)) break;
         }
         v.speed = v.cruise * 0.5;
     }
@@ -472,6 +473,9 @@ export class VillageTraffic {
             return;
         }
         const way = this.ways[v.way];
+        // (a building across the street: back the other way)
+        const on = v.distance + (v.forward ? 3 : -3);
+        if (on > 0 && on < way.length && !roomAt(way, on, 0).open && roomAt(way, v.distance, 0).open) v.forward = !v.forward;
         if (v.distance < 0 || v.distance > way.length) {
             const end = v.distance < 0 ? way.points[0] : way.points[way.points.length - 1];
             const options = (this.ends.get(this.keyOf(end)) ?? []).filter(o => o.way !== v.way);
@@ -528,7 +532,7 @@ export class VillageTraffic {
 
     // Where it is on its road (or route), keeping to the right
     private locate(v: Vehicle, dt: number) {
-        const way = v.route ?? this.ways[v.way];
+        const wandering = v.route ? null : this.ways[v.way], way = v.route ?? this.ways[v.way];
         let i = 1;
         while (i < way.along.length - 1 && way.along[i] < v.distance) i++;
         const [ax, az] = way.points[i - 1], [bx, bz] = way.points[i];
@@ -536,7 +540,8 @@ export class VillageTraffic {
         const t = Math.max(0, Math.min(1, (v.distance - way.along[i - 1]) / segment));
         const dir = v.forward ? 1 : -1;
         const dx = (bx - ax) / segment * dir, dz = (bz - az) / segment * dir;
-        const lane = way.width >= 5 ? 1.1 : 0.35;
+        const keep = way.width >= 5 ? 1.1 : 0.35;
+        const lane = wandering ? dir * roomAt(wandering, v.distance, keep * dir).side : keep;
         const x = ax + (bx - ax) * t - dz * lane;
         const z = az + (bz - az) * t + dx * lane;
         // turn smoothly onto the new direction (a car can't spin on the spot)

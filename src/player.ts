@@ -190,6 +190,8 @@ export const player = {
     inHeli: false,            // flying in the helicopter (riding and inTaxi are true too)
     onCarpet: false,          // standing on the lift's moving carpet
     queued: false,            // in the queue for a chairlift, or going through its gate (the lift moves you)
+    hall: 0,                  // riding, inside a lift station's hall (0..1): the camera stays in it...
+    hallAside: 0,             // ...this far to your side (metres; + is away from the lift)
     chairWait: 0,             // seconds until the chair arrives (waiting at the loading line)
     towed: -1,                // which T-bar is pulling the skier up (-1 = none)
 

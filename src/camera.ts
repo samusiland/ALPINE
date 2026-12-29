@@ -382,10 +382,13 @@ export function updateCamera(dt: number, menuOpen: boolean) {
     const outsideX = Math.cos(travel) * -liftUpSide;
     const outsideZ = -Math.sin(travel) * -liftUpSide;
 
+    // (in a station's hall: between its walls, behind you)
+    const hall = player.riding ? player.hall : 0;
+    const aside = 4.5 + (player.hallAside - 4.5) * hall, behind = 4 + 0.6 * hall;
     ridePosition.set(
-        feet.x + outsideX * 4.5 - travelX * 4,
-        feet.y + 2.4,
-        feet.z + outsideZ * 4.5 - travelZ * 4
+        feet.x + outsideX * aside - travelX * behind,
+        feet.y + 2.4 - 0.3 * hall,
+        feet.z + outsideZ * aside - travelZ * behind
     );
     rideTarget.set(feet.x + travelX * 5, feet.y + 0.9, feet.z + travelZ * 5);
     // (looking around on the chair: the camera swings round you)

@@ -32,6 +32,8 @@ import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { liftMaterial, ropeMaterial, makeMaterial, vertexColorMaterial } from '../materials';
 import { createNetTexture, createBeltTexture } from '../liftTextures';
 import { addObstacle } from '../world/obstacles';
+import { addSolid } from './houseWalls.ts';
+import { planStations, type Moves, type StationDoor } from './liftStations.ts';
 import { slopeAlong } from '../world/ground';
 import { player } from '../player';
 import { stowSkis } from '../skier';
@@ -82,9 +84,9 @@ const GONDOLA_SPACING = 60;         // metres of rope between cabins
 const TRAM_ROPE_HEIGHT = 6.4;
 const TRAM_STOP = 10;               // where a cable car cabin stops in the station
 const TRAM_SPEED = 8;               // average speed of a cable car trip (m/s)
-const TRAM_DWELL = 12;
-const DOOR_HALF = 1.6;               // half the width of a station's doorway
-const DOOR_HEIGHT = 2.7;              // seconds a cabin waits in the station
+const TRAM_DWELL = 12;              // seconds a cabin waits in the station
+const DOOR_HALF = 1.6;              // half the width of a station's doorway
+const DOOR_HEIGHT = 2.7;
 
 // The access area at a chairlift's bottom station (as on the classic
 // mountain): a funnel of orange safety netting, access gates, and a
@@ -279,8 +281,13 @@ export class LiftLine {
     readonly towing = new Set<number>();
     // the middle of the line (to know when it is near the camera)
     readonly midX: number; readonly midZ: number;
+    // a gondola's or cable car's doors: bottom and top (liftStations.ts)
+    doors: [StationDoor, StationDoor] | null = null;
 
-    constructor(lift: Lift, kind: Kind, ground: ResortGround) {
+    // `pulls`: how far its bottom and top wheels stand up (down) the line
+    // from where the map has them, next to another lift's station;
+    // `asides`: ...and to its right
+    constructor(lift: Lift, kind: Kind, ground: ResortGround, { pulls, asides }: Moves = { pulls: [0, 0], asides: [0, 0] }) {
         this.kind = kind;
         let points = lift.points;
         let towers = lift.towers;
@@ -290,7 +297,10 @@ export class LiftLine {
             points = [...points].reverse();
             towers = [...towers].reverse();
         }
-        const [bx, bz] = points[0], [tx, tz] = points[points.length - 1];
+        let [bx, bz] = points[0], [tx, tz] = points[points.length - 1];
+        const mapped = Math.hypot(tx - bx, tz - bz), ux = (tx - bx) / mapped, uz = (tz - bz) / mapped;
+        bx += ux * pulls[0] - uz * asides[0]; bz += uz * pulls[0] + ux * asides[0];
+        tx -= ux * pulls[1] + uz * asides[1]; tz -= uz * pulls[1] - ux * asides[1];
         this.bx = bx; this.bz = bz;
         this.length = Math.hypot(tx - bx, tz - bz);
         this.dirX = (tx - bx) / this.length;
@@ -586,8 +596,10 @@ function buildTerminal(b: MeshBuilder, line: LiftLine, top: boolean, ground: Res
     const ropeY = line.ropeY(a);
     const floorY = ropeY - line.spec.stationHeight;
     const width = line.gauge + (tram ? 11 : 7);
-    const back = tram ? 9 : 6;                          // behind the wheel
-    const front = line.loadAt + (tram ? 9 : 7);         // towards the other station
+    const { back, front } = stationSize(line);          // behind the wheel, and towards the other station
+    const door = line.doors![top ? 1 : 0];
+    const doorAt = (door.along - a) * inward;           // (from the wheel, like `along` below)
+    const { side: doorSide, entry } = door;
     const length = back + front;
     const roofY = ropeY + (tram ? 5 : 3);
     const height = roofY - floorY;
@@ -602,26 +614,53 @@ function buildTerminal(b: MeshBuilder, line: LiftLine, top: boolean, ground: Res
         ground.surfaceHeight(line.at(a - inward * back, -width / 2).x, line.at(a - inward * back, -width / 2).z),
         ground.surfaceHeight(line.at(a + inward * front, width / 2).x, line.at(a + inward * front, width / 2).z),
         floorY) - 1;
-    placed(b, mid.x, (floorY + lowest) / 2, mid.z, line.heading, () =>
-        b.addRoundedBox([0, 0, 0], [width, floorY - lowest, length], 0.02, CONCRETE));
+    if (!door.below) {
+        placed(b, mid.x, (floorY + lowest) / 2, mid.z, line.heading, () =>
+            b.addRoundedBox([0, 0, 0], [width, floorY - lowest, length], 0.02, CONCRETE));
+    } else {
+        // the way in is through the plinth: a lobby in it, the stairs
+        // round the corner behind the wall
+        const base = Math.min(lowest, entry - 1), deep = 2.2, from = doorAt - 4.8, to = doorAt + DOOR_HALF, ceiling = entry + DOOR_HEIGHT;
+        const block = (a0: number, a1: number, s0: number, s1: number, y0: number, y1: number, color = CONCRETE) =>
+            box((a0 + a1) / 2, doorSide * (s0 + s1) / 2, (y0 + y1) / 2, [Math.abs(s1 - s0), y1 - y0, a1 - a0], color);
+        const w = width / 2, inner = w - deep;
+        block(-back, front, -w, inner, base, floorY);
+        block(-back, from, inner, w, base, floorY);
+        block(to, front, inner, w, base, floorY);
+        block(from, to, inner, w, base, entry);
+        block(from, to, inner, w, ceiling, floorY);
+        block(from, doorAt - DOOR_HALF, w - 0.35, w, entry, ceiling);
+        // (a light over the lobby)
+        block(doorAt - 0.8, doorAt + 0.8, w - 1.3, w - 1.1, ceiling - 0.06, ceiling, [255, 244, 214]);
+    }
     // the bullwheel
     const centre = line.at(a, 0);
     b.addCylinder(centre.x, ropeY - 0.2, centre.z, half + 0.15, 0.4, 32, DARK);
     b.addCylinder(centre.x, ropeY - 0.25, centre.z, half - 0.3, 0.5, 32, STEEL);
     b.addBeam([centre.x, floorY, centre.z], [centre.x, ropeY - 0.25, centre.z], 0.5, STEEL, 10);
     // walls: concrete below, a band of windows, wood above; open at the front
-    // (the right-hand wall has a doorway in it: the way in at the bottom,
-    // the way out at the top)
+    // (one of the side walls has a doorway in it: the way in at the
+    // bottom, the way out at the top)
     const wall = (from: number, to: number, side: number) => {
         const middle = (from + to) / 2, long = to - from;
         box(middle, side * width / 2, floorY + 1.0, [0.35, 2.0, long], CONCRETE);
         box(middle, side * width / 2, floorY + 2.75, [0.3, 1.5, long], GLASS);
         box(middle, side * width / 2, (floorY + 3.5 + roofY) / 2, [0.35, roofY - floorY - 3.5, long], tram ? CONCRETE : WOOD);
     };
-    wall(-back, front, -1);
-    wall(-back, line.loadAt - DOOR_HALF, 1);
-    wall(line.loadAt + DOOR_HALF, front, 1);
-    box(line.loadAt, width / 2, (floorY + DOOR_HEIGHT + roofY) / 2, [0.35, roofY - floorY - DOOR_HEIGHT, DOOR_HALF * 2], tram ? CONCRETE : WOOD);
+    wall(-back, front, -doorSide);
+    if (door.below) wall(-back, front, doorSide);
+    else {
+        wall(-back, doorAt - DOOR_HALF, doorSide);
+        wall(doorAt + DOOR_HALF, front, doorSide);
+        const doorTop = entry + DOOR_HEIGHT;
+        box(doorAt, doorSide * width / 2, (doorTop + roofY) / 2, [0.35, roofY - doorTop, DOOR_HALF * 2], tram ? CONCRETE : WOOD);
+    }
+    // (where the snow lies higher than the floor: the way in is at the
+    // snow's height, onto a landing inside)
+    if (entry > floorY + 0.03) {
+        box(doorAt, doorSide * width / 2, (floorY + entry) / 2, [0.35, entry - floorY, DOOR_HALF * 2], CONCRETE);
+        box(doorAt - 1.5, doorSide * (width / 2 - 0.75), (floorY + entry) / 2, [1.5, entry - floorY, 6.2], CONCRETE);
+    }
     box(-back, 0, floorY + height / 2, [width, height, 0.35], tram ? CONCRETE : WOOD);
     // over the opening at the front, and the roof
     box(front, 0, (ropeY + 1.2 + roofY) / 2, [width, roofY - ropeY - 1.2, 0.35], tram ? CONCRETE : WOOD);
@@ -630,18 +669,13 @@ function buildTerminal(b: MeshBuilder, line: LiftLine, top: boolean, ground: Res
         // (snow on the flat roof, blown off the edges)
         b.addRoundedBox([0, 0.38, 0], [width + 0.4, 0.38, length + 0.4], 0.45, ROOF_SNOW);
     });
-    // the doorway's dark steel frame, and a ramp up to the floor
-    for (const end of [-1, 1]) box(line.loadAt + end * DOOR_HALF, width / 2 + 0.05, floorY + DOOR_HEIGHT / 2, [0.45, DOOR_HEIGHT, 0.14], DARK);
-    const doorstep = line.at(a + inward * line.loadAt, width / 2 + 1.6);
-    const snow = ground.surfaceHeight(doorstep.x, doorstep.z);
-    if (snow < floorY) {
-        placed(b, doorstep.x, (snow + floorY) / 2 - 0.1, doorstep.z, line.heading, () =>
-            b.addRoundedBox([0, 0, 0], [3, floorY - snow + 0.2, DOOR_HALF * 2], 0.02, CONCRETE));
-    }
+    // the doorway's dark steel frame, and the steps up to it
+    for (const end of [-1, 1]) box(doorAt + end * DOOR_HALF, doorSide * (width / 2 + 0.05), entry + DOOR_HEIGHT / 2, [0.45, DOOR_HEIGHT, 0.14], DARK);
+    if (door.steps > 0) buildSteps(b, line, door, ground);
     // the walls block skiers (in a line of circles), except in the doorway
     for (let along = -back; along <= front; along += 1.5) {
         for (const side of [-1, 1]) {
-            if (side > 0 && Math.abs(along - line.loadAt) < DOOR_HALF + 0.7) continue;
+            if (side === doorSide && Math.abs(along - doorAt) < DOOR_HALF + 0.7) continue;
             const p = line.at(a + inward * along, side * width / 2);
             addObstacle(p.x, p.z, 0.8, 'THE LIFT STATION');
         }
@@ -649,6 +683,36 @@ function buildTerminal(b: MeshBuilder, line: LiftLine, top: boolean, ground: Res
     for (let side = -width / 2; side <= width / 2; side += 1.5) {
         const p = line.at(a - inward * back, side);
         addObstacle(p.x, p.z, 0.8, 'THE LIFT STATION');
+    }
+}
+
+// How far a gondola or cable car station reaches behind its wheel, in
+// front of it, and how wide it is
+function stationSize(line: LiftLine): { back: number; front: number; width: number } {
+    const tram = line.kind === 'tram';
+    return { back: tram ? 9 : 6, front: line.loadAt + (tram ? 9 : 7), width: line.gauge + (tram ? 11 : 7) };
+}
+
+// Concrete steps from the snow up to a station's door, a handrail each side
+const STEP_RISE = 0.17;
+function buildSteps(b: MeshBuilder, line: LiftLine, door: StationDoor, ground: ResortGround) {
+    const drop = door.entry - door.snow, count = Math.max(1, Math.round(drop / STEP_RISE)), deep = door.steps / count;
+    const point = (along: number, out: number) => line.at(door.along + along, door.side * (door.wall + out));
+    for (let i = 0; i < count; i++) {
+        const top = door.entry - drop * i / count, out = (i + 0.5) * deep, p = point(0, out);
+        const low = Math.min(...[-1.7, 0, 1.7].map(k => { const q = point(k, out); return ground.surfaceHeight(q.x, q.z); }), top) - 0.6;
+        placed(b, p.x, (top + low) / 2, p.z, line.heading, () => b.addRoundedBox([0, 0, 0], [deep + 0.02, top - low, 3.3], 0.01, CONCRETE));
+    }
+    for (const end of [-1.6, 1.6]) {
+        const rail = (out: number, up: number): Vec3Tuple => { const p = point(end, out); return [p.x, door.entry - drop * out / door.steps + up, p.z]; };
+        const posts = Math.max(1, Math.round(door.steps / 1.6));
+        for (let i = 0; i <= posts; i++) {
+            const out = 0.3 + (door.steps - 0.4) * i / posts;
+            b.addBeam(rail(out, -0.1), rail(out, 0.95), 0.025, STEEL, 6);
+            const p = point(end + Math.sign(end) * 0.15, out);
+            addObstacle(p.x, p.z, 0.3, 'THE LIFT STATION');
+        }
+        for (const up of [0.5, 0.95]) b.addBeam(rail(0.3, up), rail(door.steps - 0.1, up), 0.03, STEEL, 6);
     }
 }
 
@@ -1197,6 +1261,7 @@ export class ResortLifts {
             return b;
         };
 
+        const mapped: { lift: Lift; kind: Kind }[] = [];
         for (const lift of ground.resort.lifts) {
             const kind: Kind | null =
                 lift.type === 'chair_lift' ? 'chair' :
@@ -1211,7 +1276,15 @@ export class ResortLifts {
             const line = new LiftLine(lift, kind, ground);
             if (line.length < 60) continue;
             this.lines.push(line);
+            mapped.push({ lift, kind });
         }
+        // (two lifts that end at the same spot on the map: their stations
+        // stand side by side. Each station's door goes where the snow is
+        // nearest to its floor)
+        planStations(this.lines, stationSize, ground, (i, moves) => {
+            const { lift, kind } = mapped[i];
+            return this.lines[i] = new LiftLine(lift, kind, ground, moves);
+        });
         // (all the lines are known before any is built: a station shared
         // by two lifts must not put its columns in the other's way in)
         stationIsClear = (x, z, own) => !this.lines.some(other => other !== own && inLoadingArea(other, x, z));
@@ -1227,6 +1300,12 @@ export class ResortLifts {
             }
             const bottom = cellAt(line.bx, line.bz);
             const topPoint = line.at(line.length, 0);
+            if (line.spec.enclosed) {
+                const { back, front, width } = stationSize(line), w = width / 2;
+                for (const [from, to] of [[-back, front], [line.length - front, line.length + back]]) {
+                    addSolid([[from, -w], [from, w], [to, w], [to, -w]].map(([along, side]) => { const p = line.at(along, side); return [p.x, p.z]; }));
+                }
+            }
             buildStation(bottom, line, false, ground);
             buildStation(cellAt(topPoint.x, topPoint.z), line, true, ground);
             if (kind === 'chair') this.buildAccess(line, bottom, netBuilder, beltBuilder);
@@ -1370,19 +1449,37 @@ export class ResortLifts {
         }
     }
 
-    // How wide a gondola or cable car station building is
     // Where you step out of a cable car or gondola's top station (as getOff
-    // puts you), and the line's direction there; null if there's no such lift
-    topExit(name: RegExp): { x: number; z: number; dirX: number; dirZ: number; rightX: number; rightZ: number; wall: number } | null {
+    // puts you), the line's direction there, and how far along the wall
+    // (up the line) there's room for another door; null if there's no such lift
+    topExit(name: RegExp): { x: number; z: number; dirX: number; dirZ: number; rightX: number; rightZ: number; wall: number; beside: number } | null {
         const line = this.lines.find(l => l.spec.enclosed && name.test(l.name));
         if (!line) return null;
-        const wall = this.stationWidth(line) / 2;
-        const p = line.at(line.length - line.loadAt, wall + 3);
-        return { x: p.x, z: p.z, dirX: line.dirX, dirZ: line.dirZ, rightX: line.rightX, rightZ: line.rightZ, wall };
+        const { along, side, wall } = line.doors![1];
+        const p = line.at(along, side * (wall + 3));
+        // (another door in that wall: 6 m further down the line, if the hall is long enough)
+        const beside = line.length - along + 6 < stationSize(line).front - 2 ? -6 : 6;
+        return { x: p.x, z: p.z, dirX: line.dirX, dirZ: line.dirZ, rightX: side * line.rightX, rightZ: side * line.rightZ, wall, beside };
     }
 
+    // How wide a gondola or cable car station building is
     private stationWidth(line: LiftLine): number {
-        return line.gauge + (line.kind === 'tram' ? 11 : 7);
+        return stationSize(line).width;
+    }
+
+    // A spot `out` metres in front of a station's door (from the foot of its steps)
+    private atDoor(line: LiftLine, top: boolean, out: number): { x: number; z: number } {
+        const { along, side, wall, steps } = line.doors![top ? 1 : 0];
+        return line.at(along, side * (wall + steps + out));
+    }
+
+    // How high the way through a station's door is at a spot: the landing
+    // inside, then down the steps (null: past them, on the snow)
+    doorHeight(line: LiftLine, top: boolean, x: number, z: number): number | null {
+        const door = line.doors![top ? 1 : 0], here = this.toStation(line, x, z);
+        const out = here.out * door.side - door.wall;
+        if (out > door.steps || out < -4 || Math.abs(here.along - door.along) > 5) return null;
+        return door.entry - (door.steps > 0 ? Math.max(0, out) / door.steps * (door.entry - door.snow) : 0);
     }
 
     // Is this spot part of a lift station or its loading area? The map
@@ -1394,23 +1491,25 @@ export class ResortLifts {
             const along = dx * line.dirX + dz * line.dirZ;
             const out = dx * line.rightX + dz * line.rightZ;
             const deep = line.spec.stationLength + 16;          // up into the line
+            const doors = line.doors;
             const wide = line.spec.enclosed ? this.stationWidth(line) / 2 + 8 : 16;
             // the bottom: station, plus the carpet, gates and net funnel
             // out on the up-rope side of a chairlift
             // (the entrances: a chairlift's funnel, a gondola's queue lane
             // out from its door, a drag lift's corridor up to the track)
-            const farOut = line.kind === 'chair' ? 36 : line.spec.enclosed ? this.stationWidth(line) / 2 + 26 : wide;
+            const farOut = line.kind === 'chair' ? 36 : doors ? doors[0].wall + doors[0].steps + 26 : wide;
             const behind = line.spec.enclosed || line.kind === 'chair' ? -14 : -26;
-            if (along > behind && along < deep && out > -wide && out < farOut) return true;
+            const doorOut = doors ? out * doors[0].side : out;
+            if (along > behind && along < deep && doorOut > -wide && doorOut < farOut) return true;
             // the top: station and the space to ski away
-            if (along > line.length - deep && along < line.length + 14 && Math.abs(out) < wide) return true;
+            if (along > line.length - deep && along < line.length + 14 && out * (doors?.[1].side ?? 1) > -wide && out * (doors?.[1].side ?? 1) < wide + (doors?.[1].steps ?? 0)) return true;
         }
         return false;
     }
 
     // Where to press E: at a station building's door, or the loading spot
     private boardingSpot(line: LiftLine): { x: number; z: number } {
-        if (line.spec.enclosed) return line.at(line.loadAt, this.stationWidth(line) / 2 + 2);
+        if (line.spec.enclosed) return this.atDoor(line, false, 2);
         return this.loadingSpot(line);
     }
 
@@ -1523,16 +1622,16 @@ export class ResortLifts {
     private buildEntrance(line: LiftLine, solid: MeshBuilder, net: MeshBuilder) {
         const funnel = 40 * Math.PI / 180;
         if (line.spec.enclosed) {
-            const door = line.loadAt, wall = this.stationWidth(line) / 2;
-            const lane = 1.6, inner = wall + 0.3, outer = wall + 12;
+            const { along: door, wall, side: way, steps } = line.doors![0];
+            const lane = 1.6, inner = way * (wall + steps + 0.3), outer = way * (wall + steps + 12);
             for (const side of [-1, 1]) {
                 this.addNet(line, net, solid, door + side * lane, inner, door + side * lane, outer);
                 this.addNet(line, net, solid, door + side * lane, outer,
-                    door + side * (lane + Math.sin(funnel) * 10), outer + Math.cos(funnel) * 10);
+                    door + side * (lane + Math.sin(funnel) * 10), outer + way * Math.cos(funnel) * 10);
             }
-            const gates = wall + 3.5;
+            const gates = way * (wall + steps + 2.1);
             for (const along of [door - lane + 0.2, door, door + lane - 0.2]) this.addGatePost(solid, line, along, gates);
-            this.addLiftSign(solid, line, door - lane - 0.3, door + lane + 0.3, gates + 0.9, 1);
+            this.addLiftSign(solid, line, door - lane - 0.3, door + lane + 0.3, gates + way * 0.3, way);
         } else {
             const track = line.gauge / 2, load = line.loadAt;
             const inner = track - 1.1, outer = track + 1.2, back = -6;
@@ -1584,15 +1683,15 @@ export class ResortLifts {
         return { entity, hinge, open: 0, hold: 0, shutYaw, openYaw };
     }
 
-    // A blue lift sign on two posts over the way in. `facing` 1: it faces
-    // out from the line (a lane coming from the side); 0: it faces down
+    // A blue lift sign on two posts over the way in. `facing` 1 (-1): it
+    // faces out from the line on its right (left: a lane coming from the side); 0: it faces down
     // the line (a corridor coming from below), its posts at outA and outB
     private addLiftSign(solid: MeshBuilder, line: LiftLine, alongA: number, alongB: number, out: number, facing: number, outA = out, outB = out) {
         const wp = (along: number, o: number, height: number) => this.worldPoint(line, along, o, height);
         const a = wp(alongA, outA, 2.45), b = wp(alongB, outB, 2.45);
         solid.addBeam(wp(alongA, outA, -0.2), wp(alongA, outA, 3.0), 0.05, POST, 8);
         solid.addBeam(wp(alongB, outB, -0.2), wp(alongB, outB, 3.0), 0.05, POST, 8);
-        const nx = facing ? line.rightX : -line.dirX, nz = facing ? line.rightZ : -line.dirZ;
+        const nx = facing ? facing * line.rightX : -line.dirX, nz = facing ? facing * line.rightZ : -line.dirZ;
         solid.addSurface(1, 1, (row, column) => {
             const p = column ? b : a;
             return [p[0] + nx * 0.06, p[1] + (row ? 0.38 : -0.38), p[2] + nz * 0.06];
@@ -1940,8 +2039,8 @@ export class ResortLifts {
         }
         if (line.spec.enclosed) {
             // out from the station's door
-            const p = line.at(line.loadAt, this.stationWidth(line) / 2 + 3);
-            return { x: p.x, z: p.z, backX: line.rightX, backZ: line.rightZ, abreast: 2, open };
+            const p = this.atDoor(line, false, 3.2), { side } = line.doors![0];
+            return { x: p.x, z: p.z, backX: side * line.rightX, backZ: side * line.rightZ, abreast: 2, open };
         }
         // a drag lift: back down the track from where the bar picks you up
         const p = line.at(line.loadAt - 3, line.gauge / 2);
@@ -1978,15 +2077,15 @@ export class ResortLifts {
 
     // Into the station building (or out of it): the doorway's middle, from
     // inside to outside; and a spot behind the wall beside it, out of sight
-    doorway(line: LiftLine, top: boolean): { behind: [number, number]; inside: [number, number]; outside: [number, number]; floor: number } {
-        const a = top ? line.length - line.loadAt : line.loadAt, wall = this.stationWidth(line) / 2;
-        const i = line.at(a, wall - 1.2), o = line.at(a, wall + 3.4), b = line.at(a + (top ? 3.6 : -3.6), wall - 1.2);
-        return { behind: [b.x, b.z], inside: [i.x, i.z], outside: [o.x, o.z], floor: line.ropeY(top ? line.length : 0) - line.spec.stationHeight };
+    doorway(line: LiftLine, top: boolean): { behind: [number, number]; inside: [number, number]; outside: [number, number] } {
+        const { along, side, wall } = line.doors![top ? 1 : 0];
+        const i = line.at(along, side * (wall - 0.9)), o = this.atDoor(line, top, 0.6), b = line.at(along + (top ? 3.6 : -3.6), side * (wall - 0.9));
+        return { behind: [b.x, b.z], inside: [i.x, i.z], outside: [o.x, o.z] };
     }
 
     // Where people ski off from at the top, clear of the station
     topClear(line: LiftLine): { x: number; z: number } {
-        if (line.spec.enclosed) return line.at(line.length - line.loadAt, this.stationWidth(line) / 2 + 5);
+        if (line.spec.enclosed) return this.atDoor(line, true, 5);
         if (line.kind === 'chair') return line.at(line.length - 1, line.gauge / 2 + 6.5);
         return line.at(line.length - 5, line.gauge / 2 + 3);
     }
@@ -1998,10 +2097,12 @@ export class ResortLifts {
             const dx = x - line.bx, dz = z - line.bz;
             const along = dx * line.dirX + dz * line.dirZ, out = dx * line.rightX + dz * line.rightZ;
             const half = line.gauge / 2, L = line.length;
-            if (along < -14 || along > L + 14 || Math.abs(out) > 16) continue;
+            if (along < -14 || along > L + 14 || Math.abs(out) > 28) continue;
             const end = Math.min(along, L - along);             // (negative: behind the wheel)
             if (line.spec.enclosed) {
-                if (end < 14 && Math.abs(out) < this.stationWidth(line) / 2 + 1) return true;
+                const { back, front, width } = stationSize(line), door = line.doors![along < L / 2 ? 0 : 1];
+                if (end > -back - 1 && end < front + 1 && Math.abs(out) < width / 2 + 1) return true;
+                if (Math.abs(along - door.along) < 2.6 && out * door.side > 0 && out * door.side < door.wall + door.steps) return true;
             } else if (line.kind === 'chair') {
                 if (end > -5 && end < STATION_LENGTH + 3 && Math.abs(out) < half + 3) return true;
             } else if (end > -2 && Math.abs(out) < half + 1.4) return true;
@@ -2305,9 +2406,13 @@ export class ResortLifts {
         for (const line of this.lines) {
             if (!line.spec.enclosed || player.crashTimer > 0) continue;
             const here = this.toStation(line, player.x, player.z);
-            const wall = this.stationWidth(line) / 2;
-            if (Math.abs(here.along - line.loadAt) < DOOR_HALF + 0.6 && here.out > wall - 1.5 && here.out < wall + 1.2) {
-                if (this.keepOutLine === line) return;
+            const { along, side, wall, steps } = line.doors![0], out = here.out * side - wall;
+            if (Math.abs(here.along - along) < DOOR_HALF + 0.3 && out > -1.5 && out < steps + 1.2) {
+                if (this.keepOutLine === line) {
+                    // (you've just left its queue: not up the steps)
+                    if (out < steps) { const p = line.at(here.along, side * (wall + steps)); player.x = p.x; player.z = p.z; player.speed = 0; }
+                    return;
+                }
                 if (this.passOk(line, pressed)) this.boardOrQueue(line);
                 return;
             }
@@ -2455,11 +2560,11 @@ export class ResortLifts {
         this.ride = line;
         setRideControls(line.kind === 'chair' ? (line.bubble ? 'bubble' : 'chair') : line.spec.seated ? 'cabin' : 'tow', line.name);
         this.waiting = true;
-        // (a cable car: wait at the door until a cabin is in; others: at the loading spot)
-        const spot = line.kind === 'tram' ? this.boardingSpot(line) : this.loadingSpot(line);
+        // (a cable car: wait between the two cabins' places until one is in; others: at the loading spot)
+        const spot = line.kind === 'tram' ? line.at(line.loadAt - 0.5, 0.9) : this.loadingSpot(line);
         player.x = spot.x;
         player.z = spot.z;
-        player.y = line.spec.enclosed && line.kind !== 'tram'
+        player.y = line.spec.enclosed
             ? line.ropeY(line.loadAt) - line.spec.stationHeight      // on the station floor
             : this.ground.surfaceHeight(spot.x, spot.z);
         player.heading = line.heading;
@@ -2471,7 +2576,11 @@ export class ResortLifts {
         if (line.spec.seated) player.riding = true;
         else player.towed = 1;
         // skis off and in the cabin's rack
-        if (line.spec.enclosed) stowSkis(true);
+        if (line.spec.enclosed) {
+            stowSkis(true);
+            this.inHall(line, line.loadAt, line.kind === 'tram' ? 0 : line.gauge / 2);
+            snapCamera();           // (in through the door, not through the wall)
+        }
 
         if (line.kind === 'tram') {
             // the cabin that leaves the bottom next
@@ -2525,6 +2634,18 @@ export class ResortLifts {
         this.riderChair.enabled = true;
     }
 
+    // The camera keeps inside a station's hall while you're in it. `along`:
+    // where you are, `side`: which side of the line
+    private inHall(line: LiftLine, along: number, side: number) {
+        if (!line.spec.enclosed) { player.hall = 0; return; }
+        const { front } = stationSize(line), end = Math.min(along, line.length - along);
+        // (it's a few metres behind you: out later at the bottom, in sooner at the top)
+        const out = along < line.length / 2 ? (end - front - 5.5) / 9 : (end - front - 1) / 11;
+        const t = Math.max(0, Math.min(1, out));
+        player.hall = 1 - t * t * (3 - 2 * t);
+        player.hallAside = -Math.sign(side) * 3.3;
+    }
+
     // Move your chair along, lower or lift the bar (by itself: down once
     // out of the station, up again before the top) and the bubble (S)
     private updateRiderChair(line: LiftLine, input: PlayerInput) {
@@ -2570,6 +2691,7 @@ export class ResortLifts {
         this.chairMatrix(this.point);
         const p = this.matrix.transformPoint(riderPosition(line), this.position);
         player.x = p.x; player.y = p.y; player.z = p.z;
+        this.inHall(line, s, 1);
         player.heading = this.point.heading;
         player.speed = line.speed;
 
@@ -2602,6 +2724,7 @@ export class ResortLifts {
         this.hintWhileRiding(input, pressed);
         this.tramMatrix(line, cabin);
         const p = this.matrix.transformPoint(TRAM_RIDER, this.position);
+        this.inHall(line, line.tramAt(cabin, line.travel), cabin === 0 ? 1 : -1);
         player.x = p.x; player.y = p.y; player.z = p.z;
         player.heading = line.heading;
         player.speed = 0;
@@ -2668,8 +2791,9 @@ export class ResortLifts {
 
         if (line.spec.enclosed) {
             // out of the top station's side door
-            const p = line.at(line.length - line.loadAt, this.stationWidth(line) / 2 + 3);
+            const p = this.atDoor(line, true, 3);
             player.x = p.x; player.z = p.z;
+            snapCamera();
         } else if (chair) {
             // step out to the side, away from the wheel and the other rope
             const p = line.at(line.length - CHAIR_UNLOAD - 2, line.gauge / 2 + 5);
@@ -2692,6 +2816,7 @@ export class ResortLifts {
 
     private stopRiding() {
         stowSkis(false);
+        player.hall = 0;
         this.riderChair.enabled = false;
         this.ride = null;
         this.mover = -1;

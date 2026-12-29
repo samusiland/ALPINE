@@ -1,4 +1,5 @@
 import { findTreeCollision } from '../world/obstacles';
+import { inBuilding } from './houseWalls.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { ResortLifts } from './resortLifts.ts';
 import { pointOnLine, type Line } from './resortSkiers.ts';
@@ -39,7 +40,9 @@ export function makeWay(raw: Point[], smooth = 3): Way {
         const reach = Math.min(smooth, i, points.length - 1 - i);
         let x = 0, z = 0;
         for (let k = i - reach; k <= i + reach; k++) { x += points[k][0]; z += points[k][1]; }
-        return [x / (2 * reach + 1), z / (2 * reach + 1)];
+        x /= 2 * reach + 1; z /= 2 * reach + 1;
+        // (but no corner cut through a building)
+        return inBuilding(x, z, 1.2) ? points[i] : [x, z];
     });
     const along = [0];
     for (let i = 1; i < round.length; i++) along.push(along[i - 1] + Math.hypot(round[i][0] - round[i - 1][0], round[i][1] - round[i - 1][1]));
@@ -93,7 +96,7 @@ export class LiftPaths {
         const at = (n: number): [number, number] => [this.x0 + n % SIDE * SQUARE, this.z0 + Math.floor(n / SIDE) * SQUARE];
         const h = (n: number) => { if (Number.isNaN(height[n])) height[n] = ground.baseHeight(...at(n)); return height[n]; };
         const blocked = (n: number) => {
-            if (shut[n] < 0) { const [px, pz] = at(n); shut[n] = lifts.inTheWay(px, pz) || findTreeCollision(px, pz, 1.6) ? 1 : 0; }
+            if (shut[n] < 0) { const [px, pz] = at(n); shut[n] = lifts.inTheWay(px, pz) || findTreeCollision(px, pz, 1.6) || inBuilding(px, pz, 1.6) ? 1 : 0; }
             return shut[n] === 1;
         };
         const start = mid * SIDE + mid;

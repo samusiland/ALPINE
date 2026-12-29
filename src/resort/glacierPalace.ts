@@ -238,10 +238,10 @@ export class GlacierPalace {
             .catch(() => { /* (then the game's own heights) */ });
         const exit = ground.resort.slug === 'zermatt' ? lifts.topExit(/MATTERHORN GLACIER PARADISE/) : null;
         if (exit) {
-            // a door in the station's side wall, a few metres back down the
-            // line from where you step out (the way down to the palace is
+            // a door in the station's side wall, a few metres
+            // along from where you step out (the way down to the palace is
             // from inside the station, as at the real one)
-            const x = exit.x - exit.dirX * 6 - exit.rightX * 2.9, z = exit.z - exit.dirZ * 6 - exit.rightZ * 2.9;
+            const x = exit.x + exit.dirX * exit.beside - exit.rightX * 2.9, z = exit.z + exit.dirZ * exit.beside - exit.rightZ * 2.9;
             this.portal = { x, z, outX: exit.rightX, outZ: exit.rightZ };
             this.buildPortal();
         }

@@ -81,6 +81,27 @@ function nearestWall(outline: Point[], x: number, z: number, blocked?: (x: numbe
     return { x: bx, z: bz, nx, nz, outside: inside ? -best : best };
 }
 
+// ---------- EVERYBODY ELSE ----------
+// (people, taxis: they're on ways that are kept out of buildings from the
+// start, see keepOut.ts)
+
+// Buildings that aren't houses (the lifts' stations): you may go in, by
+// their doors, but nobody's way leads through them
+const solids: { outline: Point[]; x0: number; z0: number; x1: number; z1: number }[] = [];
+export function addSolid(outline: Point[]) {
+    const xs = outline.map(p => p[0]), zs = outline.map(p => p[1]);
+    solids.push({ outline, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) });
+}
+
+// Is a spot in a building, or nearer than `room` metres to one? (room: up to 1.6)
+export function inBuilding(x: number, z: number, room: number): boolean {
+    for (const f of housesAt(x, z)) if (inBox(f, x, z) && nearestWall(f.house.outline, x, z)!.outside < room) return true;
+    for (const s of solids) {
+        if (x > s.x0 - room && x < s.x1 + room && z > s.z0 - room && z < s.z1 + room && nearestWall(s.outline, x, z)!.outside < room) return true;
+    }
+    return false;
+}
+
 const housesAt = (x: number, z: number) => cells.get(cellOf(x, z)) ?? [];
 const inBox = (f: Filed, x: number, z: number) => x > f.x0 && x < f.x1 && z > f.z0 && z < f.z1;
 

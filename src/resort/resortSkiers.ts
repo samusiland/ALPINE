@@ -26,6 +26,7 @@ import { settings } from '../settings';
 import { scoreKnockdown } from '../tricks';
 import { showTrick } from '../hud';
 import { firstSteps } from '../firstSteps';
+import { roundBuildings } from './keepOut.ts';
 import type { ResortGround, PisteShape } from './resortGround.ts';
 import type { Point } from './types.ts';
 
@@ -536,7 +537,7 @@ export class Person {
         const fx = Math.sin(rad), fz = Math.cos(rad);
         // slope under the skis: rise per metre ahead → nose down/up
         const rise = (ground.surfaceHeight(this.x + fx * 0.8, this.z + fz * 0.8) - ground.surfaceHeight(this.x - fx * 0.8, this.z - fz * 0.8)) / 1.6;
-        const pitch = -Math.atan(rise) * 180 / Math.PI;
+        const pitch = raised > 0.15 ? 0 : -Math.atan(rise) * 180 / Math.PI;      // (level on a floor)
         this.pitch = Number.isNaN(this.pitch) ? pitch : this.pitch + (pitch - this.pitch) * (1 - Math.exp(-PITCH_SMOOTHING * dt));
         this.root.setPosition(this.x, this.y + ground.drawnLift(this.x, this.z), this.z);
         this.root.setEulerAngles(0, this.heading, 0);
@@ -706,6 +707,7 @@ export class ResortSkiers {
             }
             const difficulty = shape.info.difficulty;
             const path = smoothPath(shape.points, shape.along, shape.halves);
+            roundBuildings(path);
             const startHeight = ground.baseHeight(sx, sz), endHeight = ground.baseHeight(ex, ez);
             const line: Line = {
                 shape, path, length: path.along[path.along.length - 1],

@@ -4,6 +4,7 @@ import { MeshBuilder, type RGB } from '../meshBuilder';
 import { player } from '../player';
 import { settings } from '../settings';
 import { applyMountainLight } from './terrainMaterial.ts';
+import { roomAt, roomBeside, roundStreet, type Room } from './keepOut.ts';
 import type { MacroMaps } from './macroMaps.ts';
 import type { ResortGround } from './resortGround.ts';
 import type { Point } from './types.ts';
@@ -121,17 +122,22 @@ export function buildLook(random: () => number, kid: boolean, carrySkis = true):
 // ---------- THE STREETS AS A NETWORK ----------
 
 export interface Way { points: Point[]; along: number[]; length: number; width: number; busy: number }
+// ...and one people wander along (keepOut.ts)
+export interface OpenWay extends Way { room: Room }
 
-// (also used by the taxis and carriages, with their own kinds of street)
-export function buildNetwork(streets: Street[], middle: Point, kinds = WALK_KINDS, minWidth = 0) {
-    const ways: Way[] = [];
+// (also used by the taxis and carriages, with their own kinds of street.
+// `half`: half as wide as what goes along them, plus a little: how near a
+// wall they get)
+export function buildNetwork(streets: Street[], middle: Point, kinds = WALK_KINDS, minWidth = 0, half = 0.45) {
+    const ways: OpenWay[] = [];
     for (const s of streets) {
         if (!kinds.has(s.kind) || s.width < minWidth || s.points.length < 2) continue;
         // (only this village: not the far side of the mountain)
         if (!s.points.some(([x, z]) => Math.hypot(x - middle[0], z - middle[1]) < NETWORK_REACH)) continue;
+        const points = roundStreet(s.points, half);
         const along = [0];
-        for (let i = 1; i < s.points.length; i++) {
-            along.push(along[i - 1] + Math.hypot(s.points[i][0] - s.points[i - 1][0], s.points[i][1] - s.points[i - 1][1]));
+        for (let i = 1; i < points.length; i++) {
+            along.push(along[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
         }
         const length = along[along.length - 1];
         if (length < 3) continue;
@@ -139,7 +145,7 @@ export function buildNetwork(streets: Street[], middle: Point, kinds = WALK_KIND
         // busier: the pedestrian streets, and nearer the middle of the village
         const centre = Math.max(0.15, 1 - Math.hypot(mx - middle[0], mz - middle[1]) / 900);
         const busy = length * centre * (s.kind === 'pedestrian' ? 4 : 1) * (s.name === 'Bahnhofstrasse' ? 3 : 1);
-        ways.push({ points: s.points, along, length, width: s.width, busy });
+        ways.push({ points, along, length, width: s.width, busy, room: roomBeside(points, along, s.width, half) });
     }
     // which ways meet at each end
     const ends = new Map<string, { way: number; atStart: boolean }[]>();
@@ -177,7 +183,7 @@ class Walker {
 export class VillagePeople {
     private readonly ground: ResortGround;
     private readonly middle: Point;
-    private readonly ways: Way[];
+    private readonly ways: OpenWay[];
     private readonly ends: Map<string, { way: number; atStart: boolean }[]>;
     private readonly keyOf: (p: Point) => string;
     private readonly cumulative: number[] = [];
@@ -225,6 +231,14 @@ export class VillagePeople {
         return lo;
     }
 
+    private putSomewhere(w: Walker) {
+        for (let k = 0; k < 8; k++) {
+            w.way = this.randomWay();
+            w.distance = this.random() * this.ways[w.way].length;
+            if (roomAt(this.ways[w.way], w.distance, 0).open) break;
+        }
+    }
+
     // Build the crowd for the slider's level: everybody somewhere in the
     // village, and a new shape for the figures that are drawn
     private rebuild(level: number) {
@@ -241,9 +255,8 @@ export class VillagePeople {
         if (!count) return;
         for (let i = 0; i < count; i++) {
             const w = new Walker();
-            w.way = this.randomWay();
             w.forward = this.random() < 0.5;
-            w.distance = this.random() * this.ways[w.way].length;
+            this.putSomewhere(w);
             w.side = (this.random() - 0.5) * Math.max(0, this.ways[w.way].width - 1);
             w.speed = 1.1 + this.random() * 0.45;
             this.walkers.push(w);
@@ -338,6 +351,8 @@ export class VillagePeople {
 
     // Walk along the street; at its end, carry on along another
     private move(w: Walker, dt: number) {
+        // (come out of a street that's closed right there: somewhere else)
+        if (!roomAt(this.ways[w.way], w.distance, 0).open) this.putSomewhere(w);
         const way = this.ways[w.way];
         if (w.pause > 0) {
             w.pause -= dt;
@@ -347,7 +362,10 @@ export class VillagePeople {
         }
         const target = w.pause > 0 ? 0 : w.speed;
         w.pace += (target - w.pace) * Math.min(1, dt * 3);
-        w.distance += (w.forward ? 1 : -1) * w.pace * dt;
+        const on = w.distance + (w.forward ? 1 : -1) * w.pace * dt;
+        // (a building across the street: back the other way)
+        if (on > 0 && on < way.length && !roomAt(way, on, 0).open && roomAt(way, w.distance, 0).open) w.forward = !w.forward;
+        else w.distance = on;
         w.phase += w.pace * dt / STRIDE * Math.PI * 2;
 
         if (w.distance < 0 || w.distance > way.length) {
@@ -377,14 +395,18 @@ export class VillagePeople {
         const dir = w.forward ? 1 : -1;
         // (each walks on their right, as people do)
         const rightX = -dz * dir, rightZ = dx * dir;
-        let x = ax + (bx - ax) * t + rightX * w.side;
-        let z = az + (bz - az) * t + rightZ * w.side;
+        // (not through the walls beside it)
+        const beside = (side: number) => dir * roomAt(now, w.distance, side * dir).side;
+        const side = beside(w.side);
+        let x = ax + (bx - ax) * t + rightX * side;
+        let z = az + (bz - az) * t + rightZ * side;
         // step aside for the player
         const px = player.x - x, pz = player.z - z, d = Math.hypot(px, pz);
         const wantDodge = d < 2.2 ? (px * rightX + pz * rightZ > 0 ? -1 : 1) * (2.2 - d) * 0.8 : 0;
         w.dodge += (wantDodge - w.dodge) * Math.min(1, dt * 4);
-        x += rightX * w.dodge;
-        z += rightZ * w.dodge;
+        const dodged = beside(side + w.dodge) - side;
+        x += rightX * dodged;
+        z += rightZ * dodged;
         w.x = x; w.z = z;
         const heading = Math.atan2(dx * dir, dz * dir);
         const change = ((heading - w.heading) % (Math.PI * 2) + Math.PI * 3) % (Math.PI * 2) - Math.PI;

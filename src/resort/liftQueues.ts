@@ -51,7 +51,7 @@ interface Mover {
     wait: number;               // seconds before they set off
     line: WayOff | null;        // the piste they're heading for (at the top)
     rider: Rider | null;        // ...and skiing down it
-    floor: number | null;       // walking out of a station: its floor's height
+    out: LiftLine | null;       // walking out of this lift's top station
 }
 
 interface Boarder { p: Person; seat: number; way: Where[]; step: number }
@@ -104,7 +104,6 @@ export class LiftQueues {
     private readonly searchingIn = new Map<LiftLine, { paths: LiftPaths; tries: number }>();
     private readonly searchingOff = new Map<LiftLine, { paths: LiftPaths; tries: number }>();
     private readonly cabins = new Map<LiftLine, boolean[]>();        // is a cable car's cabin in, at the top?
-    private readonly raised = new WeakMap<Person, number>();
     private checkIn = 0;
     private last = { x: NaN, z: NaN, jumps: 0, npcs: -1 };
     // (holding W in the queue: the lift's wait goes by faster)
@@ -170,7 +169,6 @@ export class LiftQueues {
         p.down = 0;
         p.standing = 1;
         p.wear(this.skiers.standing(outfit));
-        this.raised.delete(p);
         return p;
     }
 
@@ -193,7 +191,7 @@ export class LiftQueues {
     }
 
     private mover(p: Person, way: Way, d: number, speed: number): Mover {
-        return { p, way, d, speed, keen: 0.8 + Math.random() * 0.4, side: (Math.random() - 0.5) * 2, wait: 0, line: null, rider: null, floor: null };
+        return { p, way, d, speed, keen: 0.8 + Math.random() * 0.4, side: (Math.random() - 0.5) * 2, wait: 0, line: null, rider: null, out: null };
     }
 
     // Along their way: fast down the slopes, slowly up and on the flat,
@@ -214,14 +212,11 @@ export class LiftQueues {
         p.moveTo(to.x - to.dirZ * side, to.z + to.dirX * side, dt, m.speed);
     }
 
-    // On the snow, or on a station's floor
+    // On the snow, or on a station's floor and steps
     private place(p: Person, dt: number, floor: number | null = null) {
         const want = floor === null ? 0 : Math.max(0, floor - this.ground.surfaceHeight(p.x, p.z));
-        const was = this.raised.get(p) ?? want;
-        const now = Math.abs(want - was) < 0.01 ? want : was + (want - was) * Math.min(1, dt * 5);
-        this.raised.set(p, now);
         p.root.enabled = true;
-        p.place(this.ground, dt, now);
+        p.place(this.ground, dt, want);
     }
 
     // ---------- EVERY FRAME ----------
@@ -429,14 +424,13 @@ export class LiftQueues {
 
     // Everyone up to their place
     private shuffle(queue: Queue, dt: number) {
-        const floor = this.floorOf(queue.line);
         queue.people.forEach((p, i) => {
             if (!p) return;
             const to = this.placeOf(queue, i, p);
             const gone = this.step(p, to.x, to.z, SHUFFLE, dt);
             if (gone < 0.4) p.stand(to.heading, dt);
             // (standing still they stay as they are)
-            if (gone > 0.01 || Math.abs(to.heading - p.heading) % 360 > 1 || !p.root.enabled) this.place(p, dt, floor && i < 2 ? floor.floor : null);
+            if (gone > 0.01 || Math.abs(to.heading - p.heading) % 360 > 1 || !p.root.enabled) this.place(p, dt);
         });
         this.yourPlace(queue);
     }
@@ -482,7 +476,7 @@ export class LiftQueues {
             if (left < 0.12 && b.step < b.way.length - 1) b.step++;
             else if (left < 0.4) b.p.stand(line.heading, dt);
             if (b.step < b.way.length - 1) { ready = false; if (line.kind === 'chair') this.lifts.openGates(line); }
-            this.place(b.p, dt, door ? door.floor : null);
+            this.place(b.p, dt, door ? this.lifts.doorHeight(line, false, b.p.x, b.p.z) : null);
         }
         if (door) {
             // into the building
@@ -703,10 +697,8 @@ export class LiftQueues {
         const ways = this.offAt.get(line)!;
         p.wear(this.skiers.standing(p.outfit));
         const off = ways[Math.floor(Math.random() * ways.length)];
-        let floor: number | null = null;
         if (door) {
             const way = this.floorOf(line, true)!;
-            floor = way.floor;
             p.snap(way.behind[0], way.behind[1], line.heading + 180);
         } else {
             const heading = p.heading;
@@ -716,7 +708,7 @@ export class LiftQueues {
         const points = off ? off.way.points : [[this.lifts.topClear(line).x, this.lifts.topClear(line).z] as Where];
         const out = door ? this.floorOf(line, true)! : null;
         const way = makeWay([[p.x, p.z], ...(out ? [out.inside, out.outside] : line.spec.seated ? [[ahead.x, ahead.z] as Where] : []), ...points], 1);
-        this.leaving.push({ ...this.mover(p, way, 0, door ? 1.2 : 2.2), wait, line: off ?? null, floor });
+        this.leaving.push({ ...this.mover(p, way, 0, door ? 1.2 : 2.2), wait, line: off ?? null, out: door ? line : null });
     }
 
     private skiOff(dt: number) {
@@ -747,8 +739,10 @@ export class LiftQueues {
             } else {
                 p.stand(p.heading, dt);
             }
-            // (down off the station's floor once through the door)
-            this.place(p, dt, m.floor !== null && m.d < 7.6 ? m.floor : null);
+            // (out through the station's door and down its steps)
+            const height = m.out ? this.lifts.doorHeight(m.out, true, p.x, p.z) : null;
+            if (height === null && m.d > 8) m.out = null;
+            this.place(p, dt, height);
             return true;
         });
     }
