@@ -127,6 +127,7 @@ export function createResortWorld(slug: string): World {
     let iglu: IgluDorf;
     let crevasses: Crevasses;
     let skiJump: ResortSkiJump | null = null;
+    let pausedAt = -Infinity;           // when a start screen or menu was last up
     let nightSky: NightSky;
     let restaurants: ResortRestaurants;
     let climb: MatterhornClimb;
@@ -316,6 +317,7 @@ export function createResortWorld(slug: string): World {
             // roads and stations are bare ground: no skiing on them (a
             // piste that runs along a road still can be skied)
             setNoSnow((x, z) => {
+                if (skiJump?.covers(x, z)) return '';           // (its snow lies over the road there)
                 const road = streets.index.nearest(x, z, 10);
                 const what = road && road.distance <= road.street.width / 2 + 0.5 ? 'THE ROAD'
                     : railways.atStation(x, z) ? 'THE STATION' : '';
@@ -341,7 +343,11 @@ export function createResortWorld(slug: string): World {
             // the ice cave under the glacier at Klein Matterhorn
             later.push(() => { palace = new GlacierPalace(ground, lifts); });
             // (their terraces, busy at lunchtime)
-            later.push(() => { terraces = new Terraces(ground, restaurants.list, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z)); });
+            const terraceJob = (function* () {
+                const t = new Terraces(ground, restaurants.list, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z));
+                yield* t.setOut;
+                terraces = t;
+            })();
             // (tandem flights take off from the high stations and land by the village)
             later.push(() => { paragliders = new Paragliders(ground, restaurants.list.filter(r => /^(rothorn|gornergrat|riffelberg|sunnegga|blauherd)/i.test(r.name)), middle); });
             // (the Hörnli hut: where the climb up the Matterhorn starts)
@@ -358,14 +364,16 @@ export function createResortWorld(slug: string): World {
             };
             // (on a powder day: skiers in the fresh snow between the pistes)
             later.push(() => { freeriders = new Freeriders(ground, skiers, forestAt); });
-            later.push(() => {
-                wildlife = new Wildlife(ground, macro, forestAt, [
+            later.push((function* () {
+                const animals = new Wildlife(ground, macro, forestAt, [
                     ...restaurants.list.map(r => ({ name: r.name, x: r.x, z: r.z })),
                     ...resort.stations.map(st => ({ name: st.name, x: st.point[0], z: st.point[1] }))
                 ]);
+                yield* animals.settle;
+                wildlife = animals;
                 // the photo book: the animals, the peaks, the famous views
                 setPhotoSubjects(photoSubjects(ground, wildlife));
-            });
+            })());
             tours = new SkiTours(ground);
             border = new ResortBorder(ground);
             onProgress('Starting the snow groomers');
@@ -386,13 +394,29 @@ export function createResortWorld(slug: string): World {
             // (the rest: one every few frames once the game is showing)
             // (a step-by-step job, like the streets' meshes, gets a few
             // milliseconds each frame until it's done)
+            // Things made the first time they're near you: made now, one by one,
+            // while the start screen is up, not all at once as you press START
+            const atStart = () => new pc.Vec3(player.x, player.y + 2, player.z);
+            const readyToStart = (function* () {
+                if (performance.now() - pausedAt > 250) return;         // (skiing already)
+                for (let i = 0; terraces && i < 8 && !terraces.ready(atStart()); i++) { terraces.update(5, atStart()); yield; }
+                skiJump?.placeFans(); yield;
+                people.update(0, atStart()); yield;
+                traffic.update(0, atStart());
+            })();
+            later.unshift(terraceJob, readyToStart);      // (first of all: START may be pressed any moment)
+            // (behind the start screen the view comes first: the mountains'
+            // squares and these at once were too much for one frame)
+            const viewFirstUntil = performance.now() + 12000;
             const buildNext = () => {
                 const job = later[0];
                 if (!job) return;
+                const waiting = performance.now() - pausedAt < 250;
+                if (waiting && job !== terraceJob && job !== readyToStart && terrain.busy && performance.now() < viewFirstUntil) { window.setTimeout(buildNext, 60); return; }
                 try {
                     if (typeof job === 'function') { later.shift(); job(); }
                     else {
-                        const until = performance.now() + 8;
+                        const until = performance.now() + (waiting ? 4 : 8);
                         let done = false;
                         while (!done && performance.now() < until) done = !!job.next().done;
                         if (done) later.shift();
@@ -407,7 +431,9 @@ export function createResortWorld(slug: string): World {
         },
 
         whilePaused() {
-            terrain.update(cameraEntity.getPosition());
+            pausedAt = performance.now();
+            lifts.show(cameraEntity.getPosition());
+            terrain.update(cameraEntity.getPosition(), true);
             crevasses.update(0, cameraEntity.getPosition());     // (the terrain's shader needs their places)
             forest.update(cameraEntity.getPosition());
             markers.update(cameraEntity.getPosition());

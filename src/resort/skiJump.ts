@@ -389,6 +389,11 @@ export class ResortSkiJump {
         return fill;
     }
 
+    // Is the ground under the hill's own snow here?
+    covers(x: number, z: number): boolean {
+        return Math.abs(x - this.ex) < 400 && Math.abs(z - this.ez) < 400 && Math.abs(this.snowFill(x, z)) > 0.1;
+    }
+
     // ---------- DRAWING IT (once the mountain's light exists) ----------
 
     build(macro: MacroMaps) {
@@ -950,6 +955,18 @@ export class ResortSkiJump {
         this.keys.go = false;
     }
 
+    // The fans: there while you're near (true: you are)
+    placeFans(): boolean {
+        const close = Math.hypot(player.x - this.ex, player.z - this.ez) < 600;
+        if (close && !this.near && this.fans) {
+            const line: Point[] = [], along: number[] = [], halves: number[] = [];
+            for (let ds = this.kS; ds <= this.end; ds += 6) { line.push(this.at(ds, 0)); along.push(ds - this.kS); halves.push(this.half(ds) + 1); }
+            this.fans.place({ line, along, halves, length: along[along.length - 1] });
+        } else if (!close && this.near) this.fans?.clear();
+        this.near = close;
+        return close;
+    }
+
     update(dt: number, raceActive: boolean) {
         const enter = this.keys.enter, go = this.keys.go, compete = this.keys.compete;
         this.keys.enter = false;
@@ -960,15 +977,7 @@ export class ResortSkiJump {
         const inRun = s <= 0.3 && s >= -this.inrunLength - PLATFORM && Math.abs(t) <= PLATFORM_HALF + 0.5
             && player.y > this.ey + this.inrunAt(Math.min(0, s)) - 1.5;
         const onHill = s > -10 && s < this.end + BLEND && Math.abs(t) < this.half(Math.max(0, s)) + 20;
-        const close = Math.hypot(player.x - this.ex, player.z - this.ez) < 600;
-
-        // the fans: there while you're near
-        if (close && !this.near && this.fans) {
-            const line: Point[] = [], along: number[] = [], halves: number[] = [];
-            for (let ds = this.kS; ds <= this.end; ds += 6) { line.push(this.at(ds, 0)); along.push(ds - this.kS); halves.push(this.half(ds) + 1); }
-            this.fans.place({ line, along, halves, length: along[along.length - 1] });
-        } else if (!close && this.near) this.fans?.clear();
-        this.near = close;
+        const close = this.placeFans();
         if (close) this.fans?.update(dt);
         // the floodlights: on after dark, when you're near
         const lit = close && nightLightsOn() > 0.3;

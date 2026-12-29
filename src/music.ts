@@ -560,5 +560,15 @@ function start() {
     window.setInterval(tick, 50);
 }
 
-window.addEventListener('pointerdown', start);
-window.addEventListener('keydown', start);
+// (the first time a moment later: the game's own sounds start with the same
+// key press, and both at once made the picture stop)
+let starting = false;
+function startSoon() {
+    if (ctx) { start(); return; }
+    if (starting) return;
+    starting = true;
+    window.setTimeout(start, 150);
+}
+
+window.addEventListener('pointerdown', startSoon);
+window.addEventListener('keydown', startSoon);

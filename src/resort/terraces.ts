@@ -41,7 +41,8 @@ interface Terrace {
     x: number; z: number;       // the middle
     heading: number;            // degrees: the way out from the building (rows go across it)
     entity: pc.Entity | null;   // tables, benches, parasols
-    people: pc.Entity[];        // one per level (one shown at a time)
+    people: (pc.Entity | null)[];               // one per level, made when it's first wanted (one shown at a time)
+    makePeople: ((level: number) => pc.Entity) | null;
     level: number;              // shown: -1 none
 }
 
@@ -52,6 +53,14 @@ export class Terraces {
 
     constructor(ground: ResortGround, restaurants: { name: string; x: number; z: number }[], keepClear: (x: number, z: number) => boolean) {
         this.ground = ground;
+        this.setOut = this.settingOut(restaurants, keepClear);
+    }
+
+    // Finds each restaurant's terrace a place, one at a time: run by resortGame.ts
+    readonly setOut: Generator<void>;
+
+    private *settingOut(restaurants: { name: string; x: number; z: number }[], keepClear: (x: number, z: number) => boolean): Generator<void> {
+        const ground = this.ground;
         // the buildings: their middles and sizes
         const buildings = ground.resort.buildings.map(b => {
             let x = 0, z = 0;
@@ -62,9 +71,10 @@ export class Terraces {
             return { x, z, r };
         });
         for (const r of restaurants) {
+            yield;
             const spot = this.findSpot(r.x, r.z, buildings, keepClear);
             if (!spot) continue;
-            const terrace: Terrace = { name: r.name, x: spot.x, z: spot.z, heading: spot.heading, entity: null, people: [], level: -1 };
+            const terrace: Terrace = { name: r.name, x: spot.x, z: spot.z, heading: spot.heading, entity: null, people: [], makePeople: null, level: -1 };
             this.list.push(terrace);
             // (the tables are solid)
             for (const t of this.tables(terrace)) addObstacle(t.x, t.z, 0.9, 'A TABLE');
@@ -121,18 +131,30 @@ export class Terraces {
         return out;
     }
 
+    // Everything near here is built (the start screen has it ready: resortGame.ts)
+    ready(camera: pc.Vec3): boolean {
+        return this.list.every(t => t.entity || Math.hypot(t.x - camera.x, t.z - camera.z) >= BUILD_WITHIN);
+    }
+
     update(dt: number, camera: pc.Vec3) {
         this.checkIn -= dt;
         if (this.checkIn > 0) return;
         this.checkIn = 1;
         const want = this.wanted();
+        let made = false;
         for (const t of this.list) {
             const d = Math.hypot(t.x - camera.x, t.z - camera.z);
             if (d > FORGET_BEYOND && t.entity) this.forget(t);
-            if (d < BUILD_WITHIN && !t.entity) this.build(t);
+            // (one at a time: several at once made the game stop for a moment)
+            if (d < BUILD_WITHIN && !t.entity) {
+                if (made) { this.checkIn = 0; continue; }
+                made = true;
+                this.build(t);
+            }
             if (!t.entity) continue;
             if (want !== t.level) {
-                t.people.forEach((p, i) => { p.enabled = i === want; });
+                if (want >= 0 && !t.people[want]) t.people[want] = t.makePeople!(want);
+                t.people.forEach((p, i) => { if (p) p.enabled = i === want; });
                 t.level = want;
             }
         }
@@ -218,11 +240,15 @@ export class Terraces {
 
         // the people at a few, half or all of the seats, and their skis in
         // the snow at the outer edge (a fixed mix for each restaurant)
-        let n = t.name.length * 97 + Math.round(t.x);
+        const seed = t.name.length * 97 + Math.round(t.x);
+        let n = seed;
         const random = () => { n = (n * 16807) % 2147483647; if (n <= 0) n += 2147483646; return (n - 1) / 2147483646; };
         const order = seats.map(s => ({ s, k: random() })).sort((p, q) => p.k - q.k).map(p => p.s);
         const edge = (TABLE_ROWS / 2) * ROW_GAP + 1.4;
-        LEVELS.forEach((share, level) => {
+        t.people = LEVELS.map(() => null);
+        t.makePeople = level => {
+            const share = LEVELS[level];
+            n = seed + level * 7919 + 1;
             const sat = order.slice(0, Math.max(1, Math.round(order.length * share)));
             const people = buildRiders(sat, true, level * 13 + t.name.length);
             // their skis stuck upright in the snow, in rows as wide as the
@@ -247,8 +273,8 @@ export class Terraces {
             });
             entity.enabled = false;
             root.addChild(entity);
-            t.people.push(entity);
-        });
+            return entity;
+        };
         t.entity = root;
         t.level = -1;
     }
@@ -258,6 +284,7 @@ export class Terraces {
         t.entity!.destroy();
         t.entity = null;
         t.people = [];
+        t.makePeople = null;
         t.level = -1;
     }
 

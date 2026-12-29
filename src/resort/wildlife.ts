@@ -117,6 +117,15 @@ export class Wildlife {
         this.ground = ground;
         this.forest = forest;
         app.root.addChild(this.root);
+        this.settle = this.settling(macro, places);
+    }
+
+    // Puts the animals out on the mountain, a herd at a time (all at once
+    // the game stood still for a fifth of a second): run by resortGame.ts
+    readonly settle: Generator<void>;
+
+    private *settling(macro: MacroMaps, places: { name: string; x: number; z: number }[]): Generator<void> {
+        const ground = this.ground;
         const r = this.random;
         const resort = ground.resort;
         const named = (re: RegExp) => [
@@ -128,6 +137,7 @@ export class Wildlife {
         // Hohtälli and the Rote Nase
         const ibexAnchors = [...named(/^riffelhorn$/i), ...named(/^gornergrat$/i), ...named(/^hohtälli$/i), ...named(/^rote nase$/i)];
         for (const [ax, az] of ibexAnchors) {
+            yield;
             const spot = this.findSpot(ax, az, 900, 2550, 3300, 0.25, 0.75, 70, 0, 1);
             if (!spot) continue;
             const count = 4 + Math.floor(r() * 5);
@@ -148,6 +158,7 @@ export class Wildlife {
         for (let tries = 0; tries < forestPlaces.length * 3 && chamoisSpots.length < 6; tries++) {
             const p = forestPlaces[Math.floor(r() * forestPlaces.length)];
             if (!p) break;
+            yield;
             const spot = this.findSpot(p.x, p.z, 1100, 2000, 2700, 0.4, 0.85, 90, 0.02, 0.6);
             if (!spot || chamoisSpots.some(([x, z]) => Math.hypot(x - spot[0], z - spot[1]) < 900)) continue;
             chamoisSpots.push(spot);
@@ -161,6 +172,7 @@ export class Wildlife {
         for (let tries = 0; tries < 60 && hareSpots.length < 10; tries++) {
             const p = forestPlaces[Math.floor(r() * forestPlaces.length)];
             if (!p) break;
+            yield;
             const spot = this.findSpot(p.x, p.z, 900, 1800, 2500, 0, 0.6, 30, 0.04, 0.8);
             if (!spot || hareSpots.some(([x, z]) => Math.hypot(x - spot[0], z - spot[1]) < 300)) continue;
             hareSpots.push(spot);
@@ -177,6 +189,7 @@ export class Wildlife {
         for (const p of high) {
             if (flockSpots.length >= 10 || flockSpots.some(f => Math.hypot(f.x - p.x, f.z - p.z) < 1500)) continue;
             flockSpots.push(p);
+            yield;
             const flock: Flock = { x: p.x, z: p.z, y: ground.surfaceHeight(p.x, p.z), birds: [], shown: false };
             const count = 6 + Math.floor(r() * 7);
             for (let i = 0; i < count; i++) {

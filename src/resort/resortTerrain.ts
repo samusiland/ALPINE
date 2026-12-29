@@ -35,7 +35,9 @@ const POINTS = 65;                  // points along each side of a square
 const ROOT_SIZE = 5120;             // biggest squares (metres)
 const LEAF_SIZE = DRAWN_SPACING * (POINTS - 1);   // smallest squares: 160 m (2.5 m between points)
 const SPLIT_DISTANCE = 1.3;         // split a square when the camera is closer than this x its size
-const BUILD_BUDGET_MS = 5;          // time per frame spent building squares
+const BUILD_BUDGET_MS = 7;          // time per frame spent building squares (a square is made in small steps:
+                                    // whole, one took up to 30 ms and the picture stuttered)
+const GENTLE_BUDGET_MS = 3.5;
 const KEEP_UNUSED = 100;            // extra built squares kept for when the camera comes back (each 4x the old ones)
 const UNUSED_FRAMES = 120;          // a square must be unused this many frames before it is thrown away
 
@@ -56,6 +58,7 @@ export class ResortTerrain {
     private readonly roots: TerrainNode[] = [];
     private readonly built = new Set<TerrainNode>();
     private readonly queue: TerrainNode[] = [];
+    private making: { node: TerrainNode; steps: Generator<void, void, void> } | null = null;    // the square being built now
     private readonly root = new pc.Entity('Resort terrain');
     private frame = 0;
     private readonly shown = new Set<TerrainNode>();   // squares to draw this frame
@@ -76,7 +79,7 @@ export class ResortTerrain {
             for (let x = 0; x < width; x += ROOT_SIZE) {
                 const node = this.makeNode(g.minX + x, g.minZ + z, ROOT_SIZE);
                 this.roots.push(node);
-                this.build(node);       // the big squares are always ready
+                for (const _ of this.build(node)) { /* all of it now: the big squares are always ready */ }
             }
         }
     }
@@ -100,7 +103,15 @@ export class ResortTerrain {
 
     // ---------- EVERY FRAME ----------
 
-    update(camera: pc.Vec3) {
+    // (still squares to build for this view?)
+    get busy(): boolean {
+        return this.making !== null || this.queue.length > 0;
+    }
+
+    // (`gently`: behind a menu, where nobody is skiing towards the missing
+    // squares, a smooth picture matters more than having them soon)
+    update(camera: pc.Vec3, gently = false) {
+        const budget = gently ? GENTLE_BUDGET_MS : BUILD_BUDGET_MS;
         this.frame++;
         this.shown.clear();
         for (const root of this.roots) this.visit(root, camera);
@@ -117,10 +128,16 @@ export class ResortTerrain {
         // Build the most needed squares first (closest to the camera)
         this.queue.sort((a, b) => this.distance(a, camera) / a.size - this.distance(b, camera) / b.size);
         const start = performance.now();
-        while (this.queue.length && performance.now() - start < BUILD_BUDGET_MS) {
-            const node = this.queue.shift()!;
-            node.queued = false;
-            if (!node.entity) this.build(node);
+        while ((this.making || this.queue.length) && performance.now() - start < budget) {
+            if (!this.making) {
+                const node = this.queue.shift()!;
+                if (node.entity) { node.queued = false; continue; }
+                this.making = { node, steps: this.build(node) };        // (still marked queued: it's on its way)
+            }
+            if (this.making.steps.next().done) {
+                this.making.node.queued = false;
+                this.making = null;
+            }
         }
         // (only the 64 most needed stay in the queue; the rest are
         // un-marked, so they are queued again when still needed.
@@ -202,6 +219,8 @@ export class ResortTerrain {
     private unbuild(node: TerrainNode) {
         if (node.children) for (const child of node.children) this.unbuild(child);
         node.children = null;
+        // (half built and no longer wanted: dropped)
+        if (this.making?.node === node) { this.making = null; node.queued = false; }
         if (node.entity) {
             node.entity.render!.meshInstances.forEach(m => m.mesh?.destroy());
             node.entity.destroy();
@@ -212,7 +231,8 @@ export class ResortTerrain {
 
     // ---------- BUILDING ONE SQUARE ----------
 
-    private build(node: TerrainNode) {
+    // (a few rows of points at a time)
+    private *build(node: TerrainNode): Generator<void, void, void> {
         const ground = this.ground;
         const n = POINTS;
         const spacing = node.size / (n - 1);
@@ -236,6 +256,7 @@ export class ResortTerrain {
             for (let i = 0; i < ring; i++) {
                 heights[j * ring + i] = heightAt(xAt(i - 1), zAt(j - 1));
             }
+            if (j % 4 === 3) yield;
         }
 
         const skirt = (n - 1) * 4;
@@ -305,6 +326,7 @@ export class ResortTerrain {
                 colors[v * 4 + 1] = Math.round(255 * (1 - ground.faceSnow(x, z)));
                 colors[v * 4 + 3] = Math.round(groomed * 255);
             }
+            if (j % 8 === 7) yield;
         }
 
         // Skirt: a copy of the edge points, hanging down

@@ -300,7 +300,8 @@ export function createVillage(ground: ResortGround, macro: MacroMaps, textures: 
                 receiveShadows: true
             });
             root.addChild(entity);
-            drawOnlyWhenSeen(entity);
+            // (railings and signs: less than a pixel from further than this)
+            drawOnlyWhenSeen(entity, key === 'railing' || key === 'sign' ? 900 : undefined);
         }
     }
     console.log(`ALPINE: ${plans.length} buildings (${cleared} left out at lift stations), ${signed.length} signs: ` +

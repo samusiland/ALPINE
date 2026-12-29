@@ -164,6 +164,7 @@ export class VillageStreets {
 
         // footpaths: trodden snow
         const streetTextures = createStreetTexture();
+        yield;
         const street = new pc.StandardMaterial();
         street.diffuseMap = streetTextures.color;
         street.diffuseVertexColor = true;
@@ -190,7 +191,9 @@ export class VillageStreets {
         applyMountainLight(paving, macro);
         paving.update();
         // the streets: packed snow, worn through to wet asphalt in the ruts
+        yield;
         const roadTextures = createRoadTextures();
+        yield;
         const asphalt = new pc.StandardMaterial();
         asphalt.diffuseMap = roadTextures.color;
         asphalt.diffuseVertexColor = true;
@@ -340,6 +343,12 @@ export class VillageStreets {
                     const p = samples[samples.length - 1];
                     paved.push({ ...p, x: p.x + p.rz * after, z: p.z - p.rx * after, d: p.d + after });
                 }
+                // (the ground's heights first, a few rows at a time: they're the slow part)
+                for (let r = 0; r < paved.length; r++) {
+                    const p = paved[r];
+                    for (let c = 0; c <= across; c++) { const off = -road + (2 * road * c) / across; height(p.x + p.rx * off, p.z + p.rz * off); }
+                    if (r % 6 === 5) yield;
+                }
                 g.asphalt.addSurface(paved.length - 1, across, (r, c) => {
                     const p = paved[r];
                     const off = -road + (2 * road * c) / across;
@@ -380,6 +389,7 @@ export class VillageStreets {
                     const open = samples.map(p => Math.min(
                         openness(p.x + p.rx * road * sideSign, p.z + p.rz * road * sideSign, s, p.rz, -p.rx),
                         openness(p.x + p.rx * (hw + 0.6) * sideSign, p.z + p.rz * (hw + 0.6) * sideSign, s, p.rz, -p.rx)));
+                    yield;
                     g.banks.addSurface(samples.length - 1, edge.length - 1, (r, c) => {
                         const p = samples[r];
                         const [rawOff, rawUp] = edge[c];
@@ -419,6 +429,11 @@ export class VillageStreets {
                 const scrap = (first < from || last > to) && (to - from) * SAMPLE < SHORTEST_PATH;
                 from = to;
                 if (scrap || piece.length < 2) continue;
+                for (let r = 0; r < piece.length; r++) {
+                    const p = piece[r];
+                    for (const [off] of section) height(p.x + p.rx * off, p.z + p.rz * off);
+                    if (r % 12 === 11) yield;
+                }
                 g.road.addSurface(piece.length - 1, section.length - 1, (r, c) => {
                     const p = piece[r];
                     const [off, up] = section[c];

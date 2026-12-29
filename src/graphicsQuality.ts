@@ -17,7 +17,8 @@ import { settings, type GraphicsQuality } from './settings';
 //   3  FAST       ...and 70 % across (half of them)
 // AUTO (the default) starts at the top and watches the frame rate: too
 // slow for a few seconds, a step down; plenty to spare for a while, a step
-// back up (and if that was too much, it stays down for longer).
+// back up (and if that was too much, it stays down for longer). Far too slow:
+// two steps at once. In the menus too: the mountains are drawn behind them.
 // --------------------------------------------------
 
 interface Level { ssao: boolean; scale: number }
@@ -30,8 +31,12 @@ const LEVELS: Level[] = [
 const FIXED: Record<Exclude<GraphicsQuality, 'auto'>, number> = { high: 0, balanced: 1, fast: 3 };
 
 const WINDOW = 2.5;             // seconds of frames judged together
-const TOO_SLOW = 45;            // fps: below this, a step down
+const TOO_SLOW = 45;            // fps: below this, a step down...
+const TOO_SLOW_MENU = 50;       // ...in the menus already below this (nothing to see there but a smooth picture)
 const SMOOTH = 57;              // fps: at least this (the screen's 60), room to try a step up
+const CRAWLING = 20;            // fps: below this, two steps down
+const HITCH = 0.25;             // seconds: a frame this long is a hitch (loading, the tab in the background)...
+const HITCHES = 3;              // ...unless this many come in a row: then it really is that slow
 const UP_AFTER = 20;            // seconds of smooth frames before trying
 const BACK_OFF = 90;            // seconds a step up that failed isn't tried again (doubles each time)
 
@@ -45,6 +50,8 @@ let triedUpAt = -Infinity;      // when the last step up was made
 let blockedUntil = 0;           // ...and, if it failed, until when it isn't tried again
 let backOff = BACK_OFF;
 let clock = 0;
+let lastAt = 0;                 // when the last frame was
+let longOnes = 0;               // long frames in a row
 
 function apply(next: number) {
     if (next === level) return;
@@ -76,13 +83,16 @@ export function graphicsLevelName(): string {
     return ['HIGH', 'BALANCED', 'LIGHTER', 'FAST'][Math.max(0, level)];
 }
 
-// Every frame while you play (not in menus: the game is paused there and
-// the frame rate means little)
-export function updateGraphics(dt: number) {
+// Every frame, while you play and in the menus
+export function updateGraphics(inMenu: boolean) {
+    // (timed here: the game's own frame time never says more than 0.1 s)
+    const now = performance.now() / 1000;
+    const dt = lastAt ? now - lastAt : 0;
+    lastAt = now;
     clock += dt;
     if (settings.graphics !== 'auto') return;
-    // (a long frame: a hitch, loading, the tab in the background; not judged)
-    if (dt > 0.25) { frames = 0; time = 0; return; }
+    longOnes = dt > HITCH ? longOnes + 1 : 0;
+    if (longOnes > 0 && longOnes < HITCHES) return;     // (not counted; the frames around it still are)
     if (warmUp > 0) { warmUp -= dt; return; }
     frames++;
     time += dt;
@@ -90,13 +100,13 @@ export function updateGraphics(dt: number) {
     const fps = frames / time;
     frames = 0;
     time = 0;
-    if (fps < TOO_SLOW && autoLevel < LEVELS.length - 1) {
+    if (fps < (inMenu ? TOO_SLOW_MENU : TOO_SLOW) && autoLevel < LEVELS.length - 1) {
         // (straight after a step up: that was too much, so wait longer next time)
         if (clock - triedUpAt < WINDOW * 3) {
             blockedUntil = clock + backOff;
             backOff *= 2;
         }
-        autoLevel++;
+        autoLevel = Math.min(LEVELS.length - 1, autoLevel + (fps < CRAWLING ? 2 : 1));
         smoothFor = 0;
         apply(autoLevel);
         return;

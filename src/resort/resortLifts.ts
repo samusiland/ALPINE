@@ -25,6 +25,7 @@
 // lift with 80 chairs costs the same as one with 1.
 // --------------------------------------------------
 
+import { drawOnlyWhenSeen } from './drawDistance.ts';
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
@@ -141,6 +142,7 @@ export interface QueueLink {
 interface NetSegment { ax: number; az: number; bx: number; bz: number }
 
 const VISIBLE_DISTANCE = 1000;      // chairs/cabins further away than this are not drawn
+const STRUCTURES_WITHIN = 5000;     // pylons and stations further away than this neither
 const RIDERS_DISTANCE = 300;        // ...and the people riding them (each is detailed)
 const CELL = 400;                   // towers and stations are grouped in squares this big
 
@@ -1269,6 +1271,7 @@ export class ResortLifts {
             }
             for (const instance of instances) {
                 instance.setInstancing(line.buffer, true);
+                instance.instancingCount = 0;       // (nothing drawn until it's placed near the camera: placeMovers)
                 instance.cull = false;
             }
             line.movers.addComponent('render', { meshInstances: instances, castShadows: line.spec.seated });
@@ -1276,7 +1279,9 @@ export class ResortLifts {
         }
 
         const buildings = stationMaterial();
-        for (const [key, b] of cells) makeEntity(`Lift structures ${key}`, b.toMesh(device), buildings, true);
+        // (from further than this a pylon or a station is a speck a pixel or
+        // two high; every lift on the mountain at once cost a fifth of the picture)
+        for (const [key, b] of cells) drawOnlyWhenSeen(makeEntity(`Lift structures ${key}`, b.toMesh(device), buildings, true), STRUCTURES_WITHIN);
 
         // the netting and the carpets
         const netMaterial = makeMaterial(new pc.Color(1, 1, 1), 15);
@@ -2080,13 +2085,8 @@ export class ResortLifts {
             const hurried = player.queued && !!this.queues?.hurry && line === (this.queuedAt?.line ?? this.queuedLine);
             // (a cable car's `travel` is a clock in seconds, the others' metres of rope)
             line.travel += (line.kind === 'tram' ? 1 : line.speed) * (fast ? FAST_FORWARD : hurried ? QUEUE_HURRY : 1) * dt;
-            const near = Math.hypot(line.midX - camera.x, line.midZ - camera.z) < VISIBLE_DISTANCE + line.length / 2 + 200;
-            line.movers.enabled = near;
-            if (near) {
-                if (line.kind === 'tram') this.placeTram(line);
-                else this.placeMovers(line, camera);
-            }
         }
+        this.show(camera);
 
         // the carpets' rubber belts keep rolling (the texture moves)
         this.beltOffset = (this.beltOffset - this.beltSpeed * dt / 0.5) % 1;
@@ -2116,6 +2116,19 @@ export class ResortLifts {
         if (this.ride.kind === 'tram') this.rideTram(input, pressed);
         else if (this.ride.spec.seated) this.rideChair(input, pressed);
         else this.rideBar(input, pressed);
+    }
+
+    // Draws the chairs, cabins and people near the camera, where they are now
+    // (in the menus too, where the lifts stand still: all 50 lifts' people
+    // at once are far too much to draw)
+    show(camera: pc.Vec3) {
+        for (const line of this.lines) {
+            const near = Math.hypot(line.midX - camera.x, line.midZ - camera.z) < VISIBLE_DISTANCE + line.length / 2 + 200;
+            line.movers.enabled = near;
+            if (!near) continue;
+            if (line.kind === 'tram') this.placeTram(line);
+            else this.placeMovers(line, camera);
+        }
     }
 
     // ---------- PEOPLE RIDING ----------
@@ -2164,6 +2177,7 @@ export class ResortLifts {
                 { usage: pc.BUFFER_DYNAMIC, data: matrices });
             const instance = new pc.MeshInstance(mesh, vertexColorMaterial);
             instance.setInstancing(buffer, true);
+            instance.instancingCount = 0;
             instance.cull = false;
             line.riders.push({ matrices, buffer, instance, shown: 0 });
         });

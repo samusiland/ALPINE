@@ -161,6 +161,9 @@ function checkPlayer() {
 }
 
 app.on('update', (dt: number) => {
+    // AUTO graphics: a step down when the frame rate drops (graphicsQuality.ts)
+    safely('the graphics quality', () => updateGraphics(isMenuOpen() || welcomeShowing()));
+
     // While the menu is open the game is paused: only the camera moves
     // The piste map pauses the game too; it moves the camera itself
     if (world.mapOpen()) {
@@ -208,8 +211,6 @@ app.on('update', (dt: number) => {
     const input = readInput();
 
     // The lifts run first: they move the player while they ride them
-    // AUTO graphics: a step down when the frame rate drops (graphicsQuality.ts)
-    safely('the graphics quality', () => updateGraphics(dt));
     safely('the world (before you)', () => world.beforePlayer(dt, input));
     let frame: PlayerFrame = { steering: 0, braking: false, hockeyStopping: false, landedThisFrame: false, resetThisFrame: false };
     safely('the skier', () => { frame = updatePlayer(dt, input); });

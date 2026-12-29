@@ -96,7 +96,9 @@ export class Paragliders {
         });
         let best = { x: middle[0], z: middle[1] }, bestScore = Infinity;
         const valley = this.ground.surfaceHeight(middle[0], middle[1]);
-        for (let r = 150; r <= 2500; r += 50) {
+        // (outwards from the middle: once the best found is nearer than this
+        // ring, nothing further out can beat it)
+        for (let r = 150; r <= 2500 && r < bestScore; r += 50) {
             for (let k = 0; k < 36; k++) {
                 const a = k / 36 * Math.PI * 2;
                 const x = middle[0] + Math.cos(a) * r, z = middle[1] + Math.sin(a) * r;
