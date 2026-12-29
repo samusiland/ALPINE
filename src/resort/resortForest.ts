@@ -32,6 +32,7 @@ const BUILD_BUDGET_MS = 4;
 const GROUP = 4;                    // far away, 4 x 4 squares (400 m) are drawn as one...
 const GROUP_FROM = 700;             // ...when the whole group is further than this
 const TRUNK_RADIUS = 0.3;
+const HOUSE_GAP = 2;               // m: no tree closer to a wall than this
 const LIFT_CLEARING = 11;           // metres cleared each side of a lift line
 const PISTE_CLEARING = 6;           // extra metres beyond a piste's edge
 
@@ -51,6 +52,8 @@ export class ResortForest {
     // far groups of squares, drawn as one (see update)
     private readonly groups = new Map<number, { entity: pc.Entity | null; empty: boolean }>();
     private readonly root = new pc.Entity('Forests');
+
+    private houses: Map<number, Point[][]> | null = null;      // the buildings' outlines, by 50 m square
 
     constructor(ground: ResortGround) {
         this.ground = ground;
@@ -197,17 +200,48 @@ export class ResortForest {
                 let stretch = 0.9 + random() * 0.35;
                 if (species === 'larch') stretch = 1.05 + random() * 0.3;           // tall and slender
                 if (species === 'pine') { stretch = 0.62 + random() * 0.25; size *= 0.95; }   // low and bushy
+                const angle = random() * 360;
+                // (never up through a house, or against its wall)
+                if (this.byHouse(x, z)) continue;
                 trees.push({
                     x, z, y: y - 0.3,
                     size,
                     stretch,
-                    angle: random() * 360,
+                    angle,
                     variant: 0,
                     species
                 });
             }
         }
         return trees;
+    }
+
+    // Inside a building, or within HOUSE_GAP of its walls? (The map above
+    // is too coarse for that: a house can fit between its points)
+    private byHouse(x: number, z: number): boolean {
+        if (!this.houses) {
+            this.houses = new Map();
+            for (const { outline } of this.ground.resort.buildings) {
+                const xs = outline.map(p => p[0]), zs = outline.map(p => p[1]);
+                const c1 = Math.floor((Math.max(...xs) + HOUSE_GAP) / 50), r1 = Math.floor((Math.max(...zs) + HOUSE_GAP) / 50);
+                for (let c = Math.floor((Math.min(...xs) - HOUSE_GAP) / 50); c <= c1; c++) {
+                    for (let r = Math.floor((Math.min(...zs) - HOUSE_GAP) / 50); r <= r1; r++) {
+                        const k = this.key(c, r), list = this.houses.get(k);
+                        if (list) list.push(outline); else this.houses.set(k, [outline]);
+                    }
+                }
+            }
+        }
+        for (const outline of this.houses.get(this.key(Math.floor(x / 50), Math.floor(z / 50))) ?? []) {
+            let inside = false;
+            for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+                const [x1, z1] = outline[i], [x2, z2] = outline[j];
+                if (distanceToSegment(x, z, outline[i], outline[j]) < HOUSE_GAP) return true;
+                if ((z1 > z) !== (z2 > z) && x < (x2 - x1) * (z - z1) / (z2 - z1) + x1) inside = !inside;
+            }
+            if (inside) return true;
+        }
+        return false;
     }
 
     private cell(cx: number, cz: number): ForestCell {

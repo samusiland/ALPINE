@@ -1,6 +1,6 @@
 import * as pc from 'playcanvas';
 import { app } from '../engine';
-import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
+import { MeshBuilder } from '../meshBuilder';
 import { player, setIndoorWalk } from '../player';
 import type { PlayerInput } from '../input';
 import { setIndoorView, snapCamera } from '../camera';
@@ -12,26 +12,28 @@ import type { Property } from '../properties';
 import { career } from '../career';
 import { settings } from '../settings';
 import { photoThumbs } from '../photoBook';
-import { homeLook, onHomeChanged, shows, styleChoice } from '../homeStyle';
+import { homeLook, onHomeChanged, shows } from '../homeStyle';
+import { setSnowfallIndoors } from '../effects/snowfall';
+import { wallTopOf } from './resortVillage.ts';
+import * as parts from './homeParts.ts';
+import { block, place, rect, random, shade, vary, BEAM, BRONZE, DARK_WOOD, GOLD, IRON, OAK, SILVER, STEEL, STONE, type Footprint } from './homeParts.ts';
+import { hangingLamps, homePlan, innerRectangle, ROOF, type HomePlan, type Level, type Opening, type RoomSpec, type Stair } from './homePlans.ts';
 import type { Point } from './types.ts';
 
 // --------------------------------------------------
 // INSIDE YOUR HOME
 //
-// Press ENTER at the door of a home you own and you walk in. The room is
-// built inside the real building's walls (as big as its outline allows),
-// so its windows look out at the real village and mountains: the
-// building's own walls are only drawn from outside, so from in here you
-// see straight through them.
+// Press ENTER at the door of a home you own and you walk in. Each home
+// has its own floor plan (homePlans.ts): rooms with walls between them,
+// doors that swing open as you walk up to them, stairs you climb to the
+// next floor, balconies and terraces you can step out onto. It's built
+// where the real building stands, so its windows look out at the real
+// village and mountains: the building's own walls aren't drawn while
+// you're inside.
 //
-// A Swiss home: walls and ceiling of arolla pine ("Arve"), an oak floor,
-// beams, a stone fireplace with a fire (or a wood stove in a small one),
-// a sofa and a rug, a bed with the red-and-white checked duvet, a
-// kitchen, a dining table, a bookshelf and a rack for your skis. A
-// mountain restaurant has its tables and a bar instead.
-//
-// Inside: W/S walk, A/D turn, ENTER at the door to go out, E by the bed
-// to sleep until morning, O for the property's page.
+// Inside: W/S walk (SHIFT: faster), A/D turn, ENTER at the front door
+// (or in the lift) to go out, E by a bed to sleep until morning, O for
+// the property's page.
 // --------------------------------------------------
 
 // While you're inside, your own building's walls (between your floor and
@@ -68,507 +70,563 @@ export interface HomeSite {
     nx: number; nz: number;         // that wall's outward direction
 }
 
-const WALK = 1.5;                   // m/s
+const WALK = 1.8;                   // m/s
+const STRIDE = 3.2;                 // m/s with SHIFT: some of these homes are big
 const TURN = 130;                   // degrees a second
 const BODY = 0.3;                   // m: your width (to walls and furniture)
 const CAMERA_BACK = 2.1;            // m: the camera behind you
 const CAMERA_GAP = 0.22;            // m: it keeps this far from walls and tall furniture
 const FADE = 0.3;                   // seconds to black and back
 
-// ---------- colours ----------
-const PINE: RGB = [200, 150, 96];
-const OAK: RGB = [150, 102, 62];
-const BEAM: RGB = [112, 74, 42];
-const DARK_WOOD: RGB = [82, 54, 32];
-const STONE: RGB = [128, 124, 118];
-const IRON: RGB = [34, 34, 36];
-const LINEN: RGB = [236, 233, 226];
-const CHECK_RED: RGB = [182, 30, 36];
-const FABRIC: RGB = [88, 46, 38];
-const WOOL: RGB = [150, 38, 34];
-const COUNTER: RGB = [58, 58, 60];
-const GOLD: RGB = [212, 172, 58];
-const SILVER: RGB = [196, 198, 204];
-const BRONZE: RGB = [172, 108, 60];
-const BRASS: RGB = [176, 138, 62];
-const TERRACOTTA: RGB = [168, 86, 52];
-const LEAF: RGB = [52, 96, 44];
-const FIR: RGB = [30, 70, 40];
+type Vec3Tuple = [number, number, number];
+type Span = [number, number];
 
-// The look you chose for this home (homeStyle.ts), set before it's built
-let WALL: RGB = PINE, FLOOR: RGB = OAK, SOFA: RGB = FABRIC, RUG: RGB = WOOL;
-let DUVET_A: RGB = CHECK_RED, DUVET_B: RGB = LINEN;
-const STEEL: RGB = [175, 178, 182];
+const PLASTER: [number, number, number] = [218, 210, 196];
+const TILE: [number, number, number] = [200, 200, 194];
+const SAUNA_WOOD: [number, number, number] = [206, 170, 122];
+const LARCH_DARK: [number, number, number] = [76, 47, 29];
+const FACADE_LARCH: [number, number, number] = [98, 62, 38];
+const FRAME_WHITE: [number, number, number] = [236, 232, 224];
+const FRAME_DARK: [number, number, number] = [62, 58, 54];
+const SNOW: [number, number, number] = [240, 243, 249];
+const DECKING: [number, number, number] = [122, 88, 58];
 
-// ---------- building blocks ----------
-// (all in the room's own directions: x across, y up, z in from the door;
-// `place` moves and turns a piece of furniture into position)
+const THICK = 0.09;                 // m: half an inside wall
+const OUTER = 0.24;                 // m: how far an outside wall goes out
+const RAIL = 0.95;                  // m: a railing's height
+const PASSABLE = ['door', 'glassdoor', 'lift', 'gap', 'open'];
 
-let b: MeshBuilder;                 // the room's wood, stone and cloth
-let glassB: MeshBuilder;            // window panes
-let glowB: MeshBuilder;             // lamp bulbs and shades lit from inside
-let turn = new pc.Mat4();           // the current piece's placement (rotation only, for 'facing')
-let seed = 1;
-
-function random(): number {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
+// A stretch, less some others
+function minus(from: Span, cuts: Span[]): Span[] {
+    let left: Span[] = [from];
+    for (const [c0, c1] of cuts) {
+        left = left.flatMap(([a, z]): Span[] => c1 <= a || c0 >= z ? [[a, z]] : [[a, c0], [c1, z]]);
+    }
+    return left.filter(([a, z]) => z - a > 0.02);
 }
 
-function shade(c: RGB, f: number): RGB {
-    return [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f)];
+// A rectangle, less some others (as smaller rectangles)
+function lessHoles(r: Footprint, holes: Footprint[]): Footprint[] {
+    let left = [r];
+    for (const h of holes) {
+        left = left.flatMap(p => {
+            const x0 = Math.max(p.x0, h.x0), x1 = Math.min(p.x1, h.x1), z0 = Math.max(p.z0, h.z0), z1 = Math.min(p.z1, h.z1);
+            if (x1 - x0 < 0.01 || z1 - z0 < 0.01) return [p];
+            return [
+                { x0: p.x0, x1: p.x1, z0: p.z0, z1: z0 }, { x0: p.x0, x1: p.x1, z0: z1, z1: p.z1 },
+                { x0: p.x0, x1: x0, z0, z1 }, { x0: x1, x1: p.x1, z0, z1 }
+            ].filter(q => q.x1 - q.x0 > 0.01 && q.z1 - q.z0 > 0.01);
+        });
+    }
+    return left;
 }
 
-function vary(c: RGB, amount = 0.08): RGB {
-    return shade(c, 1 + (random() - 0.5) * 2 * amount);
-}
+// One of a room's four walls: the way it runs, where, from and to, and
+// which way is into the room
+interface Side { axis: 'x' | 'z'; at: number; a: number; b: number; n: 1 | -1 }
+const sidesOf = (r: Footprint): Side[] => [
+    { axis: 'x', at: r.z0, a: r.x0, b: r.x1, n: 1 }, { axis: 'x', at: r.z1, a: r.x0, b: r.x1, n: -1 },
+    { axis: 'z', at: r.x0, a: r.z0, b: r.z1, n: 1 }, { axis: 'z', at: r.x1, a: r.z0, b: r.z1, n: -1 }
+];
+const sameLine = (p: { axis: string; at: number }, q: { axis: string; at: number }) => p.axis === q.axis && Math.abs(p.at - q.at) < 0.02;
 
-const tmp = new pc.Vec3();
-function facing(x: number, y: number, z: number): Vec3Tuple {
-    turn.transformVector(tmp.set(x, y, z), tmp);
-    return [tmp.x, tmp.y, tmp.z];
-}
-
-// A flat rectangle: from corner `o` along `u` and `v`, its front towards `f`
-function rect(m: MeshBuilder, o: Vec3Tuple, u: Vec3Tuple, v: Vec3Tuple, f: Vec3Tuple, color: RGB | ((r: number, c: number) => RGB), rows = 1, columns = 1) {
-    m.addSurface(rows, columns, (r, c) => [
-        o[0] + u[0] * c / columns + v[0] * r / rows,
-        o[1] + u[1] * c / columns + v[1] * r / rows,
-        o[2] + u[2] * c / columns + v[2] * r / rows
-    ], { color: typeof color === 'function' ? color : () => color, facing: facing(f[0], f[1], f[2]) });
-}
-
-// A box with sharp edges, from corner (x0, y0, z0) to (x1, y1, z1)
-function block(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: RGB, m = b, open = '') {
-    const sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
-    if (!open.includes('t')) rect(m, [x0, y1, z0], [sx, 0, 0], [0, 0, sz], [0, 1, 0], shade(color, 1.04));
-    if (!open.includes('b')) rect(m, [x0, y0, z0], [sx, 0, 0], [0, 0, sz], [0, -1, 0], shade(color, 0.8));
-    if (!open.includes('f')) rect(m, [x0, y0, z1], [sx, 0, 0], [0, sy, 0], [0, 0, 1], color);
-    if (!open.includes('k')) rect(m, [x0, y0, z0], [sx, 0, 0], [0, sy, 0], [0, 0, -1], shade(color, 0.92));
-    if (!open.includes('r')) rect(m, [x1, y0, z0], [0, 0, sz], [0, sy, 0], [1, 0, 0], shade(color, 0.96));
-    if (!open.includes('l')) rect(m, [x0, y0, z0], [0, 0, sz], [0, sy, 0], [-1, 0, 0], shade(color, 0.96));
-}
-
-// Furniture footprints, to walk round (in room directions)
-interface Footprint { x0: number; z0: number; x1: number; z1: number }
-let solids: Footprint[] = [];
-let talls: Footprint[] = [];        // (the parts that reach the camera's height: a chimney, bookshelves)
-const TALL = 1.6;                   // m
-
-// Build a piece at (x, z) turned `degrees` (its front, +z, turns with it),
-// and remember its footprint (w × d) to walk round
-function place(x: number, z: number, degrees: number, w: number, d: number, build: () => void, solid = true) {
-    const before = b.transform, beforeTurn = turn;
-    const m = new pc.Mat4().setTRS(new pc.Vec3(x, 0, z), new pc.Quat().setFromEulerAngles(0, degrees, 0), pc.Vec3.ONE);
-    turn = new pc.Mat4().setTRS(pc.Vec3.ZERO, new pc.Quat().setFromEulerAngles(0, degrees, 0), pc.Vec3.ONE);
-    b.transform = m; glassB.transform = m; glowB.transform = m;
-    const first = b.vertexCount;
-    build();
-    b.transform = before; glassB.transform = before; glowB.transform = before;
-    turn = beforeTurn;
-    if (solid) {
-        const across = Math.abs(Math.round(degrees / 90)) % 2 === 1;
-        const hw = (across ? d : w) / 2, hd = (across ? w : d) / 2;
-        solids.push({ x0: x - hw, z0: z - hd, x1: x + hw, z1: z + hd });
-        const tall = b.spanAbove(first, TALL);
-        if (tall) talls.push(tall);
+// ---------- a stair: how far up it you are, and how far across ----------
+const stairRun = (st: Stair) => st.up.endsWith('z') ? st.z1 - st.z0 : st.x1 - st.x0;
+const stairWidth = (st: Stair) => st.up.endsWith('z') ? st.x1 - st.x0 : st.z1 - st.z0;
+function onStair(st: Stair, x: number, z: number): { s: number; q: number } {
+    const cx = (st.x0 + st.x1) / 2, cz = (st.z0 + st.z1) / 2;
+    switch (st.up) {
+        case '+z': return { s: z - st.z0, q: x - cx };
+        case '-z': return { s: st.z1 - z, q: x - cx };
+        case '+x': return { s: x - st.x0, q: z - cz };
+        default: return { s: st.x1 - x, q: z - cz };
     }
 }
-
-// ---------- furniture (each built facing +z, its back at -z) ----------
-
-function fireplace(height: number) {
-    // rubble stone, a dark firebox, an oak mantel, the chimney breast to the ceiling
-    const stones = (x0: number, y0: number, x1: number, y1: number, z: number) => {
-        for (let y = y0; y < y1 - 0.05; y += 0.16 + random() * 0.06) {
-            const rowH = Math.min(0.2, y1 - y);
-            for (let x = x0 + random() * 0.1; x < x1 - 0.05; x += 0.2 + random() * 0.14) {
-                const w = Math.min(0.32, x1 - x) - 0.02;
-                block(x, y + 0.01, z, x + w, y + rowH - 0.01, z + 0.015 + random() * 0.02, vary(STONE, 0.14));
-            }
-        }
-    };
-    block(-0.85, 0, -0.32, 0.85, 1.1, 0.3, shade(STONE, 0.7));
-    stones(-0.85, 0, -0.45, 1.1, 0.3);
-    stones(0.45, 0, 0.85, 1.1, 0.3);
-    stones(-0.45, 0.72, 0.45, 1.1, 0.3);
-    block(-0.42, 0.02, 0.0, 0.42, 0.7, 0.31, [18, 16, 15], b, 'f');           // the firebox (sooty)
-    block(-1.0, 0, 0.3, 1.0, 0.07, 0.75, shade(STONE, 0.85));                 // hearth slab
-    block(-0.95, 1.1, -0.3, 0.95, 1.22, 0.36, BEAM);                         // mantel
-    block(-0.55, 1.22, -0.32, 0.55, height, 0.22, shade(STONE, 0.7));
-    stones(-0.55, 1.22, 0.55, height, 0.22);
-    // logs on the fire, more stacked beside it
-    for (const [x, y] of [[-0.12, 0.08], [0.12, 0.08], [0, 0.17]]) block(x - 0.05, y, 0.02, x + 0.05, y + 0.09, 0.26, [92, 62, 38]);
-    for (let i = 0; i < 9; i++) {
-        const row = Math.floor(i / 3), col = i % 3;
-        block(0.98 + col * 0.1, 0.07 + row * 0.1, 0.35, 1.07 + col * 0.1, 0.16 + row * 0.1, 0.72, vary([120, 82, 50], 0.15));
+function offStair(st: Stair, s: number, q: number): { x: number; z: number } {
+    const cx = (st.x0 + st.x1) / 2, cz = (st.z0 + st.z1) / 2;
+    switch (st.up) {
+        case '+z': return { x: cx + q, z: st.z0 + s };
+        case '-z': return { x: cx + q, z: st.z1 - s };
+        case '+x': return { x: st.x0 + s, z: cz + q };
+        default: return { x: st.x1 - s, z: cz + q };
     }
 }
+const stairWay = (st: Stair): [number, number] => st.up === '+z' ? [0, 1] : st.up === '-z' ? [0, -1] : st.up === '+x' ? [1, 0] : [-1, 0];
 
-function woodStove() {
-    block(-0.3, 0.12, -0.25, 0.3, 0.85, 0.25, IRON);
-    for (const x of [-0.25, 0.22]) for (const z of [-0.2, 0.17]) block(x, 0, z, x + 0.03, 0.12, z + 0.03, IRON);
-    block(-0.18, 0.3, 0.25, 0.18, 0.62, 0.26, [40, 18, 10]);                  // the glass door, glowing
-    block(-0.07, 0.85, -0.07, 0.07, 2.3, 0.07, IRON);                         // flue pipe
-    block(-0.7, 0, -0.4, 0.7, 0.03, 0.6, shade(STONE, 0.85));                 // stone plate under it
-}
+// ---------- the home you're in ----------
 
-function sofa(width: number) {
-    const w = width / 2;
-    block(-w, 0.08, -0.45, w, 0.42, 0.45, SOFA);
-    block(-w, 0.42, -0.45, w, 0.9, -0.22, shade(SOFA, 0.95));
-    for (const side of [-1, 1]) block(side > 0 ? w - 0.2 : -w, 0.08, -0.45, side > 0 ? w : -w + 0.2, 0.66, 0.45, shade(SOFA, 0.9));
-    const n = Math.max(2, Math.round((width - 0.4) / 0.62));
-    const cw = (width - 0.4) / n;
-    for (let i = 0; i < n; i++) {
-        const x = -w + 0.2 + cw * (i + 0.5);
-        b.addRoundedBox([x, 0.49, 0.03], [cw - 0.03, 0.14, 0.82], 0.35, vary(SOFA, 0.05));
-        b.addRoundedBox([x, 0.66, -0.25], [cw - 0.05, 0.42, 0.16], 0.4, vary(SOFA, 0.05));
-    }
-    b.addRoundedBox([w - 0.38, 0.62, -0.12], [0.36, 0.34, 0.12], 0.5, WOOL);   // a cushion
-    for (const x of [-w + 0.05, w - 0.08]) for (const z of [-0.4, 0.37]) block(x, 0, z, x + 0.03, 0.08, z + 0.03, DARK_WOOD);
-}
+interface Leaf { entity: pc.Entity; base: number; sign: number; slide: number; x: number; z: number }
+interface HomeDoor { opening: Opening; x: number; z: number; leaves: Leaf[]; open: number; way: number }
+interface Lamp { entity: pc.Entity; room: number; bright: number; lit: number; fire: boolean }
 
-function rug(w: number, d: number) {
-    block(-w / 2, 0, -d / 2, w / 2, 0.012, d / 2, RUG);
-    const inset = 0.12;
-    for (const [x0, z0, x1, z1] of [[-w / 2 + inset, -d / 2 + inset, w / 2 - inset, -d / 2 + inset + 0.05], [-w / 2 + inset, d / 2 - inset - 0.05, w / 2 - inset, d / 2 - inset],
-        [-w / 2 + inset, -d / 2 + inset, -w / 2 + inset + 0.05, d / 2 - inset], [w / 2 - inset - 0.05, -d / 2 + inset, w / 2 - inset, d / 2 - inset]]) {
-        block(x0, 0.012, z0, x1, 0.014, z1, [228, 214, 190]);
-    }
-}
-
-function coffeeTable() {
-    block(-0.55, 0.38, -0.3, 0.55, 0.43, 0.3, OAK);
-    for (const x of [-0.5, 0.46]) for (const z of [-0.26, 0.22]) block(x, 0, z, x + 0.04, 0.38, z + 0.04, DARK_WOOD);
-    block(-0.15, 0.43, -0.1, 0.12, 0.47, 0.12, [60, 90, 120]);                // a book
-}
-
-function bed(width: number) {
-    const w = width / 2;
-    block(-w - 0.05, 0, -1.08, w + 0.05, 0.3, 1.05, OAK);                     // frame
-    block(-w - 0.05, 0, -1.12, w + 0.05, 1.05, -1.04, shade(OAK, 0.92));      // headboard
-    for (let x = -w + 0.1; x < w - 0.05; x += 0.22) block(x, 0.35, -1.04, x + 0.08, 0.95, -1.02, shade(OAK, 0.8));
-    block(-w, 0.3, -1.02, w, 0.5, 1.0, LINEN);                                // mattress
-    // the duvet: red-and-white check, hanging over the sides a little
-    const check = (r: number, c: number) => ((Math.floor(r / 2) + Math.floor(c / 2)) % 2 === 0 ? DUVET_A : DUVET_B);
-    rect(b, [-w - 0.03, 0.56, -0.4], [width + 0.06, 0, 0], [0, 0, 1.43], [0, 1, 0], check, 14, Math.round(width * 9));
-    rect(b, [-w - 0.03, 0.3, 1.03], [width + 0.06, 0, 0], [0, 0.26, 0], [0, 0, 1], check, 2, Math.round(width * 9));
-    for (const side of [-1, 1]) rect(b, [side * (w + 0.03), 0.3, -0.4], [0, 0, 1.43], [0, 0.26, 0], [side, 0, 0], check, 2, 14);
-    block(-w - 0.03, 0.5, -0.4, w + 0.03, 0.56, 1.03, LINEN);
-    // pillows
-    const n = width > 1.2 ? 2 : 1;
-    for (let i = 0; i < n; i++) b.addRoundedBox([n === 1 ? 0 : (i ? 1 : -1) * w / 2, 0.6, -0.78], [n === 1 ? width - 0.2 : w - 0.1, 0.16, 0.42], 0.5, LINEN);
-}
-
-function nightstand() {
-    block(-0.22, 0, -0.2, 0.22, 0.5, 0.2, OAK);
-    block(-0.2, 0.32, 0.2, 0.2, 0.33, 0.205, DARK_WOOD);
-    lamp(0, 0.5, 0, 0.45);
-}
-
-// A small table lamp: a wooden foot and a linen shade lit from inside
-function lamp(x: number, y: number, z: number, height: number) {
-    block(x - 0.06, y, z - 0.06, x + 0.06, y + 0.03, z + 0.06, DARK_WOOD);
-    block(x - 0.012, y + 0.03, z - 0.012, x + 0.012, y + height * 0.6, z + 0.012, DARK_WOOD);
-    glowB.addLoft([
-        { x, y: y + height * 0.55, z, w: 0.14, d: 0.14 },
-        { x, y: y + height, z, w: 0.09, d: 0.09 }
-    ], { sides: 14, steps: 1, color: () => [255, 226, 170] });
-}
-
-function kitchen(length: number, height: number) {
-    const l = length / 2;
-    // the fridge at one end, cupboards and the worktop along the rest
-    block(l - 0.62, 0, -0.3, l, 1.85, 0.3, [232, 232, 228]);
-    block(l - 0.57, 0.95, 0.3, l - 0.55, 1.6, 0.31, STEEL);
-    const run = length - 0.64;
-    const doors = Math.max(1, Math.round(run / 0.6));
-    block(-l, 0.1, -0.3, -l + run, 0.88, 0.28, OAK);
-    block(-l, 0, -0.26, -l + run, 0.1, 0.24, DARK_WOOD);
-    for (let i = 0; i < doors; i++) {
-        const x0 = -l + run * i / doors + 0.015, x1 = -l + run * (i + 1) / doors - 0.015;
-        block(x0, 0.13, 0.28, x1, 0.85, 0.295, vary(OAK, 0.05));
-        block((x0 + x1) / 2 - 0.06, 0.74, 0.295, (x0 + x1) / 2 + 0.06, 0.76, 0.31, STEEL);
-    }
-    block(-l - 0.02, 0.88, -0.3, -l + run + 0.02, 0.92, 0.32, COUNTER);       // worktop
-    block(-l + 0.2, 0.92, -0.2, -l + 0.75, 0.925, 0.15, STEEL);               // sink
-    block(-l + 0.45, 0.92, -0.27, -l + 0.49, 1.15, -0.23, STEEL);             // tap
-    if (run > 1.4) {
-        block(-l + run - 0.75, 0.92, -0.2, -l + run - 0.15, 0.93, 0.2, [20, 20, 22]);   // hob
-        for (const x of [-0.12, 0.12]) for (const z of [-0.09, 0.09]) block(-l + run - 0.45 + x - 0.07, 0.93, z - 0.07, -l + run - 0.45 + x + 0.07, 0.932, z + 0.07, [45, 45, 48]);
-    }
-    // a tiled splashback and the wall cupboards
-    rect(b, [-l, 0.92, -0.299], [run, 0, 0], [0, 0.5, 0], [0, 0, 1], (r, c) => ((r + c) % 2 ? [226, 222, 212] : [214, 208, 196]), 4, Math.round(run / 0.12));
-    const top = Math.min(height - 0.05, 2.2);
-    block(-l, 1.45, -0.3, -l + run, top, 0.05, OAK);
-    for (let i = 0; i < doors; i++) {
-        const x0 = -l + run * i / doors + 0.015, x1 = -l + run * (i + 1) / doors - 0.015;
-        block(x0, 1.48, 0.05, x1, top - 0.03, 0.065, vary(OAK, 0.05));
-    }
-}
-
-function chair() {
-    block(-0.21, 0.44, -0.2, 0.21, 0.48, 0.21, OAK);
-    for (const x of [-0.19, 0.16]) for (const z of [-0.18, 0.18]) block(x, 0, z, x + 0.03, 0.44, z + 0.03, DARK_WOOD);
-    // the backrest: a board with a heart cut out (here: two boards and a gap)
-    block(-0.2, 0.48, -0.21, -0.04, 0.95, -0.18, OAK);
-    block(0.04, 0.48, -0.21, 0.2, 0.95, -0.18, OAK);
-    block(-0.04, 0.48, -0.21, 0.04, 0.62, -0.18, OAK);
-    block(-0.04, 0.8, -0.21, 0.04, 0.95, -0.18, OAK);
-}
-
-function diningTable(w: number, d: number, cloth = false) {
-    const hw = w / 2, hd = d / 2;
-    block(-hw, 0.72, -hd, hw, 0.77, hd, OAK);
-    if (cloth) rect(b, [-hw - 0.03, 0.772, -hd - 0.03], [w + 0.06, 0, 0], [0, 0, d + 0.06], [0, 1, 0],
-        (r, c) => ((r + c) % 2 ? CHECK_RED : LINEN), Math.round(d * 8), Math.round(w * 8));
-    for (const x of [-hw + 0.06, hw - 0.1]) for (const z of [-hd + 0.06, hd - 0.1]) block(x, 0, z, x + 0.05, 0.72, z + 0.05, DARK_WOOD);
-}
-
-function tableWithChairs(w: number, d: number, cloth = false) {
-    diningTable(w, d, cloth);
-    const n = w > 1.2 ? 2 : 1;
-    for (let i = 0; i < n; i++) {
-        const x = n === 1 ? 0 : (i ? 1 : -1) * w / 4;
-        for (const side of [-1, 1]) {
-            const before = b.transform, beforeTurn = turn;
-            const m = new pc.Mat4().setTRS(new pc.Vec3(x, 0, side * (d / 2 + 0.28)), new pc.Quat().setFromEulerAngles(0, side > 0 ? 180 : 0, 0), pc.Vec3.ONE);
-            b.transform = before ? new pc.Mat4().mul2(before, m) : m;
-            turn = new pc.Mat4().mul2(beforeTurn, new pc.Mat4().setTRS(pc.Vec3.ZERO, new pc.Quat().setFromEulerAngles(0, side > 0 ? 180 : 0, 0), pc.Vec3.ONE));
-            chair();
-            b.transform = before; turn = beforeTurn;
-        }
-    }
-}
-
-function bookshelf(height: number) {
-    const h = Math.min(height - 0.1, 2.0);
-    block(-0.5, 0, -0.16, 0.5, h, -0.14, DARK_WOOD);
-    for (const x of [-0.5, 0.47]) block(x, 0, -0.16, x + 0.03, h, 0.16, OAK);
-    const shelves = 5;
-    for (let s = 0; s <= shelves; s++) {
-        const y = s * (h - 0.03) / shelves;
-        block(-0.47, y, -0.14, 0.47, y + 0.03, 0.16, OAK);
-        if (s === shelves) break;
-        // books, leaning a little now and then
-        for (let x = -0.46; x < 0.42;) {
-            const t = 0.025 + random() * 0.035, bh = 0.2 + random() * 0.12;
-            if (random() < 0.08) { x += 0.06; continue; }
-            const colors: RGB[] = [[120, 30, 30], [30, 60, 100], [40, 80, 50], [180, 150, 90], [60, 40, 30], [200, 190, 170], [90, 30, 70]];
-            block(x, y + 0.03, -0.12, x + t, y + 0.03 + bh, 0.1, vary(colors[Math.floor(random() * colors.length)], 0.1));
-            x += t + 0.003;
-        }
-    }
-}
-
-// Your skis and poles in a rack by the door, a bench and boots
-function skiRack() {
-    block(-0.7, 0, -0.18, 0.7, 0.45, 0.12, OAK);                              // bench
-    for (const [x, c] of [[-0.45, [240, 184, 20]], [-0.3, [240, 184, 20]], [0.3, [47, 111, 232]], [0.45, [47, 111, 232]]] as [number, RGB][]) {
-        block(x - 0.045, 0.45, -0.17, x + 0.045, 2.0, -0.15, c);              // skis on end against the wall
-        block(x - 0.045, 1.95, -0.17, x + 0.045, 2.1, -0.13, c);              // (their tips)
-    }
-    block(-0.7, 1.55, -0.2, 0.7, 1.6, -0.12, DARK_WOOD);                      // a rail with hooks
-    for (const x of [-0.15, 0.15]) block(x - 0.09, 0.45, -0.05, x + 0.09, 0.75, 0.15, [30, 30, 34]);   // boots
-}
-
-function painting(w: number, h: number) {
-    block(-w / 2 - 0.04, -0.04, 0, w / 2 + 0.04, h + 0.04, 0.03, DARK_WOOD);
-    // a little picture of a peak: sky, a white pyramid, dark woods below
-    rect(b, [-w / 2, 0, 0.031], [w, 0, 0], [0, h, 0], [0, 0, 1], (r, c) => {
-        const y = r / 8, x = Math.abs(c / 10 - 0.55);
-        if (y < 0.3) return [40, 60, 40];
-        if (y < 0.95 - x * 1.6) return y > 0.75 - x ? [245, 245, 240] : [150, 140, 130];
-        return [120 + y * 60, 160 + y * 50, 210];
-    }, 8, 10);
-}
-
-function cowbell() {
-    block(-0.04, 0.3, -0.02, 0.04, 0.55, 0.0, [150, 40, 40]);                 // embroidered strap
-    b.addLoft([
-        { y: 0, w: 0.11, d: 0.08 }, { y: 0.12, w: 0.1, d: 0.07 }, { y: 0.24, w: 0.07, d: 0.05 }, { y: 0.3, w: 0.04, d: 0.03 }
-    ].map(r => ({ ...r, z: 0.06 })), { sides: 14, steps: 2, color: () => [176, 140, 60] });
-}
-
-function pendant(y: number) {
-    block(-0.006, y + 0.35, -0.006, 0.006, y + 1.2, 0.006, IRON);
-    glowB.addLoft([
-        { y: y, w: 0.24, d: 0.24 }, { y: y + 0.18, w: 0.16, d: 0.16 }, { y: y + 0.36, w: 0.05, d: 0.05 }
-    ], { sides: 18, steps: 2, color: () => [255, 210, 150] });
-}
-
-function barCounter(length: number) {
-    const l = length / 2;
-    block(-l, 0, -0.3, l, 1.05, 0.25, OAK);
-    block(-l - 0.05, 1.05, -0.35, l + 0.05, 1.1, 0.35, DARK_WOOD);
-    for (let x = -l + 0.3; x < l; x += 0.45) {
-        // tall stools in front
-        block(x - 0.17, 0.72, 0.55, x + 0.17, 0.77, 0.85, OAK);
-        block(x - 0.03, 0, 0.67, x + 0.03, 0.72, 0.73, IRON);
-    }
-    // bottles on a shelf behind
-    block(-l, 1.4, -0.75, l, 1.44, -0.55, DARK_WOOD);
-    for (let x = -l + 0.1; x < l - 0.05; x += 0.11) {
-        const colors: RGB[] = [[40, 90, 40], [120, 60, 20], [200, 200, 190], [80, 20, 20]];
-        block(x - 0.03, 1.44, -0.68, x + 0.03, 1.72 + random() * 0.08, -0.62, colors[Math.floor(random() * colors.length)], glassB);
-    }
-    // the beer taps
-    for (const x of [-0.3, 0, 0.3]) block(x - 0.02, 1.1, -0.1, x + 0.02, 1.4, -0.06, STEEL);
-}
-
-// ---------- decorations (homeStyle.ts) ----------
-
-function christmasTree(height: number) {
-    const h = Math.min(2.1, height - 0.25);
-    block(-0.22, 0, -0.22, 0.22, 0.28, 0.22, [150, 30, 30]);                  // a red pot
-    block(-0.04, 0.28, -0.04, 0.04, 0.45, 0.04, DARK_WOOD);
-    // tiers of branches, narrower towards the top
-    const tiers = 5;
-    for (let i = 0; i < tiers; i++) {
-        const y0 = 0.4 + (h - 0.55) * i / tiers, y1 = y0 + (h - 0.4) / tiers * 1.5;
-        const r = 0.55 * (1 - i / (tiers + 0.6));
-        b.addLoft([{ y: y0, w: r, d: r }, { y: y0 + (y1 - y0) * 0.35, w: r * 0.8, d: r * 0.8 }, { y: y1, w: 0.02, d: 0.02 }],
-            { sides: 12, steps: 2, color: () => vary(FIR, 0.12) });
-    }
-    // baubles, straw stars and little lights round it
-    for (let k = 0; k < 26; k++) {
-        const t = random(), a = random() * Math.PI * 2;
-        const y = 0.5 + t * (h - 0.75), r = 0.5 * (1 - t * 0.85) + 0.02;
-        const x = Math.cos(a) * r, z = Math.sin(a) * r;
-        if (k % 3 === 2) glowB.addEllipsoid([x, y, z], [0.018, 0.018, 0.018], { sides: 6, stacks: 4, color: [255, 214, 150] });
-        else b.addEllipsoid([x, y, z], [0.035, 0.035, 0.035], { sides: 8, stacks: 6, color: k % 3 ? [176, 20, 24] : GOLD });
-    }
-    glowB.addEllipsoid([0, h + 0.02, 0], [0.06, 0.06, 0.02], { sides: 8, stacks: 4, color: [255, 220, 120] });   // the star
-}
-
-function plant(tall: boolean) {
-    b.addLoft([{ y: 0, w: 0.12, d: 0.12 }, { y: 0.3, w: 0.16, d: 0.16 }], { sides: 14, steps: 1, color: () => TERRACOTTA, open: 'end' });
-    block(-0.14, 0.27, -0.14, 0.14, 0.29, 0.14, [60, 44, 32]);                // soil
-    const leaves = tall ? 9 : 7;
-    for (let k = 0; k < leaves; k++) {
-        const a = k / leaves * Math.PI * 2 + random(), lean = 0.1 + random() * (tall ? 0.2 : 0.16);
-        const top = (tall ? 0.95 : 0.6) + random() * 0.25;
-        b.addTube([[0, 0.28, 0], [Math.cos(a) * lean * 0.5, top * 0.7, Math.sin(a) * lean * 0.5], [Math.cos(a) * lean, top, Math.sin(a) * lean]], 0.035, 5, vary(LEAF, 0.15));
-    }
-}
-
-// A wall shelf of cups (gold, silver, bronze): built against the wall, facing +z
-function trophyShelf(cups: RGB[]) {
-    for (const y of [1.2, 1.62]) {
-        block(-0.6, y - 0.03, 0, 0.6, y, 0.24, DARK_WOOD);
-        for (const x of [-0.5, 0.5]) block(x - 0.015, y - 0.12, 0, x + 0.015, y - 0.03, 0.2, IRON);   // brackets
-    }
-    cups.slice(0, 12).forEach((c, i) => {
-        const x = -0.47 + (i % 6) * 0.188, y = i < 6 ? 1.2 : 1.62, big = c === GOLD ? 1.15 : 1;
-        block(x - 0.04, y, 0.08, x + 0.04, y + 0.035, 0.16, [40, 32, 26]);    // the plinth
-        b.addLoft([
-            { x, z: 0.12, y: y + 0.035, w: 0.028 * big, d: 0.028 * big }, { x, z: 0.12, y: y + 0.09 * big, w: 0.008, d: 0.008 },
-            { x, z: 0.12, y: y + 0.12 * big, w: 0.03 * big, d: 0.03 * big }, { x, z: 0.12, y: y + 0.2 * big, w: 0.048 * big, d: 0.048 * big }
-        ], { sides: 12, steps: 2, color: () => c, open: 'end' });
-    });
-}
-
-function photoFrames(count: number): { x: number; y: number; w: number; h: number }[] {
-    const spots: { x: number; y: number; w: number; h: number }[] = [];
-    const across = Math.min(3, count), rows = count > 3 ? 2 : 1;
-    for (let i = 0; i < Math.min(6, count); i++) {
-        const col = i % across, row = Math.floor(i / across);
-        const w = 0.42, h = 0.24;
-        const x = (col - (across - 1) / 2) * 0.54, y = 1.55 - (rows - 1) * 0.18 + row * 0.36;
-        block(x - w / 2 - 0.03, y - h / 2 - 0.03, 0, x + w / 2 + 0.03, y + h / 2 + 0.03, 0.025, DARK_WOOD);
-        block(x - w / 2 - 0.012, y - h / 2 - 0.012, 0.025, x + w / 2 + 0.012, y + h / 2 + 0.012, 0.03, [236, 232, 224]);    // the mount
-        spots.push({ x, y, w, h });
-    }
-    return spots;
-}
-
-function telescope() {
-    const top: Vec3Tuple = [0, 1.15, 0];
-    for (let k = 0; k < 3; k++) {
-        const a = k / 3 * Math.PI * 2;
-        b.addTube([[Math.cos(a) * 0.32, 0, Math.sin(a) * 0.32], top], 0.014, 5, DARK_WOOD);
-    }
-    // the brass tube, pointing up and out of the window (+z)
-    b.addLoft([
-        { y: 1.12, z: -0.35, w: 0.035, d: 0.035 }, { y: 1.2, z: 0, w: 0.042, d: 0.042 }, { y: 1.3, z: 0.4, w: 0.055, d: 0.055 }
-    ], { sides: 14, steps: 2, color: () => BRASS });
-    block(-0.025, 1.12, -0.03, 0.025, 1.18, 0.03, IRON);
-}
-
-// Skis on the wall, standing on their tails in a bracket: built facing +z
-function skiWall(color: RGB) {
-    const pairs: [number, RGB][] = [[-0.2, color], [0.2, [150, 100, 60]]];    // yours, and an old wooden pair
-    for (const [x, c] of pairs) {
-        for (const dx of [-0.05, 0.05]) {
-            block(x + dx - 0.04, 0.35, 0.02, x + dx + 0.04, 2.0, 0.035, c);
-            block(x + dx - 0.04, 1.95, 0.035, x + dx + 0.04, 2.08, 0.06, c);    // the tips, turned up
-        }
-    }
-    block(-0.45, 0.85, 0, 0.45, 0.9, 0.07, DARK_WOOD);                        // brackets
-    block(-0.45, 1.6, 0, 0.45, 1.65, 0.07, DARK_WOOD);
-}
-
-function lantern() {
-    const h = 0.42;
-    block(-0.1, 0, -0.1, 0.1, 0.03, 0.1, IRON);
-    block(-0.1, h - 0.03, -0.1, 0.1, h, 0.1, IRON);
-    for (const x of [-0.1, 0.085]) for (const z of [-0.1, 0.085]) block(x, 0.03, z, x + 0.015, h - 0.03, z + 0.015, IRON);
-    b.addLoft([{ y: h, w: 0.1, d: 0.1 }, { y: h + 0.08, w: 0.01, d: 0.01 }], { sides: 4, steps: 1, color: () => IRON });
-    block(-0.09, 0.03, -0.09, 0.09, h - 0.03, 0.09, [255, 255, 255], glassB);
-    block(-0.03, 0.03, -0.03, 0.03, 0.16, 0.03, [240, 232, 210]);             // the candle
-    glowB.addEllipsoid([0, 0.2, 0], [0.018, 0.035, 0.018], { sides: 6, stacks: 4, color: [255, 190, 90] });
-}
-
-// ---------- the room ----------
-
-interface Room {
+interface Home {
     site: HomeSite;
+    plan: HomePlan;
     entity: pc.Entity;
-    lights: pc.Entity[];
-    fire: pc.Entity | null;
-    fireLight: pc.Entity | null;
-    ox: number; oz: number;         // the room's origin: the middle of the door wall, inside
-    floor: number;
-    rx: number; rz: number;         // across
-    fx: number; fz: number;         // in from the door
-    left: number; right: number; depth: number; height: number;
-    solids: Footprint[];
-    talls: Footprint[];
-    bed: { x: number; z: number } | null;
+    ox: number; oz: number; base: number;       // where the plan's (0, 0) is, and its lowest floor's height
+    rx: number; rz: number;                     // across
+    fx: number; fz: number;                     // in from the door
+    solids: Footprint[][];                      // on each floor: walls and furniture
+    talls: Footprint[][];                       // ...and what's in the camera's way
+    doors: HomeDoor[];
+    lamps: Lamp[];
+    fires: { entity: pc.Entity; size: number }[];
+    near: Set<number>[];                        // for each room: the rooms whose lamps you see from it
+    level: number;                              // the floor you're on
+    stair: Stair | null;                        // ...or the stair
+    at: number;                                 // the room (its number in the plan)
+    lift: { way: 'up' | 'still' | 'down'; t: number };
     wasOnFoot: boolean;
     photos: { material: pc.StandardMaterial; texture: pc.Texture | null; gone: boolean }[];
 }
 
-function hexToRgb(hex: string): RGB {
+interface Keep { x: number; z: number; heading: number; level: number; stair: Stair | null; wasOnFoot: boolean }
+
+function hexToRgb(hex: string): [number, number, number] {
     const n = parseInt(hex.slice(1), 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-function inside(outline: Point[], x: number, z: number): boolean {
-    let inner = false;
-    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
-        const [xi, zi] = outline[i], [xj, zj] = outline[j];
-        if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inner = !inner;
+// The height of a storey's ceiling over a spot (it slopes under a roof)
+function ceilingOf(level: Level, x: number, z: number): number {
+    const roof = level.roof;
+    if (!roof) return level.y + level.height;
+    const [p, a, c] = roof.axis === 'x' ? [x, roof.x0, roof.x1] : [z, roof.z0, roof.z1];
+    const t = Math.max(0, Math.min(1, Math.min(p - a, c - p) / ((c - a) / 2)));
+    return level.y + roof.eave + (roof.ridge - roof.eave) * t;
+}
+
+// ---------- building the walls, floors, roofs and stairs ----------
+
+class Shell {
+    readonly plan: HomePlan;
+    readonly indoor: RoomSpec[];
+
+    constructor(plan: HomePlan) {
+        this.plan = plan;
+        this.indoor = plan.rooms.filter(r => !r.outdoor);
     }
-    return inner;
+
+    ceiling(r: RoomSpec, x: number, z: number): number {
+        return ceilingOf(this.plan.levels[r.tall ?? r.level], x, z);
+    }
+
+    holes(level: number): Footprint[] {
+        return this.plan.stairs.filter(st => st.hole && st.level + 1 === level);
+    }
+
+    // The openings in one wall of a room (a room open to the roof: also
+    // those of the floors above that look into it)
+    openings(r: RoomSpec, side: Side): Opening[] {
+        return this.plan.openings.filter(o => sameLine(o, side) && o.level >= r.level && o.level <= (r.tall ?? r.level) && o.to > side.a && o.from < side.b);
+    }
+
+    build() {
+        for (const r of this.plan.rooms) {
+            this.floor(r);
+            if (r.outdoor) { this.terraceEdge(r); continue; }
+            this.ceilingBoards(r);
+            for (const side of sidesOf(r)) this.wall(r, side);
+            this.outside(r);
+        }
+        for (const o of this.plan.openings) this.frame(o);
+        for (const st of this.plan.stairs) this.stair(st);
+        this.roofs();
+        if (this.plan.frontDoor) this.frontDoor(this.plan.frontDoor);
+    }
+
+    // ---- floors ----
+    private floor(r: RoomSpec) {
+        const y = this.plan.levels[r.level].y;
+        const b = parts.b;
+        for (const p of lessHoles(r, this.holes(r.level))) {
+            const w = p.x1 - p.x0, d = p.z1 - p.z0;
+            if (r.floor === 'tiles' || r.floor === 'stone') {
+                const step = r.floor === 'tiles' ? 0.4 : 0.62, tone = r.floor === 'tiles' ? TILE : shade(STONE, 0.92);
+                rect(b, [p.x0, y - 0.003, p.z0], [w, 0, 0], [0, 0, d], [0, 1, 0], shade(tone, 0.7));
+                for (let x = p.x0; x < p.x1 - 0.01; x += step) for (let z = p.z0; z < p.z1 - 0.01; z += step) {
+                    rect(b, [x, y, z], [Math.min(step, p.x1 - x) - 0.008, 0, 0], [0, 0, Math.min(step, p.z1 - z) - 0.008], [0, 1, 0], vary(tone, r.floor === 'tiles' ? 0.03 : 0.1));
+                }
+                continue;
+            }
+            if (r.floor === 'metal') { rect(b, [p.x0, y, p.z0], [w, 0, 0], [0, 0, d], [0, 1, 0], [74, 72, 70]); continue; }
+            const tone = r.floor === 'deck' ? DECKING : r.floor === 'sauna' ? SAUNA_WOOD : parts.FLOOR;
+            const board = r.floor === 'deck' ? 0.14 : 0.19, slit = r.floor === 'deck' ? 0.012 : 0.004;
+            for (let x = p.x0; x < p.x1 - 0.01; x += board) {
+                const x1 = Math.min(p.x1, x + board);
+                for (let z = p.z0 - random() * 1.5; z < p.z1;) {
+                    const length = 1.4 + random() * 1.2;
+                    const z0 = Math.max(p.z0, z), z1 = Math.min(p.z1, z + length);
+                    z += length;
+                    if (z1 - z0 >= 0.05) rect(b, [x, y, z0], [x1 - x - slit, 0, 0], [0, 0, z1 - z0 - 0.004], [0, 1, 0], vary(tone, 0.06));
+                }
+            }
+            rect(b, [p.x0, y - 0.004, p.z0], [w, 0, 0], [0, 0, d], [0, 1, 0], shade(tone, 0.5));      // (the gaps between boards)
+        }
+        if (r.outdoor) block(r.x0, y - 0.25, r.z0, r.x1, y - 0.01, r.z1, shade(FACADE_LARCH, 0.8), b, 't');
+    }
+
+    // ---- ceilings ----
+    private ceilingBoards(r: RoomSpec) {
+        const b = parts.b, level = this.plan.levels[r.tall ?? r.level];
+        const plain = r.wall === 'plaster' || r.wall === 'tiles' || r.wall === 'metal';
+        const tone = plain ? PLASTER : r.wall === 'dark' ? shade(LARCH_DARK, 1.25) : r.wall === 'sauna' ? SAUNA_WOOD : parts.WALL;
+        const step = plain ? 0.8 : 0.16;
+        const holes = r.tall === undefined ? this.holes(r.level + 1) : [];
+        const alongZ = level.roof?.axis !== 'z';         // the boards run along the ridge
+        for (const p of lessHoles(r, holes)) {
+            const [a, c] = alongZ ? [p.x0, p.x1] : [p.z0, p.z1];
+            const marks = new Set<number>([a, c]);
+            for (let s = a + step; s < c; s += step) marks.add(s);
+            if (level.roof) { const mid = alongZ ? (level.roof.x0 + level.roof.x1) / 2 : (level.roof.z0 + level.roof.z1) / 2; if (mid > a && mid < c) marks.add(mid); }
+            const list = [...marks].sort((q, w) => q - w);
+            for (let i = 0; i < list.length - 1; i++) {
+                const [s0, s1] = [list[i], list[i + 1]], color = vary(tone, plain ? 0.01 : 0.07);
+                const at = (s: number, e: boolean): Vec3Tuple => alongZ ? [s, ceilingOf(level, s, p.z0), e ? p.z1 : p.z0] : [e ? p.x1 : p.x0, ceilingOf(level, p.x0, s), s];
+                b.addSurface(1, 1, (row, col) => at(col ? s1 : s0, !!row), { color: () => color, facing: [0, -1, 0] });
+            }
+        }
+        // the edges of the stairwell
+        for (const h of holes) {
+            const y0 = level.y + level.height, y1 = this.plan.levels[r.level + 1].y;
+            if (h.x0 < r.x0 - 0.01 || h.x1 > r.x1 + 0.01 || h.z0 < r.z0 - 0.01 || h.z1 > r.z1 + 0.01) continue;
+            for (const s of sidesOf(h)) {
+                if (s.axis === 'x') rect(b, [s.a, y0, s.at], [s.b - s.a, 0, 0], [0, y1 - y0, 0], [0, 0, s.n], BEAM);
+                else rect(b, [s.at, y0, s.a], [0, 0, s.b - s.a], [0, y1 - y0, 0], [s.n, 0, 0], BEAM);
+            }
+        }
+        if (plain || r.wall === 'sauna') return;
+        // beams, or the rafters of the roof
+        const [a, c] = alongZ ? [r.z0, r.z1] : [r.x0, r.x1];
+        const count = Math.max(1, Math.round((c - a) / 1.7));
+        for (let i = 0; i < count; i++) {
+            const s = a + (c - a) * (i + 0.5) / count;
+            if (level.roof) {
+                const roof = level.roof;
+                const [from, to, mid] = alongZ ? [r.x0, r.x1, (roof.x0 + roof.x1) / 2] : [r.z0, r.z1, (roof.z0 + roof.z1) / 2];
+                const stops = [from + 0.05, ...(mid > from && mid < to ? [mid] : []), to - 0.05];
+                for (let k = 0; k < stops.length - 1; k++) {
+                    const point = (p: number): Vec3Tuple => alongZ ? [p, ceilingOf(level, p, s) - 0.05, s] : [s, ceilingOf(level, s, p) - 0.05, p];
+                    b.addBeam(point(stops[k]), point(stops[k + 1]), 0.085, BEAM, 4);
+                }
+                continue;
+            }
+            const y = level.y + level.height;
+            for (const [p0, p1] of minus([r.x0, r.x1], holes.filter(h => s > h.z0 - 0.1 && s < h.z1 + 0.1).map(h => [h.x0, h.x1] as Span))) block(p0, y - 0.17, s - 0.08, p1, y, s + 0.08, BEAM);
+        }
+    }
+
+    // ---- one face of a wall ----
+    // `off`: how far from the wall's middle; `n`: the way it faces
+    private face(line: { axis: 'x' | 'z'; at: number }, off: number, n: number, a: number, c: number, look: string, low: number, top: (s: number) => number, openings: Opening[]) {
+        const b = parts.b;
+        const point = (s: number, y: number, more = 0): Vec3Tuple => line.axis === 'x' ? [s, y, line.at + off + n * more] : [line.at + off + n * more, y, s];
+        const front: Vec3Tuple = line.axis === 'x' ? [0, 0, n] : [n, 0, 0];
+        const quad = (s0: number, s1: number, l0: number, l1: number, h0: number, h1: number, color: [number, number, number], more = 0) => {
+            if (h0 - l0 < 0.003 && h1 - l1 < 0.003) return;
+            b.addSurface(1, 1, (r, k) => point(k ? s1 : s0, r ? Math.max(k ? h1 : h0, k ? l1 : l0) : k ? l1 : l0, more), { color: () => color, facing: front });
+        };
+        const step = look === 'boards' || look === 'dark' || look === 'larch' ? 0.15 : look === 'tiles' ? 0.3 : look === 'sauna' ? 0.6 : look === 'metal' ? 0.52 : 0.9;
+        const edges = new Set<number>([a, c]);
+        for (let s = a + step; s < c; s += step) edges.add(s);
+        for (const o of openings) for (const e of [o.from, o.to]) if (e > a && e < c) edges.add(e);
+        const list = [...edges].sort((p, q) => p - q);
+        const levels = this.plan.levels;
+        for (let i = 0; i < list.length - 1; i++) {
+            const s0 = list[i], s1 = list[i + 1], mid = (s0 + s1) / 2;
+            if (s1 - s0 < 0.004) continue;
+            const here = openings.filter(o => mid > o.from && mid < o.to).map(o => {
+                const y = levels[o.level].y, toRoof = o.high === ROOF;
+                const up = (s: number) => toRoof ? (o.kind === 'glass' ? top(s) - 0.22 : 999) : y + o.high;
+                return { low: y + o.low, up };
+            }).sort((p, q) => p.low - q.low);
+            // the pieces of wall under, between and over the openings
+            const spans: [(s: number) => number, (s: number) => number][] = [];
+            let from: (s: number) => number = () => low;
+            for (const g of here) {
+                if (g.low > from(mid) + 0.004) { const f = from; spans.push([f, () => g.low]); }
+                if (g.up(mid) > from(mid)) from = g.up;
+            }
+            if (from(mid) < top(mid)) spans.push([from, top]);
+            const wood = look === 'dark' ? LARCH_DARK : look === 'larch' ? FACADE_LARCH : parts.WALL;
+            for (const [l, h] of spans) {
+                const h0 = Math.min(h(s0), top(s0)), h1 = Math.min(h(s1), top(s1));
+                if (look === 'tiles' || look === 'sauna') {
+                    const rows = look === 'tiles' ? 0.3 : 0.11, tone = look === 'tiles' ? TILE : SAUNA_WOOD;
+                    quad(s0, s1, l(s0), l(s1), h0, h1, shade(tone, 0.72), -0.02);
+                    for (let y = Math.floor(l(mid) / rows) * rows; y < Math.max(h0, h1); y += rows) {
+                        const y0 = Math.max(y, l(mid)), y1 = y + rows - 0.006;
+                        if (Math.min(h0, h1) > y0) quad(s0 + (look === 'tiles' ? 0.003 : 0), s1 - (look === 'tiles' ? 0.003 : 0), y0, y0, Math.min(y1, h0), Math.min(y1, h1), vary(tone, 0.03));
+                    }
+                } else if (look === 'stone') {
+                    quad(s0, s1, l(s0), l(s1), h0, h1, shade(STONE, 0.62));
+                } else {
+                    const tone = look === 'plaster' || look === 'white' ? PLASTER : look === 'metal' ? STEEL : wood;
+                    quad(s0, s1, l(s0), l(s1), h0, h1, vary(tone, look === 'plaster' || look === 'white' ? 0.008 : look === 'metal' ? 0.04 : 0.07));
+                }
+            }
+        }
+        if (look !== 'stone') return;
+        // rubble stones, in rows, clear of the openings
+        for (let y = low; y < Math.max(top(a), top((a + c) / 2), top(c)) - 0.04;) {
+            const rowH = 0.15 + random() * 0.09;
+            for (let s = a - random() * 0.2; s < c;) {
+                const w = 0.2 + random() * 0.26;
+                const s0 = Math.max(a, s), s1 = Math.min(c, s + w);
+                s += w;
+                if (s1 - s0 < 0.05) continue;
+                const y1 = Math.min(y + rowH, top(s0), top(s1));
+                if (y1 - y < 0.05) continue;
+                if (openings.some(o => s1 > o.from - 0.06 && s0 < o.to + 0.06 && y1 > levels[o.level].y + o.low - 0.06 && (o.high === ROOF || y < levels[o.level].y + o.high + 0.07))) continue;
+                quad(s0 + 0.008, s1 - 0.008, y + 0.008, y + 0.008, y1 - 0.008, y1 - 0.008, vary(STONE, 0.16), 0.01 + random() * 0.012);
+            }
+            y += rowH;
+        }
+    }
+
+    // ---- a room's wall, from inside ----
+    private wall(r: RoomSpec, side: Side) {
+        const openings = this.openings(r, side);
+        const y = this.plan.levels[r.level].y;
+        const look = r.wall ?? 'boards';
+        const top = (s: number) => side.axis === 'x' ? this.ceiling(r, s, side.at) : this.ceiling(r, side.at, s);
+        this.face(side, side.n * THICK, side.n, side.a + THICK, side.b - THICK, look, y, top, openings);
+        if (look === 'tiles' || look === 'stone' || look === 'metal' || look === 'sauna') return;
+        const doors = openings.filter(o => o.level === r.level && o.low < 0.2 && (PASSABLE.includes(o.kind) || o.kind === 'rail')).map(o => [o.from - 0.08, o.to + 0.08] as Span);
+        for (const [p, q] of minus([side.a + THICK, side.b - THICK], doors)) this.bar(side, p, q, y, y + 0.1, side.n * THICK, side.n * (THICK + 0.02), look === 'plaster' ? FRAME_WHITE : BEAM);
+    }
+
+    // A straight piece along a wall
+    private bar(line: { axis: 'x' | 'z'; at: number }, s0: number, s1: number, y0: number, y1: number, o0: number, o1: number, color: [number, number, number], m = parts.b) {
+        const lo = line.at + Math.min(o0, o1), hi = line.at + Math.max(o0, o1);
+        if (line.axis === 'x') block(s0, y0, lo, s1, y1, hi, color, m); else block(lo, y0, s0, hi, y1, s1, color, m);
+    }
+
+    // ---- the house from outside (seen from its balconies) ----
+    private outside(r: RoomSpec) {
+        const level = this.plan.levels[r.level], under = this.plan.levels[r.level - 1];
+        const low = under ? Math.min(level.y - 0.02, under.y + under.height + 0.03) : level.y - 0.8;     // (down to the ceiling below)
+        for (const side of sidesOf(r)) {
+            const others = this.indoor.filter(q => q !== r && q.level <= r.level && (q.tall ?? q.level) >= r.level).flatMap(q => sidesOf(q).filter(s => sameLine(s, side)).map(s => [s.a, s.b] as Span));
+            const top = (s: number) => (side.axis === 'x' ? this.ceiling(r, s, side.at) : this.ceiling(r, side.at, s)) + 0.12;
+            for (const [a, c] of minus([side.a, side.b], others)) {
+                this.face(side, -side.n * OUTER, -side.n, a === side.a ? a - OUTER : a, c === side.b ? c + OUTER : c, level.facade, low, top, this.openings(r, side));
+            }
+        }
+    }
+
+    // Outside or inside? how thick the wall is round an opening
+    private thickness(o: Opening): [number, number] {
+        const mid = (o.from + o.to) / 2;
+        const sides = this.indoor.filter(r => o.level >= r.level && o.level <= (r.tall ?? r.level)).flatMap(r => sidesOf(r)).filter(s => sameLine(s, o) && mid > s.a && mid < s.b);
+        const plus = sides.some(s => s.n > 0), minusSide = sides.some(s => s.n < 0);
+        return [minusSide ? -THICK - 0.012 : -OUTER - 0.02, plus ? THICK + 0.012 : OUTER + 0.02];
+    }
+
+    // ---- what's in an opening: a frame, glass, a railing ----
+    private frame(o: Opening) {
+        const y = this.plan.levels[o.level].y, [lo, hi] = this.thickness(o);
+        if (o.kind === 'gap') return;
+        if (o.kind === 'rail') {
+            // the edge of the floor, and the railing on it
+            this.bar(o, o.from, o.to, y - 0.32, y + 0.02, -0.07, 0.07, BEAM);
+            this.railing(o.axis, o.at, o.from, o.to, y);
+            return;
+        }
+        const y0 = y + o.low;
+        const color = o.kind === 'window' ? FRAME_WHITE : o.kind === 'glass' || o.kind === 'glassdoor' ? FRAME_DARK : o.kind === 'lift' ? STEEL : DARK_WOOD;
+        const t = o.kind === 'glass' ? 0.05 : 0.07;
+        if (o.high === ROOF) {
+            if (o.kind !== 'glass') return;
+            // glass right up under the slope of the roof
+            const room = this.indoor.find(r => o.level >= r.level && o.level <= (r.tall ?? r.level) && sidesOf(r).some(s => sameLine(s, o) && o.from >= s.a - 0.01 && o.to <= s.b + 0.01));
+            if (!room) return;
+            const up = (s: number) => (o.axis === 'x' ? this.ceiling(room, s, o.at) : this.ceiling(room, o.at, s)) - 0.22;
+            this.bar(o, o.from - t, o.from, y0, up(o.from), lo, hi, color);
+            this.bar(o, o.to, o.to + t, y0, up(o.to), lo, hi, color);
+            this.bar(o, o.from - t, o.to + t, y0 - t, y0, lo, hi, color);
+            const at = (s: number, yy: number, off = 0): Vec3Tuple => o.axis === 'x' ? [s, yy, o.at + off] : [o.at + off, yy, s];
+            parts.b.addSurface(1, 1, (r, c) => at(c ? o.to : o.from, up(c ? o.to : o.from), r ? hi : lo), { color: () => color, facing: [0, -1, 0] });
+            for (const s of [lo, hi]) parts.b.addSurface(1, 1, (r, c) => at(c ? o.to : o.from, up(c ? o.to : o.from) + (r ? 0.07 : -0.03), s), { color: () => color, facing: o.axis === 'x' ? [0, 0, s] : [s, 0, 0] });
+            parts.glassB.addSurface(1, 1, (r, c) => at(c ? o.to : o.from, r ? up(c ? o.to : o.from) : y0), { color: () => [255, 255, 255], facing: o.axis === 'x' ? [0, 0, 1] : [1, 0, 0] });
+            const cross = y + 2.6;
+            if (o.low < 1 && up((o.from + o.to) / 2) > cross + 0.5) this.bar(o, o.from, o.to, cross - 0.04, cross + 0.04, -0.05, 0.05, color);
+            return;
+        }
+        const y1 = y + o.high;
+        this.bar(o, o.from - t, o.from, y0, y1 + t, lo, hi, color);
+        this.bar(o, o.to, o.to + t, y0, y1 + t, lo, hi, color);
+        this.bar(o, o.from - t, o.to + t, y1, y1 + t, lo, hi, color);
+        if (o.kind !== 'window' && o.kind !== 'glass') return;
+        this.bar(o, o.from - t, o.to + t, y0 - 0.05, y0, lo - (lo < -0.15 ? 0.04 : 0.06), hi + (hi > 0.15 ? 0.04 : 0.06), color);          // the sill
+        this.bar(o, o.from, o.to, y0, y1, -0.004, 0.004, [255, 255, 255], parts.glassB);
+        if (o.kind === 'window') {
+            const mid = (o.from + o.to) / 2;
+            this.bar(o, mid - 0.022, mid + 0.022, y0, y1, -0.03, 0.03, color);
+            if (o.high - o.low > 0.8) this.bar(o, o.from, o.to, y1 - 0.36, y1 - 0.33, -0.025, 0.025, color);
+        }
+    }
+
+    // A railing along a line: turned wood, or glass with a steel rail
+    private railing(axis: 'x' | 'z', at: number, from: number, to: number, y: number) {
+        const line = { axis, at }, length = to - from;
+        if (length < 0.1) return;
+        if (this.plan.rail === 'glass') {
+            this.bar(line, from + 0.02, to - 0.02, y + 0.06, y + RAIL - 0.06, -0.006, 0.006, [255, 255, 255], parts.glassB);
+            this.bar(line, from, to, y + RAIL - 0.05, y + RAIL, -0.025, 0.025, STEEL);
+            const n = Math.max(1, Math.round(length / 1.6));
+            for (let i = 0; i <= n; i++) { const s = from + length * i / n; this.bar(line, s - 0.02, s + 0.02, y, y + RAIL - 0.05, -0.02, 0.02, STEEL); }
+            return;
+        }
+        this.bar(line, from, to, y + RAIL - 0.07, y + RAIL, -0.05, 0.05, OAK);
+        this.bar(line, from, to, y + 0.1, y + 0.16, -0.03, 0.03, OAK);
+        const n = Math.max(1, Math.round(length / 1.5));
+        for (let i = 0; i <= n; i++) { const s = from + 0.04 + (length - 0.08) * i / n; this.bar(line, s - 0.04, s + 0.04, y, y + RAIL + 0.04, -0.04, 0.04, BEAM); }
+        const m = Math.round(length / 0.13);
+        for (let i = 1; i < m; i++) { const s = from + length * i / m; this.bar(line, s - 0.014, s + 0.014, y + 0.16, y + RAIL - 0.07, -0.014, 0.014, OAK); }
+    }
+
+    // The open sides of a balcony or terrace
+    openEdges(r: RoomSpec): { side: Side; spans: Span[] }[] {
+        return sidesOf(r).map(side => ({
+            side, spans: minus([side.a, side.b], this.plan.rooms.filter(q => q !== r && q.level === r.level).flatMap(q => sidesOf(q).filter(s => sameLine(s, side)).map(s => [s.a, s.b] as Span)))
+        }));
+    }
+    private terraceEdge(r: RoomSpec) {
+        for (const { side, spans } of this.openEdges(r)) for (const [a, c] of spans) this.railing(side.axis, side.at + side.n * 0.07, a, c, this.plan.levels[r.level].y);
+    }
+
+    // ---- stairs ----
+    private stair(st: Stair) {
+        const lower = this.plan.levels[st.level], upper = this.plan.levels[st.level + 1];
+        const rise = upper.y - lower.y, run = stairRun(st), w = stairWidth(st) / 2;
+        const steps = Math.round(rise / 0.18);
+        const degrees = st.up === '+z' ? 0 : st.up === '-z' ? 180 : st.up === '+x' ? 90 : -90;
+        const foot = offStair(st, 0, 0);
+        const flip = degrees === 180 || degrees === 90 ? 1 : -1;            // (which side of it is the low one)
+        parts.onLevel(st.level, lower.y);
+        place(foot.x, foot.z, degrees, 1, 1, () => {
+            const b = parts.b;
+            const wood = st.look === 'stone' ? shade(STONE, 0.95) : st.look === 'glass' ? shade(parts.FLOOR, 1.05) : OAK;
+            for (let i = 0; i < steps; i++) {
+                const y = (i + 1) * rise / steps, z0 = i * run / steps, z1 = (i + 1) * run / steps;
+                if (st.look === 'glass') block(-w + 0.04, y - 0.07, z0 - 0.02, w - 0.04, y, z1 + 0.03, vary(wood, 0.04));
+                else if (st.look === 'stone') block(-w, y - rise / steps - 0.12, z0, w, y, z1 + 0.001, vary(wood, 0.07));
+                else {
+                    block(-w, y - 0.04, z0 - 0.02, w, y, z1, vary(wood, 0.05));
+                    block(-w, y - rise / steps, z0, w, y - 0.04, z0 + 0.02, shade(wood, 0.8));
+                }
+            }
+            if (st.look !== 'stone') {
+                const beam = st.look === 'glass' ? FRAME_DARK : BEAM;
+                for (const x of st.look === 'glass' ? [-0.12, 0.08] : [-w, w - 0.04]) {
+                    for (const [o, n] of [[0, -1], [0.04, 1]]) rect(b, [x + o, -0.24 + (st.look === 'glass' ? 0 : 0.12), 0], [0, rise, run], [0, 0.24, 0], [n, 0, 0], beam);
+                    rect(b, [x, -0.24 + (st.look === 'glass' ? 0 : 0.12), 0], [0.04, 0, 0], [0, rise, run], [0, -1, 0.7], beam);
+                    if (st.look !== 'glass') rect(b, [x, 0.12, 0], [0.04, 0, 0], [0, rise, run], [0, 1, -0.7], beam);
+                }
+            }
+            // the handrail on its open sides
+            for (const which of st.rails) {
+                const x = (which === 'low' ? flip : -flip) * (w - 0.03);
+                if (this.plan.rail === 'glass' && st.look !== 'stone') {
+                    rect(parts.glassB, [x, 0.12, 0], [0, rise, run], [0, 0.8, 0], [1, 0, 0], [255, 255, 255]);
+                    b.addBeam([x, 0.96, 0], [x, rise + 0.96, run], 0.028, STEEL, 8);
+                } else {
+                    b.addBeam([x, 0.95, 0], [x, rise + 0.95, run], 0.035, OAK, 6);
+                    const n = Math.round(run / 0.24);
+                    for (let i = 0; i <= n; i++) { const t = i / n; block(x - 0.015, t * rise, t * run - 0.015, x + 0.015, t * rise + 0.95, t * run + 0.015, i % n === 0 ? BEAM : OAK); }
+                }
+            }
+        }, false);
+        // the railing round the hole on the floor above
+        if (!st.hole) return;
+        const y = upper.y, zWay = st.up.endsWith('z');
+        for (const which of st.rails) {
+            if (zWay) this.railing('z', which === 'low' ? st.x0 : st.x1, st.z0, st.z1, y); else this.railing('x', which === 'low' ? st.z0 : st.z1, st.x0, st.x1, y);
+        }
+        const start = st.up === '+z' ? st.z0 : st.up === '-z' ? st.z1 : st.up === '+x' ? st.x0 : st.x1;
+        if (!this.plan.stairs.some(q => q !== st && q.level === st.level + 1 && Math.abs(q.x0 - st.x0) + Math.abs(q.z0 - st.z0) < 0.1)) {
+            this.railing(zWay ? 'x' : 'z', start, zWay ? st.x0 : st.z0, zWay ? st.x1 : st.z1, y);
+        }
+    }
+
+    // ---- roofs (seen from balconies and terraces) ----
+    private roofs() {
+        const b = parts.b;
+        for (const [i, level] of this.plan.levels.entries()) {
+            const roof = level.roof;
+            if (roof) {
+                const out = 0.75, along = 0.6, alongZ = roof.axis === 'x';
+                const [a, c] = alongZ ? [roof.x0, roof.x1] : [roof.z0, roof.z1];
+                const [e0, e1] = alongZ ? [roof.z0 - along, roof.z1 + along] : [roof.x0 - along, roof.x1 + along];
+                const mid = (a + c) / 2, pitch = (roof.ridge - roof.eave) / (mid - a);
+                for (const s of [-1, 1]) {
+                    // (cut short over a balcony, or it hangs in front of your eyes)
+                    const line = { axis: alongZ ? 'z' : 'x', at: s < 0 ? a : c };
+                    const balcony = this.plan.rooms.some(r => r.outdoor && r.level === i && sidesOf(r).some(q => sameLine(q, line)));
+                    const reach = balcony ? 0.3 : out, edge = s < 0 ? a - reach : c + reach;
+                    const at = (p: number, e: number, up: number): Vec3Tuple => {
+                        const y = level.y + roof.ridge - Math.abs(p - mid) * pitch + up;
+                        return alongZ ? [p, y, e] : [e, y, p];
+                    };
+                    for (const [up, color, way] of [[0.1, FACADE_LARCH, -1], [0.52, SNOW, 1]] as [number, [number, number, number], number][]) {
+                        b.addSurface(1, 6, (r, k) => at(r ? edge : mid, e0 + (e1 - e0) * k / 6, up), { color: () => color, facing: [0, way, 0] });
+                    }
+                    b.addSurface(1, 1, (r, k) => at(edge, k ? e1 : e0, r ? 0.52 : 0.1), { color: r => (r ? SNOW : [120, 110, 100]), facing: alongZ ? [s, 0, 0] : [0, 0, s] });
+                    for (const e of [e0, e1]) b.addSurface(1, 1, (r, k) => at(k ? edge : mid, e, r ? 0.52 : 0.1), { color: r => (r ? SNOW : [120, 110, 100]), facing: alongZ ? [0, 0, e === e0 ? -1 : 1] : [e === e0 ? -1 : 1, 0, 0] });
+                }
+                continue;
+            }
+            // flat: snow on every part of it that no room stands on
+            const here = this.indoor.filter(r => r.level === i && r.tall === undefined), above = this.plan.rooms.filter(r => r.level === i + 1 || (r.tall ?? r.level) >= i + 1 && r.level <= i);
+            const y = level.y + level.height;
+            if (!here.length) continue;
+            for (const r of here) {
+                const x = r.x0, eaves = sidesOf(r).map(side => above.length ? 0 : minus([side.a, side.b], here.filter(q => q !== r).flatMap(q => sidesOf(q).filter(s => sameLine(s, side)).map(s => [s.a, s.b] as Span))).length === 1 ? 0.55 : 0);
+                const whole = { x0: x - eaves[2], x1: r.x1 + eaves[3], z0: r.z0 - eaves[0], z1: r.z1 + eaves[1] };
+                for (const p of lessHoles(whole, above)) {
+                    block(p.x0, y + 0.05, p.z0, p.x1, y + 0.14, p.z1, FACADE_LARCH, b, 't');
+                    block(p.x0, y + 0.14, p.z0, p.x1, y + 0.34, p.z1, SNOW, b, 'b');
+                }
+            }
+        }
+    }
+
+    // ---- the front door, on the inside of its wall ----
+    private frontDoor(d: NonNullable<HomePlan['frontDoor']>) {
+        const y = this.plan.levels[d.level].y, line = { axis: d.axis, at: d.at }, n = d.inward;
+        const bar = (s0: number, s1: number, y0: number, y1: number, o0: number, o1: number, color: [number, number, number]) => this.bar(line, d.middle + s0, d.middle + s1, y + y0, y + y1, n * (THICK + o0), n * (THICK + o1), color);
+        bar(-0.6, -0.5, 0, 2.18, -0.02, 0.06, DARK_WOOD);
+        bar(0.5, 0.6, 0, 2.18, -0.02, 0.06, DARK_WOOD);
+        bar(-0.6, 0.6, 2.08, 2.18, -0.02, 0.06, DARK_WOOD);
+        for (let k = 0; k < 6; k++) bar(-0.5 + k / 6 + 0.004, -0.5 + (k + 1) / 6 - 0.004, 0, 2.08, 0, 0.03, vary([120, 78, 44], 0.06));
+        for (const yy of [0.35, 1.65]) bar(-0.46, 0.46, yy, yy + 0.12, 0.03, 0.05, [104, 66, 36]);
+        bar(0.36, 0.4, 0.98, 1.12, 0.03, 0.04, IRON);
+        bar(0.28, 0.4, 1.05, 1.07, 0.08, 0.1, IRON);
+        parts.onLevel(d.level, y);
+        const mat = n * (THICK + 0.45);
+        place(d.axis === 'x' ? d.middle : d.at + mat, d.axis === 'x' ? d.at + mat : d.middle, d.axis === 'x' ? 0 : 90, 1, 1, () => block(-0.45, 0, -0.28, 0.45, 0.015, 0.28, [64, 54, 44]), false);
+    }
 }
 
 export class HomeInterior {
     private readonly surfaceHeight: (x: number, z: number) => number;
-    private room: Room | null = null;
+    private readonly matterhorn: Point | null;
+    private room: Home | null = null;
     private readonly woodMaterial: pc.StandardMaterial;
     private readonly glassMaterial: pc.StandardMaterial;
     private readonly glowMaterial: pc.StandardMaterial;
     private readonly fireMaterial: pc.StandardMaterial;
+    private readonly waterMaterial: pc.StandardMaterial;
     private readonly hint: HTMLDivElement;
     private shown = '';
     private keys = { enter: false, e: false, o: false };
     private fading: { t: number; then: () => void; back: boolean } | null = null;
     private time = 0;
 
-    constructor(surfaceHeight: (x: number, z: number) => number) {
+    constructor(surfaceHeight: (x: number, z: number) => number, matterhorn: Point | null = null) {
         this.surfaceHeight = surfaceHeight;
+        this.matterhorn = matterhorn;
         const wood = new pc.StandardMaterial();
         wood.diffuseVertexColor = true;
         wood.specular = new pc.Color(0.12, 0.11, 0.1);
@@ -579,7 +637,7 @@ export class HomeInterior {
         const glass = new pc.StandardMaterial();
         glass.diffuse = new pc.Color(0.05, 0.06, 0.07);
         glass.diffuseVertexColor = false;
-        glass.specular = new pc.Color(0.9, 0.9, 0.9);
+        glass.specular = new pc.Color(0.3, 0.3, 0.3);       // (more, and every lamp shines in it like a sun)
         glass.gloss = 0.92;
         glass.blendType = pc.BLEND_NORMAL;
         glass.opacity = 0.18;
@@ -604,6 +662,16 @@ export class HomeInterior {
         fire.useLighting = false;
         fire.update();
         this.fireMaterial = fire;
+
+        const water = new pc.StandardMaterial();
+        water.diffuseVertexColor = true;
+        water.specular = new pc.Color(0.8, 0.8, 0.8);
+        water.gloss = 0.9;
+        water.blendType = pc.BLEND_NORMAL;
+        water.opacity = 0.72;
+        water.depthWrite = false;
+        water.update();
+        this.waterMaterial = water;
 
         onHomeChanged(id => this.refresh(id));
         this.hint = document.createElement('div');
@@ -632,345 +700,376 @@ export class HomeInterior {
         this.fading = { t: 0, then, back: false };
     }
 
-    // ---------- building the room inside the real walls ----------
-    private build(site: HomeSite, keep: { x: number; z: number; heading: number; wasOnFoot: boolean } | null = null) {
-        const fx = -site.nx, fz = -site.nz;           // in from the door
-        const rx = fz, rz = -fx;                       // across (to the right, facing in)
-        const ox = site.wallX + fx * 0.7, oz = site.wallZ + fz * 0.7;
-        const world = (x: number, z: number): Point => [ox + rx * x + fx * z, oz + rz * x + fz * z];
-        const fits = (left: number, right: number, depth: number) => {
-            const m = 0.35;
-            const edge = (ax: number, az: number, bx: number, bz: number) => {
-                const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.5));
-                for (let i = 0; i <= n; i++) {
-                    const [x, z] = world(ax + (bx - ax) * i / n, az + (bz - az) * i / n);
-                    if (!inside(site.outline, x, z)) return false;
-                }
-                return true;
-            };
-            return edge(-left - m, -m * 0.2, right + m, -m * 0.2) && edge(-left - m, depth + m, right + m, depth + m)
-                && edge(-left - m, 0, -left - m, depth + m) && edge(right + m, 0, right + m, depth + m);
-        };
-        // as big as the building allows (within reason)
-        let left = 1, right = 1, depth = 2;
-        const kind = site.property.kind;
-        const big = kind === 'MOUNTAIN RESTAURANT' || kind === 'PENTHOUSE' || kind === 'CHALET WITH MATTERHORN VIEW';
-        const most = big ? 8 : 5.5, deepest = big ? 13 : 9;
-        for (let grown = true; grown;) {
-            grown = false;
-            if (depth < deepest && fits(left, right, depth + 0.25)) { depth += 0.25; grown = true; }
-            if (left < most && fits(left + 0.25, right, depth)) { left += 0.25; grown = true; }
-            if (right < most && fits(left, right + 0.25, depth)) { right += 0.25; grown = true; }
-        }
-        // (a tiny or awkward building: a small room anyway)
-        left = Math.max(left, 1.7); right = Math.max(right, 1.7); depth = Math.max(depth, 3.6);
+    // Where a home's floor plan goes: from its front door inwards, or (the
+    // penthouse) in the end of the building's biggest rectangle that looks
+    // at the Matterhorn
+    private frame(site: HomeSite, plan: HomePlan): { ox: number; oz: number; fx: number; fz: number } {
+        if (!plan.ownFrame) return { ox: site.wallX, oz: site.wallZ, fx: -site.nx, fz: -site.nz };
+        const r = innerRectangle(site.outline);
+        const longU = r.halfU >= r.halfV;
+        let fx = longU ? r.ux : -r.uz, fz = longU ? r.uz : r.ux;
+        const target = this.matterhorn ?? [r.x, r.z + 1000];
+        if (fx * (target[0] - r.x) + fz * (target[1] - r.z) < 0) { fx = -fx; fz = -fz; }
+        const deep = Math.max(...plan.rooms.map(q => q.z1)) + 1.1;
+        const half = Math.max(r.halfU, r.halfV);
+        return { ox: r.x + fx * (half - deep), oz: r.z + fz * (half - deep), fx, fz };
+    }
 
-        // the floor: above the ground everywhere in the room (on a slope
-        // the uphill side decides); a flat high up for the top floors
-        let floor = -Infinity;
-        for (let x = -left; x <= right; x += 1) for (let z = 0; z <= depth; z += 1) {
-            const [wx, wz] = world(x, z);
-            floor = Math.max(floor, this.surfaceHeight(wx, wz));
-        }
-        floor += 0.06;
-        if (kind === 'PENTHOUSE') floor += Math.max(2, (site.levels || 5) - 1) * 3.1;
-        else if (kind === 'APARTMENT ON BAHNHOFSTRASSE') floor += 3.2;
-        const height = kind === 'PENTHOUSE' || kind === 'MOUNTAIN RESTAURANT' ? 3.0 : kind === 'CHALET WITH MATTERHORN VIEW' ? 2.8 : 2.5;
+    // ---------- building it ----------
+    private build(site: HomeSite, keep: Keep | null = null) {
+        const plan = homePlan(site.property.kind);
+        const { ox, oz, fx, fz } = this.frame(site, plan);
+        const rx = fz, rz = -fx;
+        const world = (x: number, z: number) => ({ x: ox + rx * x + fx * z, z: oz + rz * x + fz * z });
 
-        seed = Math.abs(Math.round(site.wallX * 13 + site.wallZ * 7)) % 100000 + 7;
-        // the look you chose (homeStyle.ts)
+        // how high: over the highest ground under it, or down from the eaves
+        let ground = -Infinity;
+        for (const r of plan.rooms) {
+            if (r.level !== 0) continue;
+            for (let x = r.x0; x <= r.x1 + 0.9; x += 1) for (let z = r.z0; z <= r.z1 + 0.9; z += 1) {
+                const p = world(Math.min(x, r.x1), Math.min(z, r.z1));
+                ground = Math.max(ground, this.surfaceHeight(p.x, p.z));
+            }
+        }
+        const top = wallTopOf(site.outline);
+        const base = plan.belowTop !== undefined && top !== undefined ? top - plan.belowTop : ground + (plan.above ?? 6);
+
         const look = homeLook(site.property.id);
-        WALL = styleChoice(look, 'walls').color;
-        FLOOR = styleChoice(look, 'floor').color;
-        SOFA = styleChoice(look, 'fabric').color;
-        RUG = styleChoice(look, 'rug').color;
-        const duvet = styleChoice(look, 'duvet');
-        DUVET_A = duvet.color; DUVET_B = duvet.second ?? duvet.color;
-        b = new MeshBuilder(); glassB = new MeshBuilder(); glowB = new MeshBuilder();
-        turn = new pc.Mat4();
-        solids = [];
-        talls = [];
-        const W = left + right;
-        const restaurant = kind === 'MOUNTAIN RESTAURANT';
-        const panorama = kind === 'PENTHOUSE' || kind === 'CHALET WITH MATTERHORN VIEW';
-
-        // ---- furniture ----
-        // (where it stands against a wall, the windows leave it room)
-        const reserved: Record<'back' | 'left' | 'right' | 'front', [number, number][]> = { back: [], left: [], right: [], front: [[-0.8, 0.8]] };
-        let bedSpot: { x: number; z: number } | null = null;
-        let fireAt: { x: number; z: number; stove: boolean } | null = null;
-        const lightsAt: { x: number; z: number; y: number }[] = [];
-        if (restaurant) {
-            const barLength = Math.min(5, depth - 3);
-            if (barLength > 2) {
-                place(right - 0.6, 1.8 + barLength / 2, -90, barLength + 0.4, 1.6, () => barCounter(barLength));
-                reserved.right.push([1.4, 2.2 + barLength]);
-            }
-            for (let z = 2.4; z < depth - 0.9; z += 2.3) {
-                for (let x = -left + 1.2; x < right - (barLength > 2 ? 2.4 : 1); x += 2.2) {
-                    if (Math.abs(x) < 1 && z < 3) continue;
-                    place(x, z, 0, 0.9, 1.6, () => tableWithChairs(0.8, 0.8, true));
-                    lightsAt.push({ x, z, y: height - 0.9 });
-                }
-            }
-            place(-left + 0.06, depth / 2, 90, 0.1, 0.1, () => { b.transform!.mul(new pc.Mat4().setTranslate(0, 1.4, 0)); painting(0.9, 0.6); }, false);
-        } else {
-            const roomy = W >= 4.6 && depth >= 4.6;
-            // the fire against the back wall, the sofa and rug before it
-            const fireX = roomy ? Math.min(right - 1.1, Math.max(-left + 1.2, right - W * 0.32)) : right - 0.6;
-            if (roomy) {
-                place(fireX, depth - 0.33, 180, 2.0, 1.0, () => fireplace(height));
-                reserved.back.push([fireX - 1.1, fireX + 1.1]);
-                fireAt = { x: fireX, z: depth - 0.55, stove: false };
-                if (depth >= 5.4) {
-                    place(fireX, depth - 2.15, 0, 1.2, 0.7, () => coffeeTable());
-                    place(fireX, depth - 2.1, 0, 2.6, 1.9, () => rug(2.6, 1.9), false);
-                    place(fireX, depth - 3.35, 0, Math.min(2.2, W * 0.45) + 0.1, 0.95, () => sofa(Math.min(2.2, W * 0.45)));
-                    lightsAt.push({ x: fireX, z: depth - 2.2, y: height - 0.75 });
-                }
-            } else {
-                place(fireX, depth - 0.5, 180, 0.8, 0.8, () => woodStove());
-                reserved.back.push([fireX - 0.6, fireX + 0.6]);
-                fireAt = { x: fireX, z: depth - 0.45, stove: true };
-            }
-            // the bed: back corner, head against the back wall
-            const bedWidth = W >= 4.2 ? 1.6 : 1.2;
-            if (fireX - 1.1 > -left + bedWidth + 0.35 || !roomy) {
-                const bx = -left + bedWidth / 2 + 0.12;
-                place(bx, depth - 1.17, 180, bedWidth + 0.1, 2.2, () => bed(bedWidth));
-                place(bx + bedWidth / 2 + 0.3, depth - 0.25, 180, 0.45, 0.4, () => nightstand());
-                reserved.back.push([-left, bx + bedWidth / 2 + 0.55]);
-                bedSpot = { x: bx, z: depth - 1.2 };
-            }
-            // the kitchen along the right wall, near the door
-            const kitchenLength = Math.min(3.2, depth - (roomy ? 4.6 : 2.6));
-            if (kitchenLength >= 1.6) {
-                place(right - 0.31, 1.0 + kitchenLength / 2, -90, kitchenLength, 0.64, () => kitchen(kitchenLength, height));
-                reserved.right.push([0.9, 1.1 + kitchenLength]);
-            }
-            // the dining table in the middle on the left
-            const tableZ = Math.min(depth * 0.42, depth - 3.4);
-            if (W >= 4 && tableZ > 1.6) {
-                const tx = -left + Math.max(1.1, W * 0.28);
-                place(tx, tableZ, 90, 1.5, 1.9, () => tableWithChairs(1.4, 0.85));
-                lightsAt.push({ x: tx, z: tableZ, y: height - 0.85 });
-            } else if (tableZ > 1.4) {
-                place(-left + 0.6, tableZ, 90, 0.8, 1.4, () => tableWithChairs(0.75, 0.7));
-            }
-            // a bookshelf on the left wall near the door
-            if (depth > 4) {
-                place(-left + 0.17, 1.4, 90, 1.0, 0.34, () => bookshelf(height));
-                reserved.left.push([0.8, 2.0]);
-            }
-            // skis by the door
-            const rackX = left >= 2.3 ? -1.6 : right >= 2.3 ? 1.6 : 0;
-            if (rackX) {
-                place(rackX, 0.2, 0, 1.45, 0.4, () => skiRack());
-                reserved.front.push([rackX - 0.8, rackX + 0.8]);
-            }
-            // things on the walls
-            place(right - 0.02, depth * 0.55 + (kitchenLength >= 1.6 ? 0.8 : 0), -90, 0.1, 0.1, () => { b.transform!.mul(new pc.Mat4().setTranslate(0, 1.35, 0)); painting(0.7, 0.5); }, false);
-            if (left > 1.2) place(-left + 0.02, depth - 2.6, 90, 0.1, 0.1, () => { b.transform!.mul(new pc.Mat4().setTranslate(0, 1.45, 0)); cowbell(); }, false);
+        const floors = parts.startParts(look, Math.abs(Math.round(site.wallX * 13 + site.wallZ * 7)) % 100000 + 7, plan.levels.length);
+        const shell = new Shell(plan);
+        for (const [i, level] of plan.levels.entries()) {
+            parts.onLevel(i, level.y);
+            plan.furnish(i, level.height);
+            hangingLamps(i, plan, (r, x, z) => shell.ceiling(r, x, z) - level.y);
         }
-        // ---- your decorations (homeStyle.ts) ----
-        // On the floor: the first free spot along the walls (corners first),
-        // clear of the furniture and the way in
-        const clear = (x0: number, z0: number, x1: number, z1: number) =>
-            x0 > -left + 0.04 && x1 < right - 0.04 && z0 > 0.04 && z1 < depth - 0.04 &&
-            !(x1 > -1.0 && x0 < 1.0 && z0 < 1.5) &&
-            !solids.some(f => x1 > f.x0 - 0.12 && x0 < f.x1 + 0.12 && z1 > f.z0 - 0.12 && z0 < f.z1 + 0.12);
-        const onFloor = (w: number, d: number, build: () => void) => {
-            const spots: { x: number; z: number; deg: number; corner: number }[] = [];
-            const corner = (x: number, z: number) => Math.min(Math.hypot(x + left, z), Math.hypot(x - right, z), Math.hypot(x + left, z - depth), Math.hypot(x - right, z - depth));
-            for (let t = 0; t <= 1.001; t += 0.05) {
-                const x = -left + w / 2 + 0.08 + (W - w - 0.16) * t, z = d / 2 + 0.08 + (depth - d - 0.16) * t;
-                spots.push({ x, z: depth - d / 2 - 0.08, deg: 180, corner: corner(x, depth) });
-                spots.push({ x, z: d / 2 + 0.08, deg: 0, corner: corner(x, 0) });
-                spots.push({ x: -left + d / 2 + 0.08, z, deg: 90, corner: corner(-left, z) });
-                spots.push({ x: right - d / 2 - 0.08, z, deg: -90, corner: corner(right, z) });
-            }
-            spots.sort((p, q) => p.corner - q.corner);
-            for (const sp of spots) {
-                const across = Math.abs(sp.deg) === 90;
-                const hw = (across ? d : w) / 2, hd = (across ? w : d) / 2;
-                if (!clear(sp.x - hw, sp.z - hd, sp.x + hw, sp.z + hd)) continue;
-                place(sp.x, sp.z, sp.deg, w, d, build);
-                return true;
-            }
-            return false;
+        shell.build();
+        const outsideLamps = this.wallLamps(plan);
+        const framed = this.decorate(plan, shell, look, floors);
+
+        // ---- into the world ----
+        const entity = new pc.Entity('Home Interior');
+        const add = (m: MeshBuilder, material: pc.Material, shadows: boolean, to = entity) => {
+            if (m.vertexCount === 0) return;
+            const child = new pc.Entity();
+            child.addComponent('render', { meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), material)], castShadows: shadows, receiveShadows: true });
+            to.addChild(child);
         };
-        // On a wall: a stretch of the left, right or back wall that nothing
-        // else uses (the windows then keep out of its way)
-        const onWall = (w: number, build: () => void): boolean => {
-            const sides: { name: 'left' | 'right' | 'back'; length: number }[] = [{ name: 'back', length: W }, { name: 'left', length: depth }, { name: 'right', length: depth }];
-            for (const side of sides) {
-                for (let t = 0.5, k = 0; k < 12; k++, t += (k % 2 ? 1 : -1) * k * 0.04) {
-                    // (from the middle outwards)
-                    const c = side.name === 'back' ? -left + W * t : depth * t;
-                    const a0 = c - w / 2 - 0.15, a1 = c + w / 2 + 0.15;
-                    const low = side.name === 'back' ? -left : 1.2, high = side.name === 'back' ? right : depth;
-                    if (a0 < low + 0.1 || a1 > high - 0.1) continue;
-                    if (reserved[side.name].some(([r0, r1]) => a1 > r0 && a0 < r1)) continue;
-                    reserved[side.name].push([a0, a1]);
-                    if (side.name === 'back') place(c, depth - 0.02, 180, w, 0.1, build, false);
-                    else if (side.name === 'left') place(-left + 0.02, c, 90, w, 0.1, build, false);
-                    else place(right - 0.02, c, -90, w, 0.1, build, false);
-                    return true;
+        add(parts.b, this.woodMaterial, true);
+        add(parts.glassB, this.glassMaterial, false);
+        add(parts.glowB, this.glowMaterial, false);
+        add(parts.waterB, this.waterMaterial, false);
+        entity.setPosition(ox, base, oz);
+        entity.setEulerAngles(0, Math.atan2(fx, fz) * 180 / Math.PI, 0);
+        app.root.addChild(entity);
+        const doors = this.hangDoors(plan, entity, add);
+        const photos = this.hangPhotos(framed, entity);
+
+        // ---- the walls and furniture to walk round, floor by floor ----
+        const solids = floors.map(f => f.solids), talls = floors.map(f => f.talls);
+        for (const r of plan.rooms) {
+            const strip = (side: Side, a: number, c: number): Footprint => side.axis === 'x'
+                ? { x0: a, x1: c, z0: side.at - THICK, z1: side.at + THICK } : { x0: side.at - THICK, x1: side.at + THICK, z0: a, z1: c };
+            if (r.outdoor) {
+                for (const { side, spans } of shell.openEdges(r)) for (const [a, c] of spans) {
+                    solids[r.level].push(strip(side, a, c));
+                    talls[r.level].push(strip(side, a, c));
+                }
+                continue;
+            }
+            for (const side of sidesOf(r)) {
+                const ways = plan.openings.filter(o => o.level === r.level && sameLine(o, side) && PASSABLE.includes(o.kind)).map(o => [o.from, o.to] as Span);
+                for (const [a, c] of minus([side.a, side.b], ways)) solids[r.level].push(strip(side, a, c));
+                const seen = plan.openings.filter(o => o.level === r.level && sameLine(o, side) && o.kind === 'rail').map(o => [o.from, o.to] as Span);
+                for (const [a, c] of minus([side.a, side.b], [...ways, ...seen])) talls[r.level].push(strip(side, a, c));
+            }
+        }
+        for (const st of plan.stairs) {
+            const f = { x0: st.x0, x1: st.x1, z0: st.z0, z1: st.z1 };
+            solids[st.level].push(f);
+            solids[st.level + 1].push(f);
+            // (the camera can't go under its high half)
+            const half = offStair(st, stairRun(st) / 2, 0), end = offStair(st, stairRun(st), 0), w = stairWidth(st) / 2;
+            talls[st.level].push(st.up.endsWith('z') ? { x0: st.x0, x1: st.x1, z0: Math.min(half.z, end.z), z1: Math.max(half.z, end.z) } : { x0: Math.min(half.x, end.x), x1: Math.max(half.x, end.x), z0: half.z - w, z1: half.z + w });
+        }
+
+        const lamps: Lamp[] = [];
+        const lightAt = (x: number, y: number, z: number, color: pc.Color, range: number) => {
+            const light = new pc.Entity('Home Lamp');
+            light.addComponent('light', { type: 'omni', color, intensity: 0, range, castShadows: false });
+            light.setLocalPosition(x, y, z);
+            entity.addChild(light);
+            return light;
+        };
+        plan.rooms.forEach((r, i) => {
+            const y = plan.levels[r.level].y, list = r.lamps ?? [];
+            const size = Math.max(r.x1 - r.x0, r.z1 - r.z0);
+            for (const [x, z] of list) {
+                const up = Math.min(shell.ceiling(r, x, z) - y - 0.4, r.lampLess ? 2.8 : 2.1);
+                lamps.push({ entity: lightAt(x, y + up, z, new pc.Color(1, 0.82, 0.62), Math.max(4.5, Math.min(11, size * (list.length > 1 ? 0.75 : 1)))), room: i, bright: 0.85 / Math.sqrt(Math.max(1, list.length * 0.7)), lit: 0, fire: false });
+            }
+        });
+        for (const l of outsideLamps) lamps.push({ entity: lightAt(l.x, l.y, l.z, new pc.Color(1, 0.78, 0.5), 7), room: l.room, bright: 0.7, lit: 0, fire: false });
+        const fires: Home['fires'] = [];
+        for (const f of plan.fires) {
+            const flames = new MeshBuilder();
+            for (let k = 0; k < 7; k++) {
+                const x = (random() - 0.5) * 0.5, z = (random() - 0.5) * 0.3, h = 0.2 + random() * 0.3;
+                flames.addLoft([{ x, y: 0, z, w: 0.07, d: 0.05 }, { x, y: h * 0.4, z, w: 0.05, d: 0.04 }, { x: x + 0.02, y: h, z, w: 0.004, d: 0.004 }], { sides: 8, steps: 2, color: () => [255, 255, 255] });
+            }
+            const y = plan.levels[f.level].y + f.y;
+            const fire = new pc.Entity('Home Fire');
+            fire.addComponent('render', { meshInstances: [new pc.MeshInstance(flames.toMesh(app.graphicsDevice), this.fireMaterial)], castShadows: false });
+            fire.setLocalPosition(f.x, y, f.z);
+            entity.addChild(fire);
+            fires.push({ entity: fire, size: f.size });
+            const inRoom = plan.rooms.findIndex(r => r.level === f.level && f.x > r.x0 && f.x < r.x1 && f.z > r.z0 && f.z < r.z1);
+            lamps.push({ entity: lightAt(f.x, y + 0.45, f.z, new pc.Color(1, 0.5, 0.18), 5.5), room: inRoom, bright: plan.rooms[inRoom]?.outdoor ? 0.8 : 1.4, lit: 0, fire: true });
+        }
+
+        this.room = {
+            site, plan, entity, ox, oz, base, rx, rz, fx, fz, solids, talls, doors, lamps, fires,
+            near: this.neighbours(plan), level: keep?.level ?? plan.start.level, stair: keep?.stair ?? null, at: -1,
+            lift: { way: plan.lift && !keep ? 'up' : 'still', t: 0 },
+            wasOnFoot: keep ? keep.wasOnFoot : player.onFoot, photos
+        };
+
+        // the real building's walls and roof out of the way (HOME_CUT_CHUNK)
+        {
+            const rooms = plan.rooms.filter(r => !r.outdoor);
+            const x0 = Math.min(...rooms.map(r => r.x0)) - plan.margin.x0, x1 = Math.max(...rooms.map(r => r.x1)) + plan.margin.x1;
+            const z0 = Math.min(...rooms.map(r => r.z0)) - plan.margin.z0, z1 = Math.max(...rooms.map(r => r.z1)) + plan.margin.z1;
+            const c = world((x0 + x1) / 2, (z0 + z1) / 2), last = plan.levels[plan.levels.length - 1];
+            setHomeCut([c.x, c.z, rx, rz], [(x1 - x0) / 2, (z1 - z0) / 2, base - 0.15, base + last.y + last.height + plan.margin.top]);
+        }
+
+        if (keep) {
+            // (built again round you: you stay where you were)
+            Object.assign(player, { x: keep.x, z: keep.z, heading: keep.heading, speed: 0, walkSpeed: 0 });
+            this.settle(0);
+            return;
+        }
+        const start = world(plan.start.x, plan.start.z);
+        Object.assign(player, {
+            x: start.x, z: start.z, y: base + plan.levels[plan.start.level].y, speed: 0, walkSpeed: 0, airborne: false, verticalVelocity: 0,
+            heading: ((Math.atan2(fx, fz) * 180 / Math.PI + plan.start.heading) % 360 + 540) % 360 - 180, onFoot: true, skinning: false, landedRotation: 0, carvingLean: 0
+        });
+        stowSkis(true);
+        setIndoorWalk((dt, input) => this.walk(dt, input));
+        setIndoorView((position, target) => this.view(position, target));
+        this.settle(1);
+        snapCamera();
+        showTrick(site.property.name.toUpperCase(), 2);
+    }
+
+    // Lamps on the house wall by each balcony and terrace, between its
+    // windows and doors (a long terrace has two or three)
+    private wallLamps(plan: HomePlan): { x: number; y: number; z: number; room: number }[] {
+        const lamps: { x: number; y: number; z: number; room: number }[] = [];
+        plan.rooms.forEach((r, room) => {
+            if (!r.outdoor) return;
+            const y = plan.levels[r.level].y;
+            for (const side of sidesOf(r)) {
+                const walls = plan.rooms.filter(q => !q.outdoor && q.level === r.level).flatMap(q => sidesOf(q).filter(s => sameLine(s, side)).map(s => [Math.max(s.a, side.a), Math.min(s.b, side.b)] as Span)).filter(([a, c]) => c - a > 0.4);
+                if (!walls.length) continue;
+                const from = Math.min(...walls.map(w => w[0])), to = Math.max(...walls.map(w => w[1]));
+                const count = Math.max(1, Math.min(3, Math.round((to - from) / 6)));
+                for (let i = 0; i < count; i++) {
+                    const want = from + (to - from) * (i + 0.5) / count;
+                    const spots = Array.from({ length: 81 }, (_, k) => want + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.06)
+                        .filter(s => walls.some(([a, c]) => s > a + 0.12 && s < c - 0.12) && !plan.openings.some(o => o.level === r.level && sameLine(o, side) && s > o.from - 0.13 && s < o.to + 0.13));
+                    // (glass from end to end: over it instead)
+                    const s = spots[0] ?? want, up = y + (spots.length ? 1.85 : 2.62);
+                    const n = side.n, face = side.at + n * OUTER;
+                    const box = (w: number, y0: number, y1: number, o0: number, o1: number, color: [number, number, number], m = parts.b) => {
+                        const lo = face + Math.min(n * o0, n * o1), hi = face + Math.max(n * o0, n * o1);
+                        if (side.axis === 'x') block(s - w, up + y0, lo, s + w, up + y1, hi, color, m); else block(lo, up + y0, s - w, hi, up + y1, s + w, color, m);
+                    };
+                    box(0.05, -0.12, 0.14, 0, 0.03, IRON);
+                    box(0.06, 0.1, 0.13, 0.03, 0.17, IRON);
+                    box(0.045, -0.08, 0.1, 0.055, 0.145, [255, 214, 150], parts.glowB);
+                    const at = side.at + n * (OUTER + 0.4);
+                    lamps.push({ x: side.axis === 'x' ? s : at, y: up, z: side.axis === 'x' ? at : s, room });
                 }
             }
-            return false;
+        });
+        return lamps;
+    }
+
+    // The rooms you can see (some of) from each room: through a doorway,
+    // an open side, over a railing, up or down the stairs
+    private neighbours(plan: HomePlan): Set<number>[] {
+        const wide: [number, number][] = [], doors: [number, number][] = [];
+        for (const o of plan.openings) {
+            if (!PASSABLE.includes(o.kind) && o.kind !== 'rail') continue;
+            const mid = (o.from + o.to) / 2;
+            const both = plan.rooms.map((r, i) => ({ r, i })).filter(({ r }) => o.level >= r.level && o.level <= (r.tall ?? r.level) && sidesOf(r).some(s => sameLine(s, o) && mid > s.a && mid < s.b)).map(q => q.i);
+            for (const a of both) for (const c of both) if (a !== c) (o.kind === 'door' || o.kind === 'glassdoor' || o.kind === 'lift' ? doors : wide).push([a, c]);
+        }
+        for (const st of plan.stairs) {
+            const p = offStair(st, -0.4, 0), q = offStair(st, stairRun(st) + 0.4, 0);
+            const a = this.roomAt(plan, st.level, p.x, p.z), c = this.roomAt(plan, st.level + 1, q.x, q.z);
+            if (a >= 0 && c >= 0) wide.push([a, c], [c, a]);
+        }
+        return plan.rooms.map((_, i) => {
+            const spread = (from: Set<number>) => { for (let grown = true; grown;) { grown = false; for (const [a, c] of wide) if (from.has(a) && !from.has(c)) { from.add(c); grown = true; } } return from; };
+            const here = spread(new Set([i]));
+            for (const [a, c] of doors) if (here.has(a)) here.add(c);
+            return here;
+        });
+    }
+
+    private roomAt(plan: HomePlan, level: number, x: number, z: number): number {
+        return plan.rooms.findIndex(r => r.level === level && x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+    }
+
+    // ---- the doors: each hangs on its hinge and swings away from you ----
+    private hangDoors(plan: HomePlan, entity: pc.Entity, add: (m: MeshBuilder, material: pc.Material, shadows: boolean, to?: pc.Entity) => void): HomeDoor[] {
+        const doors: HomeDoor[] = [];
+        for (const o of plan.openings) {
+            if (o.kind !== 'door' && o.kind !== 'glassdoor' && o.kind !== 'lift') continue;
+            const y = plan.levels[o.level].y, whole = o.to - o.from, two = o.kind === 'lift' || whole > 1.3;
+            const w = (two ? whole / 2 : whole) - 0.008, h = o.high - 0.012;
+            const leaves: Leaf[] = [];
+            for (const end of two ? [0, 1] : [0]) {
+                const wood = new MeshBuilder(), pane = new MeshBuilder();
+                if (o.kind === 'door') {
+                    const tone: [number, number, number] = [142, 96, 58];
+                    for (let k = 0; k < 5; k++) block(w * k / 5 + 0.002, 0.008, -0.02, w * (k + 1) / 5 - 0.002, h, 0.02, vary(tone, 0.06), wood);
+                    for (const yy of [0.18, 1.0, h - 0.24]) block(0.02, yy, -0.032, w - 0.02, yy + 0.11, 0.032, shade(tone, 0.86), wood);
+                } else if (o.kind === 'glassdoor') {
+                    for (const [x0, x1, y0, y1] of [[0, 0.08, 0.008, h], [w - 0.08, w, 0.008, h], [0.08, w - 0.08, 0.008, 0.2], [0.08, w - 0.08, h - 0.09, h]]) block(x0, y0, -0.025, x1, y1, 0.025, FRAME_DARK, wood);
+                    block(0.08, 0.2, -0.004, w - 0.08, h - 0.09, 0.004, [255, 255, 255], pane);
+                } else {
+                    block(0, 0.008, -0.02, w + 0.006, h, 0.02, [150, 146, 138], wood);
+                    block(w - 0.03, 0.3, 0.02, w - 0.02, h - 0.3, 0.024, [96, 92, 86], wood);
+                }
+                if (o.kind !== 'lift') for (const s of [-1, 1]) {          // the handle
+                    block(w - 0.1, 0.98, s * 0.025 - 0.008, w - 0.05, 1.14, s * 0.025 + 0.008 + s * 0.01, IRON, wood);
+                    block(w - 0.17, 1.05, s * 0.07 - 0.009, w - 0.06, 1.07, s * 0.07 + 0.009, IRON, wood);
+                    block(w - 0.08, 1.05, Math.min(0, s * 0.07), w - 0.062, 1.07, Math.max(0, s * 0.07), IRON, wood);
+                }
+                const leaf = new pc.Entity('Home Door');
+                add(wood, this.woodMaterial, true, leaf);
+                add(pane, this.glassMaterial, false, leaf);
+                const s = end ? o.to - 0.004 : o.from + 0.004;
+                const [x, z] = o.axis === 'x' ? [s, o.at] : [o.at, s];
+                leaf.setLocalPosition(x, y, z);
+                const base = (o.axis === 'x' ? 0 : -90) + (end ? 180 : 0);
+                leaf.setLocalEulerAngles(0, base, 0);
+                entity.addChild(leaf);
+                leaves.push({ entity: leaf, base, sign: end ? -1 : 1, slide: w * 0.94, x, z });
+            }
+            const mid = (o.from + o.to) / 2;
+            doors.push({ opening: o, x: o.axis === 'x' ? mid : o.at, z: o.axis === 'x' ? o.at : mid, leaves, open: 0, way: 1 });
+        }
+        return doors;
+    }
+
+    private moveDoors(r: Home, me: { x: number; z: number }, dt: number) {
+        for (const d of r.doors) {
+            const o = d.opening;
+            const same = r.stair ? r.stair.level === o.level || r.stair.level + 1 === o.level : r.level === o.level;
+            const away = Math.hypot(me.x - d.x, me.z - d.z), wide = (o.to - o.from) / 2;
+            const shut = o.kind === 'lift' && r.lift.way !== 'still';
+            const want = same && !shut && away < (d.open > 0.02 ? 2.5 : 1.0 + wide) ? 1 : 0;
+            if (want && d.open < 0.02) d.way = (o.axis === 'x' ? me.z < d.z : me.x < d.x) ? 1 : -1;      // (away from you)
+            const before = d.open;
+            d.open += Math.sign(want - d.open) * Math.min(Math.abs(want - d.open), dt * 2.6);
+            if (d.open === before) continue;
+            const eased = d.open * d.open * (3 - 2 * d.open);
+            for (const leaf of d.leaves) {
+                if (o.kind === 'lift') {
+                    // (slides aside, into the wall)
+                    const by = -leaf.sign * leaf.slide * eased;
+                    leaf.entity.setLocalPosition(leaf.x + (o.axis === 'x' ? by : 0), leaf.entity.getLocalPosition().y, leaf.z + (o.axis === 'z' ? by : 0));
+                } else {
+                    const swing = 96 * eased * d.way * leaf.sign * (o.axis === 'x' ? -1 : 1);
+                    leaf.entity.setLocalEulerAngles(0, leaf.base + swing, 0);
+                }
+            }
+        }
+    }
+
+    // ---------- your decorations (homeStyle.ts) ----------
+    // Each goes to the first free spot in the home's living rooms: against
+    // a wall, clear of doors, windows, stairs and the furniture
+    private decorate(plan: HomePlan, shell: Shell, look: ReturnType<typeof homeLook>, floors: { solids: Footprint[] }[]) {
+        const rooms = plan.rooms.filter(r => r.decor).sort((a, c) => a.decor! - c.decor!);
+        const used: { level: number; axis: string; at: number; a: number; b: number }[] = [];
+        const taken = (r: RoomSpec, f: Footprint, room = 0.1) => floors[r.level].solids.some(s => f.x1 > s.x0 - room && f.x0 < s.x1 + room && f.z1 > s.z0 - room && f.z0 < s.z1 + room)
+            || plan.stairs.some(st => (st.level === r.level || st.level + 1 === r.level) && f.x1 > st.x0 - 0.9 && f.x0 < st.x1 + 0.9 && f.z1 > st.z0 - 0.9 && f.z0 < st.z1 + 0.9)
+            || plan.openings.some(o => {
+                if (o.level !== r.level || !PASSABLE.includes(o.kind)) return false;
+                const [x0, x1, z0, z1] = o.axis === 'x' ? [o.from, o.to, o.at - 1.1, o.at + 1.1] : [o.at - 1.1, o.at + 1.1, o.from, o.to];
+                return f.x1 > x0 - 0.1 && f.x0 < x1 + 0.1 && f.z1 > z0 && f.z0 < z1;
+            }) || (plan.exit.level === r.level && Math.hypot((f.x0 + f.x1) / 2 - plan.exit.x, (f.z0 + f.z1) / 2 - plan.exit.z) < 1.4);
+        const onFloor = (w: number, d: number, tall: number, build: (ceiling: number) => void) => {
+            for (const r of rooms) {
+                const y = plan.levels[r.level].y, g = THICK + 0.06;
+                const spots: { x: number; z: number; deg: number; corner: number }[] = [];
+                const corner = (x: number, z: number) => Math.min(...[r.x0, r.x1].flatMap(cx => [r.z0, r.z1].map(cz => Math.hypot(x - cx, z - cz))));
+                for (let t = 0; t <= 1.001; t += 0.05) {
+                    const x = r.x0 + w / 2 + g + (r.x1 - r.x0 - w - g * 2) * t, z = r.z0 + d / 2 + g + (r.z1 - r.z0 - d - g * 2) * t;
+                    for (const [sx, sz, deg] of [[x, r.z1 - d / 2 - g, 180], [x, r.z0 + d / 2 + g, 0], [r.x0 + d / 2 + g, z, 90], [r.x1 - d / 2 - g, z, -90]]) spots.push({ x: sx, z: sz, deg, corner: corner(sx, sz) });
+                }
+                spots.sort((p, q) => p.corner - q.corner);
+                for (const s of spots) {
+                    const across = Math.abs(s.deg) === 90, hw = (across ? d : w) / 2, hd = (across ? w : d) / 2;
+                    const f = { x0: s.x - hw, x1: s.x + hw, z0: s.z - hd, z1: s.z + hd };
+                    const room = Math.min(shell.ceiling(r, f.x0, s.z), shell.ceiling(r, f.x1, s.z), shell.ceiling(r, s.x, f.z0), shell.ceiling(r, s.x, f.z1)) - y;
+                    if (room < tall || taken(r, f)) continue;
+                    parts.onLevel(r.level, y);
+                    place(s.x, s.z, s.deg, w, d, () => build(room));
+                    return;
+                }
+            }
+        };
+        const onWall = (w: number, build: () => void) => {
+            for (const r of rooms) for (const side of sidesOf(r)) for (let k = 0; k < 15; k++) {
+                const t = 0.5 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.06;      // (from the middle outwards)
+                const c = side.a + (side.b - side.a) * t, a0 = c - w / 2 - 0.12, a1 = c + w / 2 + 0.12;
+                if (a0 < side.a + THICK || a1 > side.b - THICK) continue;
+                if (shell.openings(r, side).some(o => a1 > o.from - 0.1 && a0 < o.to + 0.1)) continue;
+                if (used.some(u => u.level === r.level && sameLine(u, side) && a1 > u.a && a0 < u.b)) continue;
+                const high = side.axis === 'x' ? Math.min(shell.ceiling(r, a0, side.at), shell.ceiling(r, a1, side.at)) : Math.min(shell.ceiling(r, side.at, a0), shell.ceiling(r, side.at, a1));
+                if (high - plan.levels[r.level].y < 2.25) continue;
+                const n = side.n, near = side.at + n * THICK, deep = side.at + n * 0.5;
+                const f = side.axis === 'x' ? { x0: a0, x1: a1, z0: Math.min(near, deep), z1: Math.max(near, deep) } : { x0: Math.min(near, deep), x1: Math.max(near, deep), z0: a0, z1: a1 };
+                if (taken(r, f, 0)) continue;
+                used.push({ level: r.level, axis: side.axis, at: side.at, a: a0, b: a1 });
+                parts.onLevel(r.level, plan.levels[r.level].y);
+                const deg = side.axis === 'x' ? (n > 0 ? 0 : 180) : n > 0 ? 90 : -90, at = side.at + n * (THICK + 0.01);
+                place(side.axis === 'x' ? c : at, side.axis === 'x' ? at : c, deg, w, 0.1, build, false);
+                return;
+            }
         };
         const framed: { m: pc.Mat4; x: number; y: number; w: number; h: number; picture: string }[] = [];
         if (shows(look, 'trophies')) {
-            const cups: RGB[] = [];
+            const cups: [number, number, number][] = [];
             for (const want of [1, 2, 3]) for (const r of Object.values(career.races)) if (r.place === want) cups.push(want === 1 ? GOLD : want === 2 ? SILVER : BRONZE);
-            onWall(1.3, () => trophyShelf(cups));
+            onWall(1.3, () => parts.trophyShelf(cups));
         }
         if (shows(look, 'photos')) {
             const pictures = photoThumbs().slice(0, 6);
             const width = pictures.length >= 3 ? 1.7 : pictures.length * 0.54 + 0.2;
             if (pictures.length) onWall(width, () => {
-                // (where the frames are, in the room: for the pictures, added after)
-                const m = b.transform!.clone();
-                for (const [i, f] of photoFrames(pictures.length).entries()) framed.push({ m, x: f.x, y: f.y, w: f.w, h: f.h, picture: pictures[i].picture });
+                // (where the frames are: for the pictures, added after)
+                const m = parts.b.transform!.clone();
+                for (const [i, f] of parts.photoFrames(pictures.length).entries()) framed.push({ m, x: f.x, y: f.y, w: f.w, h: f.h, picture: pictures[i].picture });
             });
         }
-        if (shows(look, 'skis')) onWall(0.95, () => skiWall(hexToRgb(settings.outfit.skis)));
-        if (shows(look, 'tree')) onFloor(1.1, 1.1, () => christmasTree(height));
-        if (shows(look, 'telescope')) onFloor(0.7, 0.8, () => telescope());
-        if (shows(look, 'plants')) { onFloor(0.4, 0.4, () => plant(true)); onFloor(0.35, 0.35, () => plant(false)); }
-        if (shows(look, 'lanterns')) { onFloor(0.25, 0.25, () => lantern()); onFloor(0.25, 0.25, () => lantern()); }
+        if (shows(look, 'skis')) onWall(0.95, () => parts.skiWall(hexToRgb(settings.outfit.skis)));
+        if (shows(look, 'tree')) onFloor(1.1, 1.1, 1.9, room => parts.christmasTree(room));
+        if (shows(look, 'telescope')) onFloor(0.7, 0.8, 1.5, () => parts.telescope());
+        if (shows(look, 'plants')) { onFloor(0.4, 0.4, 1.3, () => parts.plant(true)); onFloor(0.35, 0.35, 1, () => parts.plant(false)); }
+        if (shows(look, 'lanterns')) { onFloor(0.25, 0.25, 0.6, () => parts.lantern()); onFloor(0.25, 0.25, 0.6, () => parts.lantern()); }
+        return framed;
+    }
 
-        if (lightsAt.length === 0) lightsAt.push({ x: (right - left) / 2, z: depth / 2, y: height - 0.7 });
-        for (const l of lightsAt.slice(0, restaurant ? 8 : 4)) place(l.x, l.z, 0, 0.1, 0.1, () => pendant(l.y), false);
-
-        // ---- floor, ceiling, beams, walls ----
-        for (let x = -left, i = 0; x < right - 0.01; x += 0.19, i++) {
-            const x1 = Math.min(right, x + 0.19);
-            for (let z = -(random() * 1.5); z < depth;) {
-                const length = 1.4 + random() * 1.2;
-                const z0 = Math.max(0, z), z1 = Math.min(depth, z + length);
-                z += length;
-                if (z1 - z0 < 0.05) continue;
-                rect(b, [x, 0, z0], [x1 - x - 0.004, 0, 0], [0, 0, z1 - z0 - 0.004], [0, 1, 0], vary(FLOOR, 0.06));
-            }
-        }
-        rect(b, [-left, -0.002, 0], [W, 0, 0], [0, 0, depth], [0, 1, 0], shade(FLOOR, 0.55));   // (the gaps between boards)
-        for (let z = 0, i = 0; z < depth - 0.01; z += 0.16, i++) {
-            rect(b, [-left, height, z], [W, 0, 0], [0, 0, Math.min(0.155, depth - z)], [0, -1, 0], vary(WALL, 0.07));
-        }
-        for (let z = 1.2; z < depth - 0.4; z += 1.7) block(-left, height - 0.2, z - 0.08, right, height, z + 0.08, BEAM);
-
-        // walls: vertical pine boards, windows (picture windows in the
-        // big ones), the door in the front wall
-        const windowLow = panorama ? 0.35 : 0.85, windowHigh = panorama ? height - 0.3 : Math.min(2.05, height - 0.35);
-        const walls: { name: 'front' | 'back' | 'left' | 'right'; ax: number; az: number; tx: number; tz: number; length: number }[] = [
-            { name: 'front', ax: -left, az: 0, tx: 1, tz: 0, length: W },
-            { name: 'back', ax: right, az: depth, tx: -1, tz: 0, length: W },
-            { name: 'left', ax: -left, az: depth, tx: 0, tz: -1, length: depth },
-            { name: 'right', ax: right, az: 0, tx: 0, tz: 1, length: depth }
-        ];
-        for (const wall of walls) {
-            // where along the wall (in room x or z) a window may go
-            const pos = (s: number) => wall.tx !== 0 ? wall.ax + wall.tx * s : wall.az + wall.tz * s;
-            const blocked = (s0: number, s1: number) => reserved[wall.name].some(([a, c]) => {
-                const p0 = Math.min(pos(s0), pos(s1)), p1 = Math.max(pos(s0), pos(s1));
-                return p1 > a && p0 < c;
-            });
-            const openings: [number, number, number, number][] = [];
-            const width = panorama && wall.name !== 'front' ? 1.6 : 1.1;
-            const count = Math.floor((wall.length - 0.6) / (width + 1.2));
-            for (let i = 0; i < count; i++) {
-                const s = (wall.length / count) * (i + 0.5);
-                if (blocked(s - width / 2, s + width / 2)) continue;
-                openings.push([s - width / 2, s + width / 2, windowLow, windowHigh]);
-            }
-            let doorS = -1;
-            if (wall.name === 'front') {
-                doorS = left;
-                openings.push([doorS - 0.5, doorS + 0.5, 0, 2.08]);
-            }
-            const nx = -wall.tz, nz = wall.tx;       // into the room
-            const at = (s: number, y: number, out = 0): Vec3Tuple => [wall.ax + wall.tx * s + nx * out, y, wall.az + wall.tz * s + nz * out];
-            const edges = new Set<number>([0, wall.length]);
-            for (let s = 0.15; s < wall.length; s += 0.15) edges.add(Math.round(s * 1000) / 1000);
-            for (const o of openings) { edges.add(o[0]); edges.add(o[1]); }
-            const list = [...edges].filter(s => s >= 0 && s <= wall.length).sort((p, q) => p - q);
-            for (let i = 0; i < list.length - 1; i++) {
-                const s0 = list[i], s1 = list[i + 1];
-                if (s1 - s0 < 0.005) continue;
-                const mid = (s0 + s1) / 2;
-                let gaps = openings.filter(o => mid > o[0] && mid < o[1]).map(o => [o[2], o[3]]);
-                const spans: [number, number][] = [];
-                let y = 0;
-                gaps = gaps.sort((p, q) => p[0] - q[0]);
-                for (const [g0, g1] of gaps) { if (g0 > y) spans.push([y, g0]); y = Math.max(y, g1); }
-                if (y < height) spans.push([y, height]);
-                const tone = vary(WALL, 0.07);
-                for (const [y0, y1] of spans) {
-                    rect(b, at(s0, y0), [wall.tx * (s1 - s0), 0, wall.tz * (s1 - s0)], [0, y1 - y0, 0], [nx, 0, nz],
-                        (_r, c) => (c === 0 ? shade(tone, 0.8) : tone));
-                }
-            }
-            // skirting along the bottom
-            const skirt = (a: number, c: number) => {
-                if (c - a < 0.05) return;
-                const p = at(a, 0), q = at(c, 0.1, 0.025);
-                block(Math.min(p[0], q[0]), 0, Math.min(p[2], q[2]), Math.max(p[0], q[0]), 0.1, Math.max(p[2], q[2]), BEAM);
-            };
-            if (doorS >= 0) { skirt(0, doorS - 0.55); skirt(doorS + 0.55, wall.length); } else skirt(0, wall.length);
-            // frames, sills, mullions and glass
-            for (const [s0, s1, y0, y1] of openings) {
-                const isDoor = y0 === 0;
-                const frame = (a: number, c: number, ya: number, yc: number, depthIn: number) => {
-                    const p = at(a, ya, -0.06), q = at(c, yc, depthIn);
-                    block(Math.min(p[0], q[0]), ya, Math.min(p[2], q[2]), Math.max(p[0], q[0]), yc, Math.max(p[2], q[2]), isDoor ? DARK_WOOD : [236, 232, 224]);
-                };
-                frame(s0 - 0.07, s0, y0, y1 + 0.07, 0.05);
-                frame(s1, s1 + 0.07, y0, y1 + 0.07, 0.05);
-                frame(s0 - 0.07, s1 + 0.07, y1, y1 + 0.07, 0.05);
-                if (isDoor) {
-                    // the door itself: larch boards, a cross brace, a black iron handle
-                    const p = at(s0, 0, -0.04), q = at(s1, y1, -0.0);
-                    block(Math.min(p[0], q[0]), 0, Math.min(p[2], q[2]), Math.max(p[0], q[0]), y1, Math.max(p[2], q[2]), [120, 78, 44]);
-                    for (let k = 1; k < 6; k++) {
-                        const a = at(s0 + (s1 - s0) * k / 6 - 0.004, 0.02, 0.001), c = at(s0 + (s1 - s0) * k / 6 + 0.004, y1 - 0.02, 0.004);
-                        block(Math.min(a[0], c[0]), 0.02, Math.min(a[2], c[2]), Math.max(a[0], c[0]), y1 - 0.02, Math.max(a[2], c[2]), [84, 52, 28]);
-                    }
-                    for (const yy of [0.35, 1.7]) {
-                        const a = at(s0 + 0.04, yy, 0.0), c = at(s1 - 0.04, yy + 0.12, 0.025);
-                        block(Math.min(a[0], c[0]), yy, Math.min(a[2], c[2]), Math.max(a[0], c[0]), yy + 0.12, Math.max(a[2], c[2]), [110, 70, 38]);
-                    }
-                    const h0 = at(s1 - 0.12, 1.0, 0.0), h1 = at(s1 - 0.08, 1.06, 0.07);
-                    block(Math.min(h0[0], h1[0]), 1.0, Math.min(h0[2], h1[2]), Math.max(h0[0], h1[0]), 1.06, Math.max(h0[2], h1[2]), IRON);
-                    continue;
-                }
-                frame(s0 - 0.1, s1 + 0.1, y0 - 0.05, y0, 0.2);                      // the sill
-                frame((s0 + s1) / 2 - 0.025, (s0 + s1) / 2 + 0.025, y0, y1, 0.04);   // mullion
-                if (!panorama) frame(s0, s1, (y0 + y1) / 2 + 0.2, (y0 + y1) / 2 + 0.24, 0.04);
-                const g = at(s0, y0, -0.03);
-                rect(glassB, g, [wall.tx * (s1 - s0), 0, wall.tz * (s1 - s0)], [0, y1 - y0, 0], [nx, 0, nz], [255, 255, 255]);
-            }
-        }
-
-        // ---- into the world ----
-        const entity = new pc.Entity('Home Interior');
-        const add = (m: MeshBuilder, material: pc.Material, shadows: boolean) => {
-            if (m.vertexCount === 0) return;
-            const child = new pc.Entity();
-            child.addComponent('render', { meshInstances: [new pc.MeshInstance(m.toMesh(app.graphicsDevice), material)], castShadows: shadows, receiveShadows: true });
-            entity.addChild(child);
-        };
-        add(b, this.woodMaterial, true);
-        add(glassB, this.glassMaterial, false);
-        add(glowB, this.glowMaterial, false);
-        entity.setPosition(ox, floor, oz);
-        entity.setEulerAngles(0, Math.atan2(fx, fz) * 180 / Math.PI, 0);
-        app.root.addChild(entity);
-
-        // your photos in their frames (each its own picture, loaded from the photo book):
-        // a flat card in front of the frame's mount, the picture put on once it's loaded
-        const photos: { material: pc.StandardMaterial; texture: pc.Texture | null; gone: boolean }[] = [];
+    // Your photos in their frames (each its own picture, loaded from the
+    // photo book): a flat card in front of the frame's mount
+    private hangPhotos(framed: { m: pc.Mat4; x: number; y: number; w: number; h: number; picture: string }[], entity: pc.Entity) {
+        const photos: Home['photos'] = [];
         for (const f of framed) {
             const card = new MeshBuilder();
             // (clearly in front of the mount: a millimetre apart, the two flicker at a distance)
@@ -988,7 +1087,7 @@ export class HomeInterior {
             const child = new pc.Entity('Home photo');
             child.addComponent('render', { meshInstances: [new pc.MeshInstance(card.toMesh(app.graphicsDevice), material)], castShadows: false });
             entity.addChild(child);
-            const entry: { material: pc.StandardMaterial; texture: pc.Texture | null; gone: boolean } = { material, texture: null, gone: false };
+            const entry: Home['photos'][number] = { material, texture: null, gone: false };
             const image = new Image();
             image.onload = () => {
                 if (entry.gone) return;
@@ -1002,77 +1101,7 @@ export class HomeInterior {
             image.src = f.picture;
             photos.push(entry);
         }
-
-        // warm lamps (and the fire)
-        const lights: pc.Entity[] = [];
-        const toWorld = (x: number, z: number) => ({ x: ox + rx * x + fx * z, z: oz + rz * x + fz * z });
-        for (const l of lightsAt.slice(0, 3)) {
-            const light = new pc.Entity('Home Lamp');
-            light.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.8, 0.58), intensity: 1.1, range: Math.max(W, depth) * 0.9, castShadows: false });
-            const p = toWorld(l.x, l.z);
-            light.setPosition(p.x, floor + l.y - 0.15, p.z);
-            app.root.addChild(light);
-            lights.push(light);
-        }
-        let fireEntity: pc.Entity | null = null, fireLight: pc.Entity | null = null;
-        if (fireAt) {
-            const flames = new MeshBuilder();
-            for (let k = 0; k < (fireAt.stove ? 3 : 7); k++) {
-                const x = (random() - 0.5) * (fireAt.stove ? 0.2 : 0.5), z = (random() - 0.5) * 0.15;
-                const h = 0.2 + random() * 0.3;
-                flames.addLoft([{ x, y: 0, z, w: 0.07, d: 0.05 }, { x, y: h * 0.4, z, w: 0.05, d: 0.04 }, { x: x + 0.02, y: h, z, w: 0.004, d: 0.004 }],
-                    { sides: 8, steps: 2, color: () => [255, 255, 255] });
-            }
-            fireEntity = new pc.Entity('Home Fire');
-            fireEntity.addComponent('render', { meshInstances: [new pc.MeshInstance(flames.toMesh(app.graphicsDevice), this.fireMaterial)], castShadows: false });
-            const p = toWorld(fireAt.x, fireAt.z + (fireAt.stove ? 0.05 : -0.1));
-            fireEntity.setPosition(p.x, floor + (fireAt.stove ? 0.32 : 0.12), p.z);
-            if (fireAt.stove) fireEntity.setLocalScale(0.6, 0.6, 0.6);
-            app.root.addChild(fireEntity);
-            fireLight = new pc.Entity('Fire Glow');
-            fireLight.addComponent('light', { type: 'omni', color: new pc.Color(1, 0.5, 0.18), intensity: 1.5, range: 5, castShadows: false });
-            const q = toWorld(fireAt.x, fireAt.z - 0.6);
-            fireLight.setPosition(q.x, floor + 0.5, q.z);
-            app.root.addChild(fireLight);
-        }
-
-        const solidsHere = solids;
-        this.room = {
-            site, entity, lights, fire: fireEntity, fireLight,
-            ox, oz, floor, rx, rz, fx, fz, left, right, depth, height,
-            solids: solidsHere, talls, bed: bedSpot, wasOnFoot: keep ? keep.wasOnFoot : player.onFoot, photos
-        };
-
-        // your building's own walls out of the way (see HOME_CUT_CHUNK):
-        // a box round its whole outline, from the floor to the ceiling
-        {
-            let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-            for (const [px, pz] of site.outline) {
-                const dx = px - ox, dz = pz - oz;
-                const lx = dx * rx + dz * rz, lz = dx * fx + dz * fz;
-                x0 = Math.min(x0, lx); x1 = Math.max(x1, lx); z0 = Math.min(z0, lz); z1 = Math.max(z1, lz);
-            }
-            const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-            const c = toWorld(cx, cz);
-            setHomeCut([c.x, c.z, rx, rz], [(x1 - x0) / 2 + 0.4, (z1 - z0) / 2 + 0.4, floor - 0.15, floor + height + 0.35]);
-        }
-
-        if (keep) {
-            // (built again round you: you stay where you were)
-            Object.assign(player, { x: keep.x, z: keep.z, y: floor, heading: keep.heading, speed: 0, walkSpeed: 0 });
-            return;
-        }
-        // you: just inside the door, facing in, on foot, skis put away
-        const start = toWorld(0, 0.9);
-        Object.assign(player, {
-            x: start.x, z: start.z, y: floor, speed: 0, walkSpeed: 0, airborne: false, verticalVelocity: 0,
-            heading: Math.atan2(fx, fz) * 180 / Math.PI, onFoot: true, skinning: false, landedRotation: 0, carvingLean: 0
-        });
-        stowSkis(true);
-        setIndoorWalk((dt, input) => this.walk(dt, input));
-        setIndoorView((position, target) => this.view(position, target));
-        snapCamera();
-        showTrick(site.property.name.toUpperCase(), 2);
+        return photos;
     }
 
     // ---------- moving about ----------
@@ -1082,11 +1111,6 @@ export class HomeInterior {
         return { x: dx * r.rx + dz * r.rz, z: dx * r.fx + dz * r.fz };
     }
 
-    private world(x: number, z: number): { x: number; z: number } {
-        const r = this.room!;
-        return { x: r.ox + r.rx * x + r.fx * z, z: r.oz + r.rz * x + r.fz * z };
-    }
-
     private walk(dt: number, input: PlayerInput) {
         const r = this.room;
         if (!r) return;
@@ -1094,14 +1118,44 @@ export class HomeInterior {
         player.heading += turning * TURN * dt;
         player.heading = ((player.heading % 360) + 540) % 360 - 180;
         const forward = (input.accelerate ? 1 : 0) - (input.brake ? 0.6 : 0);
-        player.walkSpeed += (forward * WALK - player.walkSpeed) * Math.min(1, dt * 7);
+        const pace = (input.grab && forward > 0 ? STRIDE : WALK) * (r.stair ? 0.8 : 1);
+        player.walkSpeed += (forward * pace - player.walkSpeed) * Math.min(1, dt * 7);
         const h = player.heading * Math.PI / 180;
-        const here = this.local(player.x + Math.sin(h) * player.walkSpeed * dt, player.z + Math.cos(h) * player.walkSpeed * dt);
-        // the walls
-        here.x = Math.max(-r.left + BODY, Math.min(r.right - BODY, here.x));
-        here.z = Math.max(BODY, Math.min(r.depth - BODY, here.z));
-        // the furniture: step back out of it
-        for (const s of r.solids) {
+        // (in small steps: never through a wall, even on a slow computer)
+        const far = player.walkSpeed * dt, steps = Math.max(1, Math.ceil(Math.abs(far) / 0.08));
+        const dx = Math.sin(h) * far / steps, dz = Math.cos(h) * far / steps;
+        const go = { x: dx * r.rx + dz * r.rz, z: dx * r.fx + dz * r.fz };
+        const here = this.local(player.x, player.z);
+        for (let i = 0; i < steps; i++) this.step(r, here, go);
+        player.x = r.ox + r.rx * here.x + r.fx * here.z;
+        player.z = r.oz + r.rz * here.x + r.fz * here.z;
+        this.settle(dt);
+        player.groundVerticalSpeed = 0;
+        player.speed = Math.abs(player.walkSpeed);
+        player.walkCycle += player.walkSpeed * dt / 1.35;
+    }
+
+    private step(r: Home, here: { x: number; z: number }, go: { x: number; z: number }) {
+        here.x += go.x; here.z += go.z;
+        // on a stair: along it, between its sides
+        const stepOn = (st: Stair) => {
+            const p = onStair(st, here.x, here.z), [wx, wz] = stairWay(st), along = go.x * wx + go.z * wz, run = stairRun(st);
+            if (Math.abs(p.q) > stairWidth(st) / 2 - 0.02) return false;
+            return r.level === st.level ? along > 0 && p.s > -BODY - 0.03 && p.s < 0.5 : r.level === st.level + 1 && along < 0 && p.s < run + BODY + 0.03 && p.s > run - 0.5;
+        };
+        r.stair ??= r.plan.stairs.find(stepOn) ?? null;
+        if (r.stair) {
+            const st = r.stair, p = onStair(st, here.x, here.z), most = Math.max(0.05, stairWidth(st) / 2 - BODY + 0.06);
+            const q = Math.max(-most, Math.min(most, p.q));
+            const back = offStair(st, p.s, p.q + Math.sign(q - p.q) * Math.min(Math.abs(q - p.q), 0.04));
+            here.x = back.x; here.z = back.z;
+            if (p.s < -BODY - 0.05) { r.level = st.level; r.stair = null; }
+            else if (p.s > stairRun(st) + BODY + 0.05) { r.level = st.level + 1; r.stair = null; }
+            else return;
+        }
+        // the walls and the furniture: step back out of them
+        const shut = r.doors.filter(d => d.opening.kind === 'lift' && d.opening.level === r.level && d.open < 0.7).map(d => ({ x0: d.opening.from, x1: d.opening.to, z0: d.opening.at - THICK, z1: d.opening.at + THICK }));
+        for (let pass = 0; pass < 2; pass++) for (const s of shut.length ? [...r.solids[r.level], ...shut] : r.solids[r.level]) {
             if (here.x > s.x0 - BODY && here.x < s.x1 + BODY && here.z > s.z0 - BODY && here.z < s.z1 + BODY) {
                 const out = [here.x - (s.x0 - BODY), (s.x1 + BODY) - here.x, here.z - (s.z0 - BODY), (s.z1 + BODY) - here.z];
                 const least = out.indexOf(Math.min(...out));
@@ -1111,11 +1165,33 @@ export class HomeInterior {
                 else here.z = s.z1 + BODY;
             }
         }
-        const p = this.world(here.x, here.z);
-        player.x = p.x; player.z = p.z; player.y = r.floor;
-        player.groundVerticalSpeed = 0;
-        player.speed = Math.abs(player.walkSpeed);
-        player.walkCycle += player.walkSpeed * dt / 1.35;
+    }
+
+    // Your height, the room you're in, the lamps that are on
+    private settle(dt: number) {
+        const r = this.room!;
+        const me = this.local(player.x, player.z), levels = r.plan.levels;
+        let y = levels[r.level].y, on = r.level;
+        if (r.stair) {
+            const low = levels[r.stair.level].y, high = levels[r.stair.level + 1].y;
+            const t = Math.max(0, Math.min(1, onStair(r.stair, me.x, me.z).s / stairRun(r.stair)));
+            y = low + (high - low) * t;
+            on = r.stair.level + (t > 0.5 ? 1 : 0);
+        }
+        player.y = r.base + y;
+        const at = this.roomAt(r.plan, on, me.x, me.z);
+        if (at >= 0 && at !== r.at) {
+            r.at = at;
+            // (out on a balcony the snow falls on you)
+            setSnowfallIndoors(!r.plan.rooms[at].outdoor);
+        }
+        const seen = r.near[r.at];
+        for (const l of r.lamps) {
+            const want = !seen || l.room < 0 || seen.has(l.room) ? 1 : 0;
+            l.lit += (want - l.lit) * (dt >= 1 ? 1 : Math.min(1, dt * 5));
+            if (!l.fire) l.entity.light!.intensity = l.bright * l.lit;
+            l.entity.enabled = l.lit > 0.02;
+        }
     }
 
     // The camera: close behind you, clear of the walls and the tall
@@ -1126,15 +1202,31 @@ export class HomeInterior {
         if (!r) return false;
         const h = player.heading * Math.PI / 180;
         const sin = Math.sin(h), cos = Math.cos(h);
-        const free = (p: { x: number; z: number }) =>
-            p.x > -r.left + CAMERA_GAP && p.x < r.right - CAMERA_GAP && p.z > CAMERA_GAP && p.z < r.depth - CAMERA_GAP
-            && !r.talls.some(s => p.x > s.x0 - CAMERA_GAP && p.x < s.x1 + CAMERA_GAP && p.z > s.z0 - CAMERA_GAP && p.z < s.z1 + CAMERA_GAP);
+        const me = this.local(player.x, player.z);
+        let level = r.level, climb = 0;
+        if (r.stair) {
+            const [wx, wz] = stairWay(r.stair), levels = r.plan.levels;
+            const way = (sin * r.rx + cos * r.rz) * wx + (sin * r.fx + cos * r.fz) * wz;
+            climb = way * (levels[r.stair.level + 1].y - levels[r.stair.level].y) / stairRun(r.stair);
+            level = r.stair.level + (onStair(r.stair, me.x, me.z).s / stairRun(r.stair) > 0.5 ? 1 : 0);
+        }
+        const shut = r.doors.filter(d => d.opening.level === level && d.open < 0.4).map(d => d.opening.axis === 'x'
+            ? { x0: d.opening.from, x1: d.opening.to, z0: d.opening.at - 0.03, z1: d.opening.at + 0.03 } : { x0: d.opening.at - 0.03, x1: d.opening.at + 0.03, z0: d.opening.from, z1: d.opening.to });
+        const blocked = r.stair ? r.talls[level].filter(s => !(s.x0 >= r.stair!.x0 - 0.01 && s.x1 <= r.stair!.x1 + 0.01 && s.z0 >= r.stair!.z0 - 0.01 && s.z1 <= r.stair!.z1 + 0.01)) : r.talls[level];
+        const free = (p: { x: number; z: number }) => {
+            for (const list of [blocked, shut]) for (const s of list) if (p.x > s.x0 - CAMERA_GAP && p.x < s.x1 + CAMERA_GAP && p.z > s.z0 - CAMERA_GAP && p.z < s.z1 + CAMERA_GAP) return false;
+            return true;
+        };
         let back = 0;
         while (back < CAMERA_BACK && free(this.local(player.x - sin * (back + 0.05), player.z - cos * (back + 0.05)))) back += 0.05;
         const behind = Math.max(0, Math.min(1, (back - 0.5) / 0.6));        // 0: your own eyes, 1: behind you
         const from = back * behind - 0.1 * (1 - behind), to = 1.6 + 1.4 * (1 - behind);
-        position.set(player.x - sin * from, r.floor + Math.min(1.68 + 0.17 * behind, r.height - 0.35), player.z - cos * from);
-        target.set(player.x + sin * to, r.floor + 1.2 + 0.2 * (1 - behind), player.z + cos * to);
+        // (under the slope of a roof: below it, where the camera is)
+        const eye = this.local(player.x - sin * from, player.z - cos * from);
+        const spec = r.plan.rooms[this.roomAt(r.plan, level, eye.x, eye.z)] ?? r.plan.rooms[r.at];
+        const roof = !spec || spec.outdoor ? Infinity : r.base + ceilingOf(r.plan.levels[spec.tall ?? spec.level], eye.x, eye.z);
+        position.set(player.x - sin * from, Math.min(player.y + 1.68 + 0.17 * behind, Math.max(roof - 0.28, player.y + 1.15)), player.z - cos * from);
+        target.set(player.x + sin * to, player.y + 1.2 + 0.2 * (1 - behind) + climb * 0.9, player.z + cos * to);
         return true;
     }
 
@@ -1159,29 +1251,47 @@ export class HomeInterior {
 
         // taken somewhere else (a restart, a taxi, the map): tidy up
         const me = this.local(player.x, player.z);
-        if (me.x < -r.left - 2 || me.x > r.right + 2 || me.z < -2 || me.z > r.depth + 2) {
+        if (!r.plan.rooms.some(q => me.x > q.x0 - 2 && me.x < q.x1 + 2 && me.z > q.z0 - 2 && me.z < q.z1 + 2)) {
             this.close(false);
             return;
         }
 
-        // the fire flickers
-        if (r.fire && r.fireLight) {
-            const t = this.time;
-            const flicker = 0.85 + 0.15 * Math.sin(t * 13) * Math.sin(t * 7.3 + 1) + 0.08 * Math.random();
-            r.fire.setLocalScale(1, flicker, 1);
-            r.fireLight.light!.intensity = 1.4 * flicker;
+        this.moveDoors(r, me, dt);
+        // the fires flicker
+        const t = this.time;
+        const flicker = 0.85 + 0.15 * Math.sin(t * 13) * Math.sin(t * 7.3 + 1) + 0.08 * Math.random();
+        for (const f of r.fires) f.entity.setLocalScale(f.size, f.size * flicker, f.size);
+        for (const l of r.lamps) if (l.fire) l.entity.light!.intensity = l.bright * l.lit * flicker;
+
+        // your own lift: a short ride, then its doors slide open
+        if (r.lift.way !== 'still') {
+            r.lift.t += dt;
+            if (r.lift.way === 'up') {
+                this.showHint(r.plan.lift!);
+                if (r.lift.t > 2.6) r.lift = { way: 'still', t: 0 };
+            } else {
+                this.showHint('GOING DOWN');
+                if (r.lift.t > 1.1 && !this.fading) this.fade(() => this.close(true));
+            }
+            return;
         }
         if (this.fading) return;
 
-        const atDoor = me.z < 1.6 && Math.abs(me.x) < 1.1;
-        const atBed = r.bed && Math.hypot(me.x - r.bed.x, me.z - r.bed.z) < 1.9;
-        this.showHint(atDoor ? 'ENTER: GO OUTSIDE' : atBed ? 'E: SLEEP UNTIL MORNING' : `${r.site.property.name.toUpperCase()} · O: ITS PAGE`);
+        const { exit, beds } = r.plan;
+        const atDoor = !r.stair && r.level === exit.level && Math.hypot(me.x - exit.x, me.z - exit.z) < (r.plan.lift ? 0.95 : 1.15);
+        const atBed = !r.stair && beds.some(bed => bed.level === r.level && Math.hypot(me.x - bed.x, me.z - bed.z) < 1.9);
+        const here = r.plan.rooms[r.at]?.name ?? r.site.property.name;
+        this.showHint(atDoor ? exit.text : atBed ? `${here.toUpperCase()} · E: SLEEP UNTIL MORNING` : `${here.toUpperCase()} · O: ITS PAGE`);
 
-        if (keys.enter && atDoor) this.fade(() => this.close(true));
-        else if (keys.e && atBed) this.fade(() => {
+        if (keys.enter && atDoor) {
+            if (r.plan.lift) r.lift = { way: 'down', t: 0 };
+            else this.fade(() => this.close(true));
+        } else if (keys.e && atBed) this.fade(() => {
             const now = clockMinutes();
-            setClock(8 * 60);
-            showTrick(now > 20 * 60 || now < 6 * 60 ? 'GOOD NIGHT ... GOOD MORNING! 8:00' : 'A LONG NAP ... GOOD MORNING! 8:00', 3);
+            // (the studio: a moment before eight, so the church bells wake you)
+            setClock(8 * 60 - (r.plan.bells ? 0.2 : 0));
+            const good = now > 20 * 60 || now < 6 * 60 ? 'GOOD NIGHT ... GOOD MORNING! 8:00' : 'A LONG NAP ... GOOD MORNING! 8:00';
+            showTrick(r.plan.bells ? `${good}\nTHE CHURCH BELLS WAKE YOU` : good, 3);
         });
         else if (keys.o) openProperty(r.site.property.id);
     }
@@ -1193,11 +1303,8 @@ export class HomeInterior {
         this.hint.style.display = text ? 'block' : 'none';
     }
 
-    private teardown(r: Room) {
-        r.entity.destroy();
-        for (const l of r.lights) l.destroy();
-        r.fire?.destroy();
-        r.fireLight?.destroy();
+    private teardown(r: Home) {
+        r.entity.destroy();                 // (with its doors, lamps and fires)
         for (const p of r.photos) { p.gone = true; p.material.destroy(); p.texture?.destroy(); }
         this.room = null;
     }
@@ -1206,7 +1313,7 @@ export class HomeInterior {
     private refresh(propertyId: string) {
         const r = this.room;
         if (!r || r.site.property.id !== propertyId) return;
-        const keep = { x: player.x, z: player.z, heading: player.heading, wasOnFoot: r.wasOnFoot };
+        const keep = { x: player.x, z: player.z, heading: player.heading, level: r.level, stair: r.stair, wasOnFoot: r.wasOnFoot };
         this.teardown(r);
         this.build(r.site, keep);
     }
@@ -1224,7 +1331,8 @@ export class HomeInterior {
         if (outside) {
             const p = r.site.property;
             Object.assign(player, {
-                x: p.x, z: p.z, y: this.surfaceHeight(p.x, p.z), heading: p.heading + 180, speed: 0, walkSpeed: 0, onFoot: r.wasOnFoot
+                x: p.x, z: p.z, y: this.surfaceHeight(p.x, p.z), heading: p.heading + 180, speed: 0, walkSpeed: 0,
+                onFoot: r.plan.skisOn ? false : r.wasOnFoot
             });
             snapCamera();
         }

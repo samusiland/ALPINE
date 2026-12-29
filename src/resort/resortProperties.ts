@@ -16,6 +16,8 @@ import type { Place } from './villageData.ts';
 import type { Point } from './types.ts';
 import { HomeInterior, type HomeSite } from './homeInterior.ts';
 import { HomeOutside } from './homeOutside.ts';
+import { planArea } from './homePlans.ts';
+import { wallTopOf } from './resortVillage.ts';
 import { onHomeChanged } from '../homeStyle';
 
 // --------------------------------------------------
@@ -27,6 +29,10 @@ import { onHomeChanged } from '../homeStyle';
 // and the village's biggest hotel's penthouse. A red FOR SALE sign stands
 // at each one's door; once it's yours the sign says so.
 // --------------------------------------------------
+
+// (The penthouse used to be sold in the railway station's canopy; it's in
+// the biggest hotel now, under its old number, so whoever bought it has it)
+const KEPT_IDS: Record<string, string> = { 'PENTHOUSE': 'home-7-1985--6782' };
 
 const REACH = 8;                    // metres from the door: you can look at it
 
@@ -46,68 +52,67 @@ interface Kind {
     price: number;
     rentShare: number;              // rent each payment, as a share of the price
     level: number;
-    floors: number;                 // storeys counted for the living space (0: the building's)
     fits: (c: Candidate, x: Extra) => boolean;
     score: (c: Candidate, x: Extra) => number;
 }
 
-interface Extra { street: string; streetDistance: number; pisteDistance: number; restaurant: Place | null }
+interface Extra { street: string; streetDistance: number; pisteDistance: number; restaurant: Place | null; hotel: boolean }
 
 const KINDS: Kind[] = [
     {
         kind: 'STUDIO FLAT', names: ['Studio Mischabel', 'Studio Edelweiss', 'Studio Alpenrose'],
         description: 'A small flat under the roof of an old village house: one room with a sleeping corner, a tiny kitchen and a balcony over the street. The church bells are your alarm clock.',
-        price: 2500, rentShare: 0.015, level: 1, floors: 1,
+        price: 2500, rentShare: 0.015, level: 1,
         fits: (c, x) => c.fromMiddle < 700 && c.area > 70 && c.area < 170 && x.streetDistance < 12,
         score: c => -c.fromMiddle
     },
     {
         kind: 'RESTORED STADEL', names: ['Stadel Lärchenholz', 'Stadel zum See', 'Der alte Stadel'],
         description: 'An old larch-wood barn on stone stilts (the flat "mouse stones" kept the mice out of the grain), turned into a tiny holiday home with a wood stove.',
-        price: 6500, rentShare: 0.015, level: 1, floors: 1,
+        price: 6500, rentShare: 0.015, level: 1,
         fits: c => c.area > 22 && c.area < 60 && c.altitude > 1580 && c.altitude < 2100 && c.fromMiddle > 300 && c.fromMiddle < 2500,
         score: c => -Math.abs(c.fromMiddle - 900)
     },
     {
         kind: 'VILLAGE CHALET', names: ['Chalet Arvenholz', 'Chalet Steinbock', 'Chalet Bergkristall'],
         description: 'A proper Zermatt chalet: a stone ground floor, dark larch wood above, three bedrooms, a sauna in the cellar and a table on the balcony for the evening sun.',
-        price: 15000, rentShare: 0.015, level: 2, floors: 0,
+        price: 15000, rentShare: 0.015, level: 2,
         fits: (c, x) => c.fromMiddle < 1100 && c.area > 130 && c.area < 240 && x.streetDistance < 18,
         score: c => -Math.abs(c.fromMiddle - 450)
     },
     {
         kind: 'SKI-IN SKI-OUT CHALET', names: ['Chalet Pistenblick', 'Chalet Schneehase', 'Chalet Gemse'],
         description: 'A chalet right by the piste up on the mountain: step out of the door, click into your skis and go. In the evening the last skiers pass the window.',
-        price: 32000, rentShare: 0.015, level: 3, floors: 0,
+        price: 32000, rentShare: 0.015, level: 3,
         fits: (c, x) => c.altitude > 1900 && c.altitude < 2600 && c.area > 60 && c.area < 220 && x.pisteDistance < 40,
         score: (c, x) => -x.pisteDistance - Math.abs(c.altitude - 2150) * 0.05
     },
     {
         kind: 'APARTMENT ON BAHNHOFSTRASSE', names: ['Apartment Bahnhofstrasse'],
         description: 'A big apartment on the main street, above the shops: the horse carriages and electric taxis below, the Matterhorn at the end of the street.',
-        price: 48000, rentShare: 0.016, level: 4, floors: 1.5,
+        price: 48000, rentShare: 0.016, level: 4,
         fits: (c, x) => x.street === 'Bahnhofstrasse' && x.streetDistance < 25 && c.area > 180,
         score: c => c.area
     },
     {
         kind: 'MOUNTAIN RESTAURANT', names: ['Restaurant'],
         description: 'A restaurant on the mountain, with a sun terrace by the piste. It pays: skiers stop for rösti, a coffee and the view.',
-        price: 85000, rentShare: 0.025, level: 5, floors: 0,
+        price: 85000, rentShare: 0.025, level: 5,
         fits: (c, x) => !!x.restaurant && c.altitude > 1900 && c.altitude < 3000 && x.pisteDistance < 40,
         score: (c, x) => -x.pisteDistance + c.altitude * 0.01
     },
     {
         kind: 'CHALET WITH MATTERHORN VIEW', names: ['Chalet Hörnliblick', 'Chalet Matterhornblick'],
         description: 'A large chalet high above the village, all glass on the south side: the Matterhorn fills the living room. Open fire, hot tub, room for the whole team.',
-        price: 130000, rentShare: 0.016, level: 6, floors: 0,
+        price: 130000, rentShare: 0.016, level: 6,
         fits: c => c.altitude > 1650 && c.altitude < 1950 && c.fromMiddle < 1600 && c.area > 170 && c.area < 450,
         score: c => c.altitude
     },
     {
         kind: 'PENTHOUSE', names: ['Penthouse'],
         description: 'The top floor of the biggest hotel in the village: a private lift, a roof terrace, five bedrooms and a view down the whole valley. Only a legend lives here.',
-        price: 250000, rentShare: 0.016, level: 8, floors: 1.5,
-        fits: c => c.fromMiddle < 900 && c.area > 500,
+        price: 250000, rentShare: 0.016, level: 8,
+        fits: (c, x) => x.hotel && c.fromMiddle < 900 && c.area > 500,
         score: c => c.area
     }
 ];
@@ -147,12 +152,14 @@ export class ResortProperties {
                 }
             }
             const restaurant = restaurants.find(p => Math.hypot(p.point[0] - c.cx, p.point[1] - c.cz) < Math.sqrt(c.area) * 0.7 + 6) ?? null;
-            const found = { street: hit?.street.name ?? '', streetDistance: hit?.distance ?? Infinity, pisteDistance, restaurant };
+            const hotel = c.area > 500 && places.some(p => p.kind === 'hotel' && within(c.outline, p.point[0], p.point[1]));
+            const found = { street: hit?.street.name ?? '', streetDistance: hit?.distance ?? Infinity, pisteDistance, restaurant, hotel };
             cache.set(c, found);
             return found;
         };
-        // (only buildings that are really there: some are left out at lift stations)
-        const standing = (c: Candidate) => findTreeCollision(c.cx, c.cz, Math.min(8, Math.sqrt(c.area) / 2))?.name === 'house';
+        // (only buildings that are really there: some are left out at lift
+        // stations, and a station's canopy has a roof but no walls)
+        const standing = (c: Candidate) => wallTopOf(c.outline) !== undefined && findTreeCollision(c.cx, c.cz, Math.min(8, Math.sqrt(c.area) / 2))?.name === 'house';
 
         const taken: Point[] = [];
         const properties: Property[] = [];
@@ -161,7 +168,7 @@ export class ResortProperties {
             for (const c of candidates) {
                 if (taken.some(([x, z]) => Math.hypot(x - c.cx, z - c.cz) < 120)) continue;
                 // (cheap checks first)
-                if (kind.kind !== 'MOUNTAIN RESTAURANT' && kind.kind !== 'APARTMENT ON BAHNHOFSTRASSE' && !kind.fits(c, { street: '', streetDistance: 0, pisteDistance: 0, restaurant: null })) continue;
+                if (kind.kind !== 'MOUNTAIN RESTAURANT' && kind.kind !== 'APARTMENT ON BAHNHOFSTRASSE' && !kind.fits(c, { street: '', streetDistance: 0, pisteDistance: 0, restaurant: null, hotel: true })) continue;
                 const x = extra(c);
                 if (!kind.fits(c, x) || !standing(c)) continue;
                 const score = kind.score(c, x);
@@ -172,17 +179,15 @@ export class ResortProperties {
             if (!door) return;
             taken.push([best.c.cx, best.c.cz]);
             const { c, x } = best;
-            const storeys = kind.floors || Math.max(2, c.levels || (c.area < 120 ? 2 : 3));
             const name = kind.kind === 'MOUNTAIN RESTAURANT' && x.restaurant ? `Restaurant ${x.restaurant.name.replace(/^Restaurant\s+/i, '')}`
-                : kind.kind === 'PENTHOUSE' ? `Penthouse${x.street ? `, ${x.street}` : ''}`
                 : kind.names[Math.floor(Math.abs(c.cx * 7 + c.cz * 13)) % kind.names.length];
             const where = c.fromMiddle < 1000 && x.street ? `${x.street}, Zermatt` : c.fromMiddle < 1000 ? 'Zermatt village'
                 : c.altitude < 2000 ? `Above Zermatt, ${Math.round(c.altitude)} m` : `On the mountain, ${Math.round(c.altitude)} m`;
             properties.push({
-                id: `home-${k}-${Math.round(c.cx)}-${Math.round(c.cz)}`,
+                id: KEPT_IDS[kind.kind] ?? `home-${k}-${Math.round(c.cx)}-${Math.round(c.cz)}`,
                 kind: kind.kind, name, where, description: kind.description,
                 price: kind.price, rent: Math.round(kind.price * kind.rentShare / 5) * 5, level: kind.level,
-                area: c.area * storeys * 0.8, altitude: c.altitude,
+                area: planArea(kind.kind), altitude: c.altitude,
                 x: door.standX, z: door.standZ, heading: Math.atan2(-door.nx, -door.nz) * 180 / Math.PI
             });
             this.spots.push({
@@ -194,7 +199,7 @@ export class ResortProperties {
             });
         });
 
-        this.interior = new HomeInterior((x, z) => ground.surfaceHeight(x, z));
+        this.interior = new HomeInterior((x, z) => ground.surfaceHeight(x, z), ground.resort.peaks?.find(p => p.name === 'Matterhorn')?.point ?? null);
         this.sold = signMaterial(macro, 'sold', 0);
         for (const spot of this.spots) this.forSale.set(spot.property.id, spot.sign.material as pc.StandardMaterial);
         this.refreshSigns();
@@ -318,7 +323,7 @@ function doorOf(c: Candidate, ground: ResortGround, streets: StreetIndex): Door 
         if (length < 2.5) continue;
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
         let nx = -(bz - az) / length, nz = (bx - ax) / length;
-        if (nx * (mx - c.cx) + nz * (mz - c.cz) < 0) { nx = -nx; nz = -nz; }      // (outwards)
+        if (within(c.outline, mx + nx * 0.3, mz + nz * 0.3)) { nx = -nx; nz = -nz; }      // (outwards)
         const standX = mx + nx * 5, standZ = mz + nz * 5;
         if (!free(standX, standZ) || !free(mx + nx * 2.2, mz + nz * 2.2)) continue;
         const street = streets.nearest(standX, standZ, 40)?.distance ?? 40;
@@ -330,6 +335,15 @@ function doorOf(c: Candidate, ground: ResortGround, streets: StreetIndex): Door 
         }
     }
     return best;
+}
+
+function within(outline: Point[], x: number, z: number): boolean {
+    let inner = false;
+    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+        const [xi, zi] = outline[i], [xj, zj] = outline[j];
+        if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inner = !inner;
+    }
+    return inner;
 }
 
 function signedArea(points: Point[]): number {

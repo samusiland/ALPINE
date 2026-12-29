@@ -21,6 +21,7 @@ export interface HomeLook {
     rug: string;
     bought: string[];               // decorations bought for this home
     hidden: string[];               // bought, but put away
+    chosen?: boolean;               // you've picked something yourself (else: how the home came)
 }
 
 export type StylePart = 'walls' | 'floor' | 'fabric' | 'duvet' | 'rug';
@@ -92,9 +93,28 @@ export function onHomeChanged(handler: (propertyId: string) => void) {
     listeners.push(handler);
 }
 
+// How each home comes, until you choose for yourself (by the number in its
+// id: the order they're listed in resort/resortProperties.ts)
+const AS_BUILT: Record<string, [string, string, string, string, string]> = {
+    'home-0': ['white', 'ash', 'navy', 'blue', 'cream'],            // studio flat
+    'home-1': ['larch', 'oak', 'loden', 'red', 'sheep'],            // stadel
+    'home-2': ['pine', 'oak', 'rust', 'red', 'red'],                // village chalet
+    'home-3': ['pine', 'oak', 'loden', 'green', 'sheep'],           // ski-in ski-out chalet
+    'home-4': ['white', 'walnut', 'navy', 'linen', 'navy'],         // apartment
+    'home-5': ['larch', 'oak', 'rust', 'red', 'red'],               // mountain restaurant
+    'home-6': ['pine', 'smoked', 'cream', 'wool', 'sheep'],         // chalet with Matterhorn view
+    'home-7': ['grey', 'smoked', 'charcoal', 'linen', 'cream']      // penthouse
+};
+const PARTS: StylePart[] = ['walls', 'floor', 'fabric', 'duvet', 'rug'];
+const FIRST_LOOK = ['pine', 'oak', 'rust', 'red', 'red'];           // (every home's, before each had its own)
+
 export function homeLook(propertyId: string): HomeLook {
     const all = (career.homes ??= {});
     const look = all[propertyId] ??= { walls: 'pine', floor: 'oak', fabric: 'rust', duvet: 'red', rug: 'red', bought: [], hidden: [] };
+    if (!look.chosen) {
+        const own = AS_BUILT[propertyId.split('-', 2).join('-')];
+        if (own && PARTS.every((part, i) => look[part] === FIRST_LOOK[i])) PARTS.forEach((part, i) => { look[part] = own[i]; });
+    }
     look.bought ??= [];
     look.hidden ??= [];
     return look;
@@ -112,7 +132,9 @@ export function shows(look: HomeLook, id: string): boolean {
 
 export function setHomeStyle(propertyId: string, part: StylePart, id: string): string {
     if (!STYLES[part]?.choices.some(c => c.id === id)) return '';
-    homeLook(propertyId)[part] = id;
+    const look = homeLook(propertyId);
+    look[part] = id;
+    look.chosen = true;
     saveCareer();
     changed(propertyId);
     return '';
