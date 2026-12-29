@@ -1,6 +1,7 @@
 import * as pc from 'playcanvas';
 import type { RGB } from '../meshBuilder';
 import type { Point } from './types.ts';
+import { PAD_CABINET, PAD_HALF, PAD_SOCK } from './roofHelipad.ts';
 import {
     bed, bookshelf, chair, coffeeTable, cowbell, b, barCounter, DUVET_A, DUVET_B, fireplace, kitchen, lamp, mirrorPlaces, nightstand, painting, pendant, place,
     block, BEAM, rug, skiRack, sofa, tableWithChairs, woodStove, diningTable
@@ -32,6 +33,7 @@ export interface RoomSpec {
     wall?: WallLook;
     floor?: FloorLook;
     outdoor?: boolean;              // a balcony or a terrace
+    pad?: boolean;                  // the helipad: its deck and net are always there (roofHelipad.ts)
     tall?: number;                  // open right up to the roof of this storey
     lamps?: [number, number][];
     lampLess?: boolean;             // (the light is there, without a hanging lamp)
@@ -87,6 +89,7 @@ export interface HomePlan {
     furnish: (level: number, h: number) => void;
     skisOn?: boolean;               // out of the door and onto your skis
     bells?: boolean;                // the church bells wake you
+    annex?: { x0: number; x1: number; z0: number; z1: number };      // the rest of the building's top floor, under a flat roof
     ownFrame?: boolean;             // not by the front door: in the building's biggest rectangle, looking at the Matterhorn
 }
 
@@ -726,11 +729,17 @@ function matterhornChalet(): HomePlan {
 // your own lift, the great room, five bedrooms, the library, a cinema
 // corner, and the roof terrace with its hot tub over the village
 
+// (the helipad's deck: high enough to stand clear of the hotel's real,
+// sloping roof, seen from outside)
+const PAD_UP = 7.4;
+const PAD_X = -1;                   // (a little to one side: clear of a chimney)
+
 function penthouse(): HomePlan {
     return {
         levels: [
             { y: 0, height: 3.1, facade: 'white' },
-            { y: 3.5, height: 2.8, facade: 'larch' }
+            { y: 3.5, height: 2.8, facade: 'larch' },
+            { y: PAD_UP, height: 3, facade: 'larch' }
         ],
         rooms: [
             { name: 'Private lift', level: 0, x0: -1.05, x1: 1.05, z0: 0, z1: 2, wall: 'metal', floor: 'metal', lamps: [[0, 1]], lampLess: true },
@@ -752,7 +761,10 @@ function penthouse(): HomePlan {
             { name: 'Master bathroom', level: 1, x0: -11, x1: -3.6, z0: 2, z1: 6.2, wall: 'stone', floor: 'stone', lamps: [[-7, 4.2]], lampLess: true },
             { name: 'Fifth bedroom', level: 1, x0: 3.6, x1: 11, z0: 6.2, z1: 13, lamps: [[7, 9]] },
             { name: 'Upper bathroom', level: 1, x0: 3.6, x1: 11, z0: 2, z1: 6.2, wall: 'tiles', floor: 'tiles', lamps: [[7, 4.2]], lampLess: true },
-            { name: 'Roof terrace', level: 1, x0: -14, x1: 14, z0: 13, z1: 20.2, outdoor: true, floor: 'deck' }
+            { name: 'Roof terrace', level: 1, x0: -14, x1: 14, z0: 13, z1: 20.2, outdoor: true, floor: 'deck' },
+            // out of the lounge's back door, and up to the helicopter
+            { name: 'Helipad stairs', level: 1, x0: -3.6, x1: 3.6, z0: 2, z1: 4.6, outdoor: true, floor: 'deck' },
+            { name: 'Helipad', level: 2, x0: PAD_X - PAD_HALF, x1: PAD_X + PAD_HALF, z0: -0.3 - PAD_HALF * 2, z1: -0.3, outdoor: true, pad: true, lamps: [[PAD_X - 5, -6.8], [PAD_X + 5, -6.8]], lampLess: true }
         ],
         openings: [
             { kind: 'lift', level: 0, axis: 'x', at: 2, from: -0.6, to: 0.6, low: 0, high: 2.15 },
@@ -765,9 +777,12 @@ function penthouse(): HomePlan {
             door(1, 'z', -3.6, 11.6), door(1, 'z', 3.6, 11.9), door(1, 'x', 6.2, -5), door(1, 'x', 6.2, 5),
             ...glass(1, 'x', 13, -3.3, -0.9, 2, 2.5), glassDoor(1, 'x', 13, 0, 1.4, 2.4), ...glass(1, 'x', 13, 0.9, 3.3, 2, 2.5),
             ...glass(1, 'x', 13, -10.6, -6.2, 3, 2.5), glassDoor(1, 'x', 13, -5.2, 1.1, 2.4), ...glass(1, 'x', 13, 4.2, 10.6, 4, 2.5),
-            ...glass(1, 'x', 4.6, -3.2, 1.4, 3, 2.5, 0.6), ...glass(1, 'z', -11, 6.8, 12.4, 3, 2.5), ...glass(1, 'z', 11, 6.8, 12.4, 3, 2.5), win(1, 'z', -11, 4.1, 1.6, 0.9, 2.3), win(1, 'z', 11, 4.1, 1.2, 1.1, 2.2)
+            ...glass(1, 'x', 4.6, -3.2, 1.4, 3, 2.5, 0.6), glassDoor(1, 'x', 4.6, 2.6, 1.05, 2.4), gap(2, 'x', -0.3, 2, 3.2), ...glass(1, 'z', -11, 6.8, 12.4, 3, 2.5), ...glass(1, 'z', 11, 6.8, 12.4, 3, 2.5), win(1, 'z', -11, 4.1, 1.6, 0.9, 2.3), win(1, 'z', 11, 4.1, 1.2, 1.1, 2.2)
         ],
-        stairs: [{ level: 0, x0: 2.2, x1: 3.4, z0: 5.9, z1: 9.7, up: '-z', look: 'glass', hole: true, rails: ['low'] }],
+        stairs: [
+            { level: 0, x0: 2.2, x1: 3.4, z0: 5.9, z1: 9.7, up: '-z', look: 'glass', hole: true, rails: ['low'] },
+            { level: 1, x0: 2, x1: 3.2, z0: -0.3, z1: 3.7, up: '-z', look: 'glass', hole: false, rails: ['low', 'high'] }
+        ],
         rail: 'glass',
         start: { level: 0, x: 0, z: 0.75, heading: 0 },
         exit: { level: 0, x: 0, z: 1.0, text: 'ENTER: TAKE THE LIFT DOWN' },
@@ -775,7 +790,8 @@ function penthouse(): HomePlan {
         fires: [{ level: 0, x: -5.6, y: 0.12, z: 11.25, size: 1 }, { level: 1, x: -8.6, y: 0.42, z: 16.8, size: 1 }],
         lift: 'YOUR PRIVATE LIFT · TO THE TOP FLOOR',
         belowTop: 3.35, ownFrame: true,
-        margin: { x0: 2.6, x1: 2.6, z0: 0.2, z1: 2.8, top: 9 },
+        margin: { x0: 2.6, x1: 2.6, z0: 13, z1: 2.8, top: 9 },
+        annex: { x0: -12.5, x1: 13.2, z0: -9.4, z1: -0.24 },
         furnish(level, h) {
             if (level === 0) {
                 onWall(1.05, 2 + W, 0, () => liftPlate());
@@ -830,6 +846,9 @@ function penthouse(): HomePlan {
                 place(-4.6, 8.2, -90, 1.0, 0.95, () => sofa(1.0));
                 place(-7.7, 8.3, 90, 1.4, 0.65, () => desk());
                 loose(-6, 8.3, 0, () => rug(2.2, 1.8));
+            } else if (level === 2) {
+                // (what stands on the helipad is drawn with it: here only to walk round)
+                for (const [x, z] of [PAD_SOCK, PAD_CABINET]) place(PAD_X + x, z - 0.3 - PAD_HALF, 0, x < 0 ? 0.1 : 0.6, x < 0 ? 0.1 : 0.34, () => {});
             } else {
                 // the sky lounge: a bar, and the valley through the back window
                 place(-3.6 + W + 0.8, 6.3, 90, 2.4, 1.7, () => barCounter(2.2));

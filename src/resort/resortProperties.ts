@@ -17,6 +17,7 @@ import type { Point } from './types.ts';
 import { HomeInterior, type HomeSite } from './homeInterior.ts';
 import { HomeOutside } from './homeOutside.ts';
 import { planArea } from './homePlans.ts';
+import { PAD_HALF } from './roofHelipad.ts';
 import { wallTopOf } from './resortVillage.ts';
 import { onHomeChanged } from '../homeStyle';
 
@@ -110,7 +111,7 @@ const KINDS: Kind[] = [
     },
     {
         kind: 'PENTHOUSE', names: ['Penthouse'],
-        description: 'The top floor of the biggest hotel in the village: a private lift, a roof terrace, five bedrooms and a view down the whole valley. Only a legend lives here.',
+        description: 'The top floor of the biggest hotel in the village: a private lift, a roof terrace, five bedrooms, a view down the whole valley and a helipad on the roof. Only a legend lives here.',
         price: 250000, rentShare: 0.016, level: 8,
         fits: (c, x) => x.hotel && c.fromMiddle < 900 && c.area > 500,
         score: c => c.area
@@ -213,7 +214,13 @@ export class ResortProperties {
         };
 
         // what you've bought for outside your homes (homeOutside.ts)
-        this.outside = new HomeOutside(ground, macro, streets, this.spots.map(sp => sp.site));
+        this.outside = new HomeOutside(ground, macro, streets, this.spots.map(sp => sp.site), site => {
+            const at = this.interior.padOf(site);
+            return at && {
+                x: at.x, z: at.z, y: at.y,
+                roof: { heading: at.heading, half: PAD_HALF, onIt: () => this.interior.onPad, stepOut: (x, z, heading, first) => this.interior.enterFromPad(site, x, z, heading, first) }
+            };
+        });
         this.outside.refresh();
         onHomeChanged(id => this.outside.refresh(id));
         registerProperties(properties, p => this.goTo(p), () => { this.refreshSigns(); this.outside.refresh(); });

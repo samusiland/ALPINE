@@ -108,6 +108,10 @@ const AS_BUILT: Record<string, [string, string, string, string, string]> = {
 const PARTS: StylePart[] = ['walls', 'floor', 'fabric', 'duvet', 'rug'];
 const FIRST_LOOK = ['pine', 'oak', 'rust', 'red', 'red'];           // (every home's, before each had its own)
 
+// The penthouse has its own helipad on the roof (roofHelipad.ts): one by
+// the house isn't sold for it, and one bought before is paid back
+const hasRoofPad = (propertyId: string) => propertyId.startsWith('home-7-');
+
 export function homeLook(propertyId: string): HomeLook {
     const all = (career.homes ??= {});
     const look = all[propertyId] ??= { walls: 'pine', floor: 'oak', fabric: 'rust', duvet: 'red', rug: 'red', bought: [], hidden: [] };
@@ -117,6 +121,10 @@ export function homeLook(propertyId: string): HomeLook {
     }
     look.bought ??= [];
     look.hidden ??= [];
+    if (hasRoofPad(propertyId) && look.bought.includes('helipad')) {
+        look.bought = look.bought.filter(b => b !== 'helipad');
+        career.chf += OUTSIDE.find(d => d.id === 'helipad')!.price;
+    }
     return look;
 }
 
@@ -188,7 +196,7 @@ export function homeStyleHtml(propertyId: string): string {
         </div>`;
     };
     const items = DECORATIONS.map(item).join('');
-    const outside = OUTSIDE.map(item).join('');
+    const outside = OUTSIDE.filter(d => !(d.id === 'helipad' && hasRoofPad(propertyId))).map(item).join('');
     return `
         <div class="menu-section"><div class="menu-heading">MAKE IT YOURS</div>
             <div class="career-help">Free to change as often as you like. Walk in (ENTER at the door) to see it.</div>

@@ -39,17 +39,34 @@ export function registerHeli(s: HeliService) {
     service = s;
 }
 
-// Your own helipad by your home (homeOutside.ts): called near it, the
+// Your own helipads by your homes (homeOutside.ts): called near one, the
 // helicopter lands there. And how to find a level, open spot for one.
-let homePad: { x: number; z: number; y: number } | null = null;
+export interface HomePad {
+    x: number; z: number; y: number;
+    // on the penthouse's roof (roofHelipad.ts): the helicopter lives there,
+    // and you step out of it into your home
+    roof?: {
+        heading: number;
+        half: number;               // half the deck's side
+        onIt: () => boolean;        // you're standing up there
+        stepOut: (x: number, z: number, heading: number, first: () => void) => boolean;
+    };
+}
+let homePads: HomePad[] = [];
 let padFinder: ((x: number, z: number) => { x: number; z: number; y: number } | null) | null = null;
 
-export function setHomePad(pad: { x: number; z: number; y: number } | null) {
-    homePad = pad;
+export function setHomePads(pads: HomePad[]) {
+    homePads = pads;
 }
 
-export function getHomePad() {
-    return homePad;
+// The nearest of them
+export function homePadNear(x: number, z: number): HomePad | null {
+    const far = (p: HomePad) => Math.hypot(p.x - x, p.z - z);
+    return homePads.reduce<HomePad | null>((best, p) => !best || far(p) < far(best) ? p : best, null);
+}
+
+export function roofPad(): HomePad | null {
+    return homePads.find(p => p.roof) ?? null;
 }
 
 export function registerPadFinder(find: (x: number, z: number) => { x: number; z: number; y: number } | null) {
@@ -95,7 +112,7 @@ export function heliPageHtml(message = ''): string {
             <div class="shop-item">
                 <div class="shop-item-text">
                     <div class="shop-item-name">Call it</div>
-                    <div class="shop-item-description">It flies over from the heliport and lands near you. Fly it wherever you want: over the Matterhorn, to Italy, onto any summit. Land on level snow and press E to get out.</div>
+                    <div class="shop-item-description">It flies over from ${roofPad() ? 'your roof' : 'the heliport'} and lands near you. Fly it wherever you want: over the Matterhorn, to Italy, onto any summit. Land on level snow and press E to get out.</div>
                 </div>
                 <button class="shop-button buy" data-action="heli-go" data-heli="${RENT_ID}">CALL</button>
             </div>

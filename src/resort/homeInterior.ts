@@ -223,6 +223,7 @@ class Shell {
 
     build() {
         for (const r of this.plan.rooms) {
+            if (r.pad) continue;
             this.floor(r);
             if (r.outdoor) { this.terraceEdge(r); continue; }
             this.ceilingBoards(r);
@@ -232,6 +233,7 @@ class Shell {
         for (const o of this.plan.openings) this.frame(o);
         for (const st of this.plan.stairs) this.stair(st);
         this.roofs();
+        if (this.plan.annex) this.annex(this.plan.annex);
         if (this.plan.frontDoor) this.frontDoor(this.plan.frontDoor);
     }
 
@@ -486,10 +488,13 @@ class Shell {
         for (let i = 1; i < m; i++) { const s = from + length * i / m; this.bar(line, s - 0.014, s + 0.014, y + 0.16, y + RAIL - 0.07, -0.014, 0.014, OAK); }
     }
 
-    // The open sides of a balcony or terrace
+    // The open sides of a balcony or terrace (less a way through)
     openEdges(r: RoomSpec): { side: Side; spans: Span[] }[] {
         return sidesOf(r).map(side => ({
-            side, spans: minus([side.a, side.b], this.plan.rooms.filter(q => q !== r && q.level === r.level).flatMap(q => sidesOf(q).filter(s => sameLine(s, side)).map(s => [s.a, s.b] as Span)))
+            side, spans: minus([side.a, side.b], [
+                ...this.plan.rooms.filter(q => q !== r && q.level === r.level).flatMap(q => sidesOf(q).filter(s => sameLine(s, side)).map(s => [s.a, s.b] as Span)),
+                ...this.plan.openings.filter(o => o.kind === 'gap' && o.level === r.level && sameLine(o, side)).map(o => [o.from, o.to] as Span)
+            ])
         }));
     }
     private terraceEdge(r: RoomSpec) {
@@ -578,7 +583,7 @@ class Shell {
                 continue;
             }
             // flat: snow on every part of it that no room stands on
-            const here = this.indoor.filter(r => r.level === i && r.tall === undefined), above = this.plan.rooms.filter(r => r.level === i + 1 || (r.tall ?? r.level) >= i + 1 && r.level <= i);
+            const here = this.indoor.filter(r => r.level === i && r.tall === undefined), above = this.plan.rooms.filter(r => (r.level === i + 1 || (r.tall ?? r.level) >= i + 1 && r.level <= i) && !r.pad);
             const y = level.y + level.height;
             if (!here.length) continue;
             for (const r of here) {
@@ -590,6 +595,16 @@ class Shell {
                 }
             }
         }
+    }
+
+    // ---- the rest of the building's top floor: white walls and a flat, snowy roof ----
+    private annex(a: Footprint) {
+        const top = this.plan.levels[0].height;
+        block(a.x0, -0.8, a.z0, a.x1, top + 0.05, a.z1, PLASTER, parts.b, 'tb');
+        block(a.x0 - 0.5, top + 0.05, a.z0 - 0.5, a.x1 + 0.5, top + 0.14, a.z1, FACADE_LARCH, parts.b, 't');
+        block(a.x0 - 0.5, top + 0.14, a.z0 - 0.5, a.x1 + 0.5, top + 0.34, a.z1, SNOW, parts.b, 'b');
+        // (a ledge with snow on it, over the edge of the real walls below)
+        block(a.x0 - 1.3, -0.2, a.z0 - 1.5, a.x1 + 1.2, 0, a.z1, SNOW);
     }
 
     // ---- the front door, on the inside of its wall ----
@@ -623,6 +638,8 @@ export class HomeInterior {
     private keys = { enter: false, e: false, o: false };
     private fading: { t: number; then: () => void; back: boolean } | null = null;
     private time = 0;
+    // the helicopter standing on your roof: circles to walk round (resortHeli.ts)
+    private helicopter: () => { x: number; z: number; r: number }[] = () => [];
 
     constructor(surfaceHeight: (x: number, z: number) => number, matterhorn: Point | null = null) {
         this.surfaceHeight = surfaceHeight;
@@ -696,6 +713,43 @@ export class HomeInterior {
         this.fade(() => this.build(site));
     }
 
+    // ---------- the helipad on the roof ----------
+    // Where a home's rooftop helipad is: its middle, its deck's height and
+    // the way the home faces. null: it has none
+    padOf(site: HomeSite): { x: number; z: number; y: number; heading: number } | null {
+        const plan = homePlan(site.property.kind), pad = plan.rooms.find(r => r.pad);
+        if (!pad) return null;
+        const f = this.frame(site, plan), x = (pad.x0 + pad.x1) / 2, z = (pad.z0 + pad.z1) / 2;
+        return {
+            x: f.ox + f.fz * x + f.fx * z, z: f.oz - f.fx * x + f.fz * z,
+            y: this.baseOf(site, plan, f) + plan.levels[pad.level].y, heading: Math.atan2(f.fx, f.fz) * 180 / Math.PI
+        };
+    }
+
+    setHelicopter(circles: () => { x: number; z: number; r: number }[]) {
+        this.helicopter = circles;
+    }
+
+    // Standing on your own helipad?
+    get onPad(): boolean {
+        const r = this.room;
+        return !!r && !r.stair && !!r.plan.rooms[r.at]?.pad;
+    }
+
+    // Out of the helicopter and onto your roof, at (x, z)
+    enterFromPad(site: HomeSite, x: number, z: number, heading: number, first: () => void): boolean {
+        if (this.room || this.fading) return false;
+        this.fade(() => { first(); this.build(site, null, { x, z, heading }); });
+        return true;
+    }
+
+    // Into the helicopter (from the roof, or any home): the home is put away
+    leave(then: () => void): boolean {
+        if (!this.room || this.fading) return false;
+        this.fade(() => { this.close(false); then(); });
+        return true;
+    }
+
     private fade(then: () => void) {
         this.fading = { t: 0, then, back: false };
     }
@@ -715,24 +769,31 @@ export class HomeInterior {
         return { ox: r.x + fx * (half - deep), oz: r.z + fz * (half - deep), fx, fz };
     }
 
+    // How high its lowest floor is: over the highest ground under it, or
+    // down from the eaves
+    private baseOf(site: HomeSite, plan: HomePlan, f: { ox: number; oz: number; fx: number; fz: number }): number {
+        const top = wallTopOf(site.outline);
+        if (plan.belowTop !== undefined && top !== undefined) return top - plan.belowTop;
+        let ground = -Infinity;
+        for (const r of plan.rooms) {
+            if (r.level !== 0) continue;
+            for (let x = r.x0; x <= r.x1 + 0.9; x += 1) for (let z = r.z0; z <= r.z1 + 0.9; z += 1) {
+                const px = Math.min(x, r.x1), pz = Math.min(z, r.z1);
+                ground = Math.max(ground, this.surfaceHeight(f.ox + f.fz * px + f.fx * pz, f.oz - f.fx * px + f.fz * pz));
+            }
+        }
+        return ground + (plan.above ?? 6);
+    }
+
     // ---------- building it ----------
-    private build(site: HomeSite, keep: Keep | null = null) {
+    // (`roof`: you come in from the helipad, there, instead of by the door)
+    private build(site: HomeSite, keep: Keep | null = null, roof: { x: number; z: number; heading: number } | null = null) {
         const plan = homePlan(site.property.kind);
         const { ox, oz, fx, fz } = this.frame(site, plan);
         const rx = fz, rz = -fx;
         const world = (x: number, z: number) => ({ x: ox + rx * x + fx * z, z: oz + rz * x + fz * z });
 
-        // how high: over the highest ground under it, or down from the eaves
-        let ground = -Infinity;
-        for (const r of plan.rooms) {
-            if (r.level !== 0) continue;
-            for (let x = r.x0; x <= r.x1 + 0.9; x += 1) for (let z = r.z0; z <= r.z1 + 0.9; z += 1) {
-                const p = world(Math.min(x, r.x1), Math.min(z, r.z1));
-                ground = Math.max(ground, this.surfaceHeight(p.x, p.z));
-            }
-        }
-        const top = wallTopOf(site.outline);
-        const base = plan.belowTop !== undefined && top !== undefined ? top - plan.belowTop : ground + (plan.above ?? 6);
+        const base = this.baseOf(site, plan, { ox, oz, fx, fz });
 
         const look = homeLook(site.property.id);
         const floors = parts.startParts(look, Math.abs(Math.round(site.wallX * 13 + site.wallZ * 7)) % 100000 + 7, plan.levels.length);
@@ -828,9 +889,9 @@ export class HomeInterior {
 
         this.room = {
             site, plan, entity, ox, oz, base, rx, rz, fx, fz, solids, talls, doors, lamps, fires,
-            near: this.neighbours(plan), level: keep?.level ?? plan.start.level, stair: keep?.stair ?? null, at: -1,
-            lift: { way: plan.lift && !keep ? 'up' : 'still', t: 0 },
-            wasOnFoot: keep ? keep.wasOnFoot : player.onFoot, photos
+            near: this.neighbours(plan), level: keep?.level ?? (roof ? plan.rooms.find(r => r.pad)!.level : plan.start.level), stair: keep?.stair ?? null, at: -1,
+            lift: { way: plan.lift && !keep && !roof ? 'up' : 'still', t: 0 },
+            wasOnFoot: keep ? keep.wasOnFoot : !!roof || player.onFoot, photos
         };
 
         // the real building's walls and roof out of the way (HOME_CUT_CHUNK)
@@ -848,17 +909,17 @@ export class HomeInterior {
             this.settle(0);
             return;
         }
-        const start = world(plan.start.x, plan.start.z);
+        const start = roof ?? world(plan.start.x, plan.start.z);
         Object.assign(player, {
-            x: start.x, z: start.z, y: base + plan.levels[plan.start.level].y, speed: 0, walkSpeed: 0, airborne: false, verticalVelocity: 0,
-            heading: ((Math.atan2(fx, fz) * 180 / Math.PI + plan.start.heading) % 360 + 540) % 360 - 180, onFoot: true, skinning: false, landedRotation: 0, carvingLean: 0
+            x: start.x, z: start.z, y: base + plan.levels[this.room.level].y, speed: 0, walkSpeed: 0, airborne: false, verticalVelocity: 0,
+            heading: ((roof ? roof.heading : Math.atan2(fx, fz) * 180 / Math.PI + plan.start.heading) % 360 + 540) % 360 - 180, onFoot: true, skinning: false, landedRotation: 0, carvingLean: 0
         });
         stowSkis(true);
         setIndoorWalk((dt, input) => this.walk(dt, input));
         setIndoorView((position, target) => this.view(position, target));
         this.settle(1);
         snapCamera();
-        showTrick(site.property.name.toUpperCase(), 2);
+        if (!roof) showTrick(site.property.name.toUpperCase(), 2);
     }
 
     // Lamps on the house wall by each balcony and terrace, between its
@@ -1165,6 +1226,11 @@ export class HomeInterior {
                 else here.z = s.z1 + BODY;
             }
         }
+        // (and the helicopter, when you're up there with it)
+        if (r.plan.rooms.some(q => q.pad && q.level === r.level)) for (const c of this.helicopter()) {
+            const p = this.local(c.x, c.z), dx = here.x - p.x, dz = here.z - p.z, d = Math.hypot(dx, dz) || 1, least = c.r + BODY;
+            if (d < least) { here.x = p.x + dx / d * least; here.z = p.z + dz / d * least; }
+        }
     }
 
     // Your height, the room you're in, the lamps that are on
@@ -1213,7 +1279,9 @@ export class HomeInterior {
         const shut = r.doors.filter(d => d.opening.level === level && d.open < 0.4).map(d => d.opening.axis === 'x'
             ? { x0: d.opening.from, x1: d.opening.to, z0: d.opening.at - 0.03, z1: d.opening.at + 0.03 } : { x0: d.opening.at - 0.03, x1: d.opening.at + 0.03, z0: d.opening.from, z1: d.opening.to });
         const blocked = r.stair ? r.talls[level].filter(s => !(s.x0 >= r.stair!.x0 - 0.01 && s.x1 <= r.stair!.x1 + 0.01 && s.z0 >= r.stair!.z0 - 0.01 && s.z1 <= r.stair!.z1 + 0.01)) : r.talls[level];
+        const heli = r.plan.rooms[r.at]?.pad ? this.helicopter().map(c => ({ ...this.local(c.x, c.z), r: c.r })) : [];
         const free = (p: { x: number; z: number }) => {
+            if (heli.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r + CAMERA_GAP)) return false;
             for (const list of [blocked, shut]) for (const s of list) if (p.x > s.x0 - CAMERA_GAP && p.x < s.x1 + CAMERA_GAP && p.z > s.z0 - CAMERA_GAP && p.z < s.z1 + CAMERA_GAP) return false;
             return true;
         };
@@ -1281,7 +1349,8 @@ export class HomeInterior {
         const atDoor = !r.stair && r.level === exit.level && Math.hypot(me.x - exit.x, me.z - exit.z) < (r.plan.lift ? 0.95 : 1.15);
         const atBed = !r.stair && beds.some(bed => bed.level === r.level && Math.hypot(me.x - bed.x, me.z - bed.z) < 1.9);
         const here = r.plan.rooms[r.at]?.name ?? r.site.property.name;
-        this.showHint(atDoor ? exit.text : atBed ? `${here.toUpperCase()} · E: SLEEP UNTIL MORNING` : `${here.toUpperCase()} · O: ITS PAGE`);
+        // (up by the helicopter, its own hint is there)
+        this.showHint(this.onPad ? '' : atDoor ? exit.text : atBed ? `${here.toUpperCase()} · E: SLEEP UNTIL MORNING` : `${here.toUpperCase()} · O: ITS PAGE`);
 
         if (keys.enter && atDoor) {
             if (r.plan.lift) r.lift = { way: 'down', t: 0 };

@@ -327,6 +327,9 @@ export function createResortWorld(slug: string): World {
             await nextFrame();
             heli = new ResortHeli(ground, macro, (x, z) => lifts.keepsClear(x, z) || railways.keepsClear(x, z) || carpets.keepsClear(x, z) || !!streets.index.nearest(x, z, 12));
             heli.setMapPin(() => pin.target);
+            // (on your penthouse's roof: in and out of your home)
+            heli.setHome(then => properties.interior.leave(then));
+            properties.interior.setHelicopter(() => heli.circles());
             // (now the helicopter can find a spot for your own helipad)
             properties.outside.refresh();
             avalanche = new ResortAvalanche(ground, () => heli.rescueSpot(), macro);

@@ -3,13 +3,13 @@ import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { settings } from '../settings';
 import { ownsProperty } from '../properties';
-import { career } from '../career';
 import { homeLook, shows } from '../homeStyle';
-import { findPadNear, setHomePad } from '../heli';
+import { findPadNear, setHomePads, type HomePad } from '../heli';
 import { findTreeCollision } from '../world/obstacles';
 import { applyMountainLight } from './terrainMaterial.ts';
 import { glowsAtNight } from './nightLights.ts';
 import { createHelipad } from './helicopter.ts';
+import { createRoofHelipad } from './roofHelipad.ts';
 import { wallTopOf } from './resortVillage.ts';
 import type { HomeSite } from './homeInterior.ts';
 import type { MacroMaps } from './macroMaps.ts';
@@ -48,8 +48,10 @@ export class HomeOutside {
     private readonly water: pc.StandardMaterial;
     private readonly built = new Map<string, Built>();
     private readonly padSpots = new Map<string, { x: number; z: number; y: number } | null>();
+    private readonly roofPadOf: (site: HomeSite) => HomePad | null;
 
-    constructor(ground: ResortGround, macro: MacroMaps, streets: StreetIndex, sites: HomeSite[]) {
+    constructor(ground: ResortGround, macro: MacroMaps, streets: StreetIndex, sites: HomeSite[], roofPadOf: (site: HomeSite) => HomePad | null) {
+        this.roofPadOf = roofPadOf;
         this.ground = ground;
         this.macro = macro;
         this.streets = streets;
@@ -89,15 +91,15 @@ export class HomeOutside {
             if (!ownsProperty(id)) continue;
             this.build(site);
         }
-        // (your helipad: the one by your home, else any)
-        let pad: { x: number; z: number; y: number } | null = null;
+        // (your helipads: on the penthouse's roof, or bought for another home)
+        const pads: HomePad[] = [];
         for (const site of this.sites) {
             const id = site.property.id;
-            if (!ownsProperty(id) || !shows(homeLook(id), 'helipad')) continue;
-            const spot = this.padSpots.get(id);
-            if (spot && (!pad || id === career.home)) pad = spot;
+            if (!ownsProperty(id)) continue;
+            const pad = this.roofPadOf(site) ?? (shows(homeLook(id), 'helipad') ? this.padSpots.get(id) : null);
+            if (pad) pads.push(pad);
         }
-        setHomePad(pad);
+        setHomePads(pads);
     }
 
     // Open, level ground nearby, off the streets and clear of buildings
@@ -226,7 +228,9 @@ export class HomeOutside {
 
         // ---- your helipad (the spot found once, then kept) ----
         let pad: pc.Entity | null = null;
-        if (shows(look, 'helipad')) {
+        const roof = this.roofPadOf(site);
+        if (roof) pad = createRoofHelipad(this.macro, roof.x, roof.y, roof.z, roof.roof!.heading);
+        else if (shows(look, 'helipad')) {
             const id = site.property.id;
             if (!this.padSpots.has(id) || !this.padSpots.get(id)) {
                 const found = findPadNear(doorX + nx * 6, doorZ + nz * 6);
