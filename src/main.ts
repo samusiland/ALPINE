@@ -219,7 +219,9 @@ app.on('update', (dt: number) => {
 
     // Tracks only exist on the snow: break the track while in the air
     // (any jump or bump), on the chairlift and after a restart
-    if (player.airborne || player.riding || player.onCarpet || player.sliding >= 0 || frame.landedThisFrame || frame.resetThisFrame) {
+    // (and while the skis are off: on foot, or lost in a big fall)
+    const skisOff = player.onFoot || player.gearScattered;
+    if (player.airborne || player.riding || player.onCarpet || player.sliding >= 0 || skisOff || frame.landedThisFrame || frame.resetThisFrame) {
         resetSkiTracks();
     }
 
@@ -235,7 +237,7 @@ app.on('update', (dt: number) => {
 
     const onSnow = !player.airborne && !player.riding && player.sliding < 0 && !player.onFoot;
 
-    if (onSnow) {
+    if (onSnow && !player.gearScattered) {
         safely('the ski tracks', () => updateSkiTracks(frame.braking, frame.hockeyStopping));
     }
 

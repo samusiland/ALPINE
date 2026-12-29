@@ -42,7 +42,8 @@ import { skiTrackStart } from '../skier';
 
 const POINTS_PER_TRACK = 2400;      // track points kept per ribbon (about 700 m)
 const POINT_SPACING = 0.3;          // metres between track points
-const FALL_OFFSET = 0.8;            // tumbling (the skis are anywhere): the smear starts this far behind you
+const FALL_OFFSET = 0.8;            // tumbling (the skis are anywhere): this far behind you
+const SLED_BACK = 0.4, SLED_RUNNERS = 0.2;     // a sled's runners (resort/sledRuns.ts): where they end, how far to each side
 const WIDEST_STANCE = 0.6;          // metres from your middle: no ski's track is further out than this
 const TELEPORT = 15;                // metres moved between two frames that can't be skiing
 const LIFT = 0.025;                 // how far above the snow (avoids flickering)
@@ -303,9 +304,11 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
 
     // Each track comes out from under its own ski's tail, wherever the ski
     // is now: the stance is wider in a turn, and every pair has its length
-    if (player.crashTimer > 0) {
-        back = FALL_OFFSET;
-        aside[0] = -CARVE.offset; aside[1] = CARVE.offset;
+    if (player.sledding || player.crashTimer > 0) {
+        // (on a sled your feet are out in front: its runners make the tracks)
+        const offset = player.sledding ? SLED_RUNNERS : CARVE.offset;
+        back = player.sledding ? SLED_BACK : FALL_OFFSET;
+        aside[0] = -offset; aside[1] = offset;
     } else {
         let behind = 0;
         for (let ski = 0; ski < SKIS; ski++) {
