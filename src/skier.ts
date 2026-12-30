@@ -601,11 +601,13 @@ function chooseTargetPose(steering: number, braking: boolean, hockeyStopping: bo
         pose = { ...pose, ankle: 22, thighBack: 36, spine: 25, armOut: 20 };
     }
 
-    // Loading a jump (holding SPACE): crouch down, ready to spring
-    if (!player.airborne) {
-        pose.ankle += 14 * player.jumpCharge;
-        pose.thighBack += 40 * player.jumpCharge;
-        pose.spine += 12 * player.jumpCharge;
+    // Loading a jump (holding SPACE): the hips go down over the boots, ready
+    // to spring. The chest stays up over the knees (out of a tuck it even
+    // comes up a little), so there's room for the thighs. (Leaning into a
+    // turn there's less far to go down before the hip is in the snow)
+    if (!player.airborne && player.jumpCharge > 0) {
+        const load = player.jumpCharge * (1 - 0.6 * Math.min(1, Math.abs(player.carvingLean) / 40));
+        pose = blendPose(pose, { ankle: 36, thighBack: 76, spine: 42, armForward: 40, armOut: 20, elbow: 58, poleAngle: 55 }, load);
     }
 
     // In the air: knees pulled up, arms out for balance
@@ -794,6 +796,7 @@ const BODY_MIDDLE = new pc.Vec3(0, 0.9, 0);
 let visualFlip = 0;
 let slideStance = 0;
 const skiRest = [0, 0];                  // how much higher the snow is under each ski than between them (m)
+const MOST_FOLDED = 122;             // degrees: thigh and back together, loading a jump
 const MOST_ROLL = 68;               // degrees: the feet follow a lean up to this (further over, one leg gets too short)
 const SKI_RESTS = [-0.5, 0, 0.35, 0.7];  // where along a ski that's measured (m ahead of the boot)
 let grabAmount = 0;
@@ -1173,6 +1176,7 @@ export function updateSkierModel(
     });
 
     // 4. Solve each leg's knee so the shin and thigh join the foot to the hips
+    let highest = 0;                    // (how far the higher thigh is up towards the chest)
     legs.forEach((leg, i) => {
         const ankleY = footLift[i] + ANKLE_HEIGHT;
         const dy = hipY - ankleY;
@@ -1190,7 +1194,11 @@ export function updateSkierModel(
         leg.ankle.setLocalEulerAngles(shinAngle * 180 / Math.PI, 0, 0);
         leg.knee.setLocalPosition(0, kneePosY - footLift[i], kneePosZ);
         leg.knee.setLocalEulerAngles(-thighBack * 180 / Math.PI, 0, 0);
+        highest = Math.max(highest, thighBack * 180 / Math.PI);
     });
+    // (loading a jump the back never bends down into the thighs)
+    const loaded = onSnow ? Math.min(1, player.jumpCharge * 2.5) : 0;
+    const bend = current.spine + (Math.min(current.spine, Math.max(14, MOST_FOLDED - highest)) - current.spine) * loaded;
 
     // ---------- UPPER BODY ----------
     // In turns the shoulders keep facing a little down the hill. Only a
@@ -1210,8 +1218,8 @@ export function updateSkierModel(
     // Gentle breathing movement when standing still
     idleTime += dt;
     const idle = player.speed < 2 && onSnow ? Math.sin(idleTime * 1.7) * 1.5 : 0;
-    pelvis.setLocalEulerAngles(current.spine * PELVIS_SHARE, 0, 0);
-    spine.setLocalEulerAngles(current.spine * (1 - PELVIS_SHARE) + idle, 0, 0);
+    pelvis.setLocalEulerAngles(bend * PELVIS_SHARE, 0, 0);
+    spine.setLocalEulerAngles(bend * (1 - PELVIS_SHARE) + idle, 0, 0);
 
     // Sitting on the chair: the back of the long jacket bunches up on the
     // seat instead of hanging down through it
@@ -1222,7 +1230,7 @@ export function updateSkierModel(
     // Keep the head level and looking ahead, a little into the turn
     headTurn = approach(headTurn, onSnow ? steering * 10 - upperTwist * 0.4 : 0, 4, dt);
     // (lying forward in the wingsuit: the head lifts to look ahead)
-    neck.setLocalEulerAngles(-current.spine * 0.85 - idle * 0.8 - suitTilt * 0.55, headTurn, 0);
+    neck.setLocalEulerAngles(-bend * 0.85 - idle * 0.8 - suitTilt * 0.55, headTurn, 0);
 
     // ---------- ARMS AND POLES ----------
     grabAmount = approach(grabAmount, player.grabbing ? 1 : 0, 14, dt);
@@ -1326,7 +1334,7 @@ export function updateSkierModel(
         // Towing the akja: a hand on each handle, down by the hips and
         // a little behind, elbows nearly straight
         if (player.akja && !player.airborne) {
-            armForward = -16 + current.spine * 0.6;
+            armForward = -16 + bend * 0.6;
             armOut = 12;
             armSpread = 0;
             elbow = 10;
@@ -1338,7 +1346,7 @@ export function updateSkierModel(
         arm.elbow.setLocalEulerAngles(-elbow, 0, 0);
 
         // Point the pole so its tip ends up `poleAngle` behind vertical
-        const poleTilt = poleAngle - current.spine + armForward + elbow;
+        const poleTilt = poleAngle - bend + armForward + elbow;
         arm.pole.setLocalEulerAngles(poleTilt, 0, -arm.side * armOut * 0.6);
     }
 

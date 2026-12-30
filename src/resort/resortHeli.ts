@@ -6,6 +6,7 @@ import { showHint, showTrick, setRideControls } from '../hud';
 import { skier, stowSkis } from '../skier';
 import { snapCamera } from '../camera';
 import { spreadWingsuit } from '../wingsuitFlight';
+import { isOpen, lockedText } from '../unlocks';
 import { career, earn } from '../career';
 import { homePadNear, registerHeli, roofPad, registerPadFinder, RENT_ID, RESCUE_ID, type HeliRow } from '../heli';
 import { avalancheDanger, dangerLabel, hasKit } from '../avalanche';
@@ -31,7 +32,7 @@ import type { ResortGround } from './resortGround.ts';
 // on the nearest open, level spot near you (or at the heliport).
 // Walk or ski up and press E to get in. It flies you up, keeping well
 // clear of the mountains, and lands at the top of the run; you step
-// out on your skis facing down the slope, and it flies home.
+// out with your skis on your shoulder (F puts them on), and it flies home.
 // Once the penthouse is yours, home is the helipad on its roof
 // (roofHelipad.ts): the helicopter stands there, you walk up and get in,
 // and landing there you step out into your home.
@@ -42,8 +43,9 @@ const CRUISE = 115;                 // m/s (about 415 km/h: faster than a real o
 const ACCELERATION = 12;            // m/s² (nose down hard: it gets going quickly)
 const CLIMB = 14;                   // m/s straight up or down near the ground
 const HOVER = 22;                   // metres above a landing spot before going straight down
-const CLEARANCE = 110;
-const JUMP_HEIGHT = 120;            // metres above the ground to jump out in the wingsuit              // metres above the mountains in flight
+const CLEARANCE = 110;              // metres above the mountains in flight
+const SLANT = 0.7;                  // how steeply it climbs and comes down on the way (metres up per metre on)
+const JUMP_HEIGHT = 120;            // metres above the ground to jump out in the wingsuit
 const DOOR = 14;                    // metres from the helicopter to get in
 const GIVE_UP = 180;                // seconds it waits for you
 const WALKED_OFF = 300;             // metres from the pickup: cancelled
@@ -107,6 +109,7 @@ export class ResortHeli {
     private call = false;
     private boardWas = false;
     private skipWas = false;
+    private skisOff = false;        // (taking your skis off to get in)
     private guide = 0;              // seconds the guide's warning still shows
     private readonly velocity = new pc.Vec3();
     private yawRate = 0;
@@ -347,8 +350,12 @@ export class ResortHeli {
         const input = readInput();
         const board = input.board && !this.boardWas;
         this.boardWas = input.board;
-        const call = this.call;
+        let call = this.call;
         this.call = false;
+        if (call && !isOpen('helicopter')) {
+            call = false;
+            showTrick(lockedText('helicopter'), 1.8);
+        }
 
         // the rotors: turning whenever it's not parked
         const wantSpin = this.phase === 'parked' ? 0 : 1;
@@ -358,6 +365,13 @@ export class ResortHeli {
         const swept = this.overDeck(this.position.x, this.position.z) > -3 && this.aboveRoof(this.position);
         spinRotors(this.heli, this.spin, dt, this.rotorState, swept ? Infinity : this.position.y - groundY);
         if (this.stepping) return;
+        // your skis are off: in you get (or not: you fell over, the map took you away)
+        if (this.skisOff) {
+            const waiting = this.phase === 'waiting' && !player.riding && player.crashTimer <= 0;
+            if (waiting && player.gearChange === 'off') return;
+            this.skisOff = false;
+            if (waiting && player.onFoot) { this.getIn(); return; }
+        }
         // (indoors, E is for the bed: you get in up on the roof)
         const reach = !player.indoors || this.upThere();
 
@@ -713,7 +727,8 @@ export class ResortHeli {
         }
         if (this.rental) {
             // V: out of the door in the wingsuit (high enough to fly)
-            if (jump && ready) {
+            if (jump && !isOpen('wingsuit')) showTrick(lockedText('wingsuit'), 1.8);
+            else if (jump && ready) {
                 if (p.y - below >= JUMP_HEIGHT) { this.jumpOut(); return; }
                 showTrick(`TOO LOW TO JUMP · CLIMB (SPACE) TO ${JUMP_HEIGHT} M ABOVE THE GROUND`, 2);
             }
@@ -724,7 +739,7 @@ export class ResortHeli {
                 else this.getOut(false);
             } else {
                 const high = Math.round(p.y - below);
-                this.setHint(`${landed ? 'LANDED · E TO GET OUT' : `${Math.round(p.y)} M · ${high} M ABOVE THE GROUND${high >= JUMP_HEIGHT ? ' · V TO JUMP OUT IN THE WINGSUIT' : ''}`} · ${this.meter()} · G: ${this.pinAway() ? 'TO YOUR PIN' : 'FLY HOME'}`);
+                this.setHint(`${landed ? 'LANDED · E TO GET OUT' : `${Math.round(p.y)} M · ${high} M ABOVE THE GROUND${high >= JUMP_HEIGHT && isOpen('wingsuit') ? ' · V TO JUMP OUT IN THE WINGSUIT' : ''}`} · ${this.meter()} · G: ${this.pinAway() ? 'TO YOUR PIN' : 'FLY HOME'}`);
             }
             return;
         }
@@ -863,8 +878,12 @@ export class ResortHeli {
 
     // ---------- FLYING ----------
 
-    // The way there: straight up, across high enough above the
-    // mountains, then down and straight down onto the spot
+    // The way there: up, level, down. It climbs once, to a good way above
+    // the highest mountain between here and there, and stays up there: over
+    // a valley it flies straight on, it doesn't sink into it and climb out
+    // again. Only near the end it comes down, and the last metres straight
+    // down. (Climbing and coming down as it flies on; close to the ground at
+    // either end straight up and straight down)
     private plan(from: pc.Vec3, to: { x: number; z: number; y: number }): Flight {
         // (your roof stands well above the ground round it)
         const roof = roofPad();
@@ -880,22 +899,31 @@ export class ResortHeli {
             for (const side of [-30, 30]) h = Math.max(h, high(x - dz / (length || 1) * side, z + dx / (length || 1) * side));
             ground.push(h);
         }
-        const fromY = from.y + HOVER, toY = to.y + HOVER;
-        // the height it wants: clear of the highest ground coming up
-        // (less clearance near the ends, where it takes off and lands)
-        let alt = ground.map((_, i) => {
-            const d = Math.min(i, count - 1 - i) * 40;
+        // (called while it's in the air already: on from the height it's at)
+        const flying = from.y > this.floor(from.x, from.z, from.y) + HOVER;
+        const fromY = flying ? from.y : from.y + HOVER, toY = to.y + HOVER;
+        // how high it must be at each point, clear of the mountains (less
+        // near the ends, where it takes off and lands)
+        const far = (i: number) => Math.min(i, count - 1 - i) * length / (count - 1);
+        const least = ground.map((_, i) => {
             const window = Math.min(8, i, count - 1 - i);
-            let high = ground[i];
-            for (let j = -window; j <= window; j++) high = Math.max(high, ground[i + j]);
-            return high + Math.min(CLEARANCE, 20 + d * 0.4);
+            let top = ground[i];
+            for (let j = -window; j <= window; j++) top = Math.max(top, ground[i + j]);
+            return top + Math.min(CLEARANCE, 20 + far(i) * 0.4);
         });
-        alt[0] = Math.max(alt[0], fromY);
-        alt[count - 1] = Math.max(alt[count - 1], toY);
-        // smooth, and never closer to the ground than that
-        for (let pass = 0; pass < 4; pass++) {
+        least[0] = Math.max(ground[0] + 20, fromY);
+        least[count - 1] = Math.max(ground[count - 1] + 20, toY);
+        const level = Math.max(...least);
+        const wanted = least.map((h, i) => {
+            const t = i / (count - 1) * length;
+            return Math.max(h, Math.min(level, least[0] + t * SLANT, least[count - 1] + (length - t) * SLANT));
+        });
+        // (never down and up again: a line drawn tight over all of it)
+        let alt = overTheTop(wanted);
+        // rounded where it levels out and where it starts down
+        for (let pass = 0; pass < 8; pass++) {
             const next = alt.slice();
-            for (let i = 1; i < count - 1; i++) next[i] = Math.max((alt[i - 1] + alt[i] + alt[i + 1]) / 3, ground[i] + Math.min(60, 15 + Math.min(i, count - 1 - i) * 40 * 0.3));
+            for (let i = 1; i < count - 1; i++) next[i] = Math.max((alt[i - 1] + alt[i] + alt[i + 1]) / 3, ground[i] + Math.min(80, 15 + far(i) * 0.3));
             alt = next;
         }
         const points = [from.clone(), new pc.Vec3(from.x, alt[0], from.z)];
@@ -972,9 +1000,24 @@ export class ResortHeli {
 
     // ---------- YOU ----------
 
-    // Up to the door and in: from your roof (or a home) with a short fade
+    // Up to the door and in: skis off first (they go in the basket outside),
+    // then in. From your roof (or a home) with a short fade
     private board() {
-        if (!player.indoors) { this.getIn(); return; }
+        if (!player.indoors) {
+            if (player.sledding || player.gearChange) return;
+            if (player.onFoot || player.gearScattered) { this.getIn(); return; }
+            if (player.speed > 3) { showTrick('STOP FIRST TO GET IN', 1.4); return; }
+            player.speed = 0;
+            player.heading += player.landedRotation;
+            player.landedRotation = 0;
+            player.carvingLean = 0;
+            player.jumpCharge = 0;
+            player.gearChange = 'off';
+            player.gearProgress = 0;
+            this.skisOff = true;
+            this.setHint('SKIS OFF, THEN IN');
+            return;
+        }
         this.stepping = this.leaveHome(() => { this.stepping = false; this.getIn(); });
         if (this.stepping) this.setHint('');
     }
@@ -1019,8 +1062,8 @@ export class ResortHeli {
         player.speed = 0;
     }
 
-    // At the top: out on your skis beside the helicopter, facing down the
-    // run (or, landed somewhere else, down the slope there)
+    // Out beside the helicopter, on foot, your skis on your shoulder, facing
+    // down the slope (F puts them on, as everywhere)
     private getOut(atDrop = true) {
         if (this.onDeck() && this.stepOntoRoof()) return;
         const drop = this.drop;
@@ -1034,8 +1077,8 @@ export class ResortHeli {
         // (beside it, a few metres down the slope)
         let x = this.position.x + Math.sin(h) * 6 + Math.cos(h) * 3, z = this.position.z + Math.cos(h) * 6 - Math.sin(h) * 3;
         if (findTreeCollision(x, z, 0.6)) { x = this.position.x + Math.sin(h) * 6; z = this.position.z + Math.cos(h) * 6; }
-        // (on foot where there's no snow: at the heliport in the village)
-        placePlayer(x, z, heading, !!noSnowAt(x, z) || Math.hypot(x - this.pad.x, z - this.pad.z) < 40);
+        placePlayer(x, z, heading, true);
+        const snow = !noSnowAt(x, z) && Math.hypot(x - this.pad.x, z - this.pad.z) > 40;
         player.inHeli = false;
         skier.enabled = true;
         stowSkis(false);
@@ -1044,7 +1087,7 @@ export class ResortHeli {
         this.pitch = this.roll = 0;
         this.place();
         if (this.rental) {
-            showTrick(`OUT OF THE HELICOPTER · ${this.meter()} IN ALL`, 4);
+            showTrick(snow ? 'OUT OF THE HELICOPTER · F TO PUT YOUR SKIS ON' : 'OUT OF THE HELICOPTER', 4);
             this.rental = false;
             this.homePin = null;
             this.drop = null;
@@ -1186,6 +1229,26 @@ export class ResortHeli {
         stowSkis(false);
         this.cancel('');
     }
+}
+
+// The lowest line over all these heights (evenly spaced) that only ever
+// bends downwards: like a string pulled tight over them
+function overTheTop(heights: number[]): number[] {
+    const posts: number[] = [];
+    heights.forEach((h, i) => {
+        while (posts.length > 1) {
+            const a = posts[posts.length - 2], b = posts[posts.length - 1];
+            if ((heights[b] - heights[a]) * (i - a) > (h - heights[a]) * (b - a)) break;
+            posts.pop();
+        }
+        posts.push(i);
+    });
+    const out = heights.slice();
+    for (let k = 1; k < posts.length; k++) {
+        const a = posts[k - 1], b = posts[k];
+        for (let i = a; i <= b; i++) out[i] = heights[a] + (heights[b] - heights[a]) * (i - a) / (b - a);
+    }
+    return out;
 }
 
 // The pin over a heli drop: a big orange map pin floating above it

@@ -1,3 +1,4 @@
+import { isOpen, lockedText } from '../unlocks';
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { player } from '../player';
@@ -291,6 +292,7 @@ export class IceFishing {
                 this.setHint(`${lake.name.toUpperCase()} · ${Math.round(lake.level).toLocaleString('en')} M · TOO HIGH: NO FISH LIVE UP HERE`);
                 return;
             }
+            if (!isOpen('fishing')) { this.setHint(`${lake.name.toUpperCase()} · FROZEN · ${lockedText('fishing')}`); return; }
             this.setHint(`${lake.name.toUpperCase()} · FROZEN · PRESS E TO ICE FISH`);
             if (pressed) {
                 input.board = false;

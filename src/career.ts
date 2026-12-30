@@ -18,6 +18,7 @@
 // --------------------------------------------------
 
 import { NATIONS, flag, nationName } from './nations';
+import { isOpen, nextOpening, openingAt, unlocksHtml } from './unlocks';
 
 const SAVE_KEY = 'alpine.career.v1';
 const KM_PAY = 30;                   // CHF per kilometre skied
@@ -86,6 +87,7 @@ export interface CareerSave {
     photos?: Record<string, string>;                           // the photo book: subject → date taken (photoBook.ts)
     homes?: Record<string, import('./homeStyle').HomeLook>;     // how each home is done up (see homeStyle.ts)
     skiDesigns?: Record<string, import('./skiDesign').SkiDesign>;   // your own design for each pair of skis (see skiDesign.ts)
+    opened?: string[];                                         // extras you'd done before levels opened them (see unlocks.ts)
     spins?: number;                                            // reward spins waiting (see rewardSpins.ts)
     daily?: { date: string; progress: Record<string, number>; done: string[]; metresAtStart: number; bonus: boolean };   // today's challenges (see dailyChallenges.ts)   // best km/h and metres (see resort/challenges.ts)                                // the day (YYYY-MM-DD) the international extension is for (see liftPass.ts)
 }
@@ -143,8 +145,24 @@ function fresh(): CareerSave {
         races: {},
         equipped: {},
         wax: { id: '', km: 0 },
-        home: ''
+        home: '',
+        opened: []
     };
+}
+
+// A save from before levels opened the big extras (unlocks.ts): the ones
+// you've done already stay open
+function doneBefore(saved: Partial<CareerSave>): string[] {
+    const kept = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
+    const done: [string, unknown][] = [
+        ['touring', saved.tours?.length],
+        ['wing', saved.stats?.flights],
+        ['helicopter', saved.stats?.heliRuns || saved.stats?.heliRescues],
+        ['climb', saved.matterhorn],
+        ['fishing', kept('alpine-fishing')?.caught],
+        ['skijump', kept('alpine.skiJump.best')]
+    ];
+    return done.filter(d => d[1]).map(d => d[0]);
 }
 
 function load(): CareerSave {
@@ -153,6 +171,7 @@ function load(): CareerSave {
         if (text) {
             const saved = JSON.parse(text) as Partial<CareerSave>;
             const base = fresh();
+            saved.opened ??= doneBefore(saved);
             // (an older save may lack newer parts: fill them in)
             return { ...base, ...saved, stats: { ...base.stats, ...saved.stats }, owned: { ...base.owned, ...saved.owned }, races: { ...saved.races }, equipped: { ...saved.equipped }, wax: { ...base.wax, ...saved.wax } } as CareerSave;
         }
@@ -213,10 +232,13 @@ export function earn(chf: number, reputation: number, reason: string, card = '')
         // a new sponsor deal comes with every level
         const bonus = after.level * 250;
         career.chf += bonus;
-        toast(`LEVEL ${after.level}: ${after.title.toUpperCase()}`, `SPONSOR BONUS +${formatChf(bonus)}`, true);
         // ...and a reward spin (rewardSpins.ts)
         career.spins = (career.spins ?? 0) + 1;
-        toast('REWARD SPIN EARNED', 'OPEN YOUR CAREER IN THE MENU TO SPIN', true);
+        toast(`LEVEL ${after.level}: ${after.title.toUpperCase()}`, `SPONSOR BONUS +${formatChf(bonus)} AND A REWARD SPIN`, true);
+        // ...and something new to do (unlocks.ts)
+        for (let level = before + 1; level <= after.level; level++) {
+            for (const f of openingAt(level)) toast(`NEW: ${f.name.toUpperCase()}`, f.how.toUpperCase(), true, null, 9);
+        }
     }
     refreshBadge();
 }
@@ -523,14 +545,14 @@ export function refreshBadge() {
 
 const leaving = new WeakMap<HTMLDivElement, number[]>();       // (the timers that take a card away)
 // `again`: a card still up, to bring up to date instead of adding one
-function toast(title: string, detail: string, big = false, again: HTMLDivElement | null = null): HTMLDivElement | null {
+function toast(title: string, detail: string, big = false, again: HTMLDivElement | null = null, seconds = big ? 4.2 : 2.6): HTMLDivElement | null {
     ensureElements();
     if (!toasts) return null;
     if (again) {
         again.children[0].textContent = title;
         again.children[1].textContent = detail;
         for (const timer of leaving.get(again) ?? []) window.clearTimeout(timer);
-        leaveLater(again, big);
+        leaveLater(again, seconds);
         return again;
     }
     const item = document.createElement('div');
@@ -545,14 +567,14 @@ function toast(title: string, detail: string, big = false, again: HTMLDivElement
     toasts.appendChild(item);
     // (no more than 4 at once)
     while (toasts.children.length > 4) toasts.firstChild!.remove();
-    leaveLater(item, big);
+    leaveLater(item, seconds);
     return item;
 }
 
-function leaveLater(item: HTMLDivElement, big: boolean) {
+function leaveLater(item: HTMLDivElement, seconds: number) {
     leaving.set(item, [
-        window.setTimeout(() => item.classList.add('leaving'), big ? 4200 : 2600),
-        window.setTimeout(() => item.remove(), big ? 4800 : 3200)
+        window.setTimeout(() => item.classList.add('leaving'), seconds * 1000),
+        window.setTimeout(() => item.remove(), seconds * 1000 + 600)
     ]);
 }
 
@@ -606,6 +628,7 @@ export function careerPageHtml(life = ''): string {
     const level = levelOf(career.reputation);
     const s = career.stats;
     const row = (label: string, value: string) => `<div class="menu-row"><div class="menu-label">${label}</div><div class="career-value">${value}</div></div>`;
+    const opening = nextOpening();
     const toNext = level.level < LEVELS.length ? `${Math.max(0, level.next - career.reputation)} REP TO LEVEL ${level.level + 1}` : 'TOP LEVEL';
     const sections = (tab: CareerTab) => ratingSections.filter(r => r.tab === tab).map(r => r.html()).join('');
     const rows = allRaceRows();
@@ -616,10 +639,12 @@ export function careerPageHtml(life = ''): string {
         ['races', 'RACES', rows.length ? `${won}/${rows.length}` : ''],
         ['sponsors', 'SPONSORS', ''],
         ['life', 'GEAR & HOMES', ''],
-        ['fishing', 'FISHING', '']
+        // (once there's fishing: unlocks.ts)
+        ...(isOpen('fishing') ? [['fishing', 'FISHING', ''] as [CareerTab, string, string]] : [])
     ];
     const panels: Record<CareerTab, string> = {
         overview: `
+            ${unlocksHtml()}
             ${sections('overview')}
             <div class="menu-section">
                 <div class="menu-heading">STATS</div>
@@ -635,8 +660,8 @@ export function careerPageHtml(life = ''): string {
             </div>
             <div class="menu-section">
                 <div class="menu-heading">HOW TO EARN</div>
-                <div class="career-help">Win races, land tricks, ski kilometres, discover every piste and lift, and fly the wing.
-                Each level brings a sponsor bonus and unlocks better gear in the shops.</div>
+                <div class="career-help">Win races, land tricks, ski kilometres, and discover pistes and lifts.
+                Each level brings a sponsor bonus, better gear in the shops, and new things to do.</div>
                 <button class="menu-button danger" data-action="new-career">START A NEW CAREER</button>
             </div>`,
         goals: sections('goals') + challengesHtml(),
@@ -653,6 +678,7 @@ export function careerPageHtml(life = ''): string {
             </div>
             <div class="career-card-line"><span class="career-card-title">LEVEL ${level.level} · ${level.title.toUpperCase()}</span><span class="career-card-next">${career.reputation} REP · ${toNext}</span></div>
             <div class="career-bar large"><span style="width:${Math.round(level.progress * 100)}%"></span></div>
+            ${opening ? `<div class="career-opening">LEVEL ${opening.level} OPENS: ${opening.names.toUpperCase()}</div>` : ''}
         </div>
         <div class="menu-tabs" data-tabs="career">
             ${tabs.map(([id, label, count]) => `<button data-action="tab" data-tab="${id}">${label}${count ? ` <span>${count}</span>` : ''}</button>`).join('')}

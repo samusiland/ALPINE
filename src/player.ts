@@ -25,6 +25,7 @@ import type { PlayerInput } from './input';
 import { glideStep, openWing, flight, LOWEST_OPENING } from './gliderFlight';
 import { wingsuitStep, spreadWingsuit, suitFlight, LOWEST_SPREAD } from './wingsuitFlight';
 import { careerFlight } from './career';
+import { isOpen, lockedText } from './unlocks';
 import { gear, waxFriction } from './equipment';
 import { energy } from './restaurants';
 import { powderDepth } from './weatherCycle';
@@ -1429,7 +1430,8 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     const skinsPressed = input.skins && !skinsWasPressed;
     skinsWasPressed = input.skins;
     if (skinsPressed && !crashed && !player.indoors) {
-        if (player.onFoot) showTrick('PUT YOUR SKIS ON FIRST (F), THEN THE SKINS (K)', 1.6);
+        if (!isOpen('touring')) showTrick(lockedText('touring'), 1.8);
+        else if (player.onFoot) showTrick('PUT YOUR SKIS ON FIRST (F), THEN THE SKINS (K)', 1.6);
         else if (player.airborne || player.gliding || player.wingsuit || player.sliding >= 0) { /* (not in the air) */ }
         else if (player.skinning) {
             player.skinning = false;
@@ -1498,6 +1500,8 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
         } else if (player.gliding) {
             player.gliding = false;
             showTrick('WING RELEASED', 1.5);
+        } else if (!isOpen('wing')) {
+            showTrick(lockedText('wing'), 1.8);
         } else if (player.airborne && player.sliding < 0 && above >= LOWEST_OPENING) {
             openWing(player);
             showTrick('WING OUT', 1.2);
@@ -1510,7 +1514,9 @@ export function updatePlayer(dt: number, input: PlayerInput): PlayerFrame {
     suitWasPressed = input.wingsuit;
     if (suitPressed && !crashed && !player.gliding && !player.wingsuit && player.sliding < 0) {
         const above = player.airborne ? player.y - surfaceHeight(player.x, player.z) : 0;
-        if (player.airborne && above >= LOWEST_SPREAD) {
+        if (!isOpen('wingsuit')) {
+            showTrick(lockedText('wingsuit'), 1.8);
+        } else if (player.airborne && above >= LOWEST_SPREAD) {
             spreadWingsuit(player);
             showTrick('WINGSUIT  ·  G FOR THE PARACHUTE', 2);
         } else {

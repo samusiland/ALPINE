@@ -1,4 +1,4 @@
-import { bannerShowing } from '../hud';
+import { screenBusy } from '../hud';
 import { career, levelOf, saveCareer, registerRivals } from '../career';
 import { firstSteps } from '../firstSteps';
 
@@ -134,6 +134,8 @@ export function placeStoryRival(field: { name: string; nation: string; time: num
 let card: HTMLDivElement | null = null;
 const queue: { rival: StoryRival; text: string; kind: string }[] = [];
 let showing = 0;            // seconds the card has been up
+const QUIET = 4;            // seconds with nothing else to read before the next card
+let quiet = 0;
 
 function cardElement(): HTMLDivElement {
     if (card) return card;
@@ -175,8 +177,11 @@ export function updateStory(dt: number, racing: boolean) {
         }
         return;
     }
-    // (not over a message in the middle of the screen: it waits its turn)
-    if (racing || !queue.length || bannerShowing()) return;
+    // (never on top of something else to read, and not two in a row: it
+    // waits its turn, a few quiet seconds)
+    quiet = racing || !queue.length || screenBusy() ? 0 : quiet + dt;
+    if (quiet < QUIET) return;
+    quiet = 0;
     const m = queue.shift()!;
     el.innerHTML = `<div class="rival-card-kind">${m.kind}</div><div class="rival-card-name">${m.rival.name.toUpperCase()} · ${m.rival.nation}</div><div class="rival-card-text">“${m.text}”</div>`;
     el.classList.add('open');

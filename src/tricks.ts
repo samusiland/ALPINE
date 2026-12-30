@@ -206,8 +206,10 @@ export function scoreSlide(name: string, metres: number, clean: boolean) {
 }
 
 // Knocking over another skier (the NPCs on the resort map)
-export function scoreKnockdown(name: string, points: number) {
-    showTrick(award(name, points, false));
+// (`says`: what they shout at you, shown instead of the skill's name)
+export function scoreKnockdown(name: string, points: number, says = '') {
+    const text = award(name, points, false);
+    showTrick(says ? says + text.slice(name.length) : text, says ? 2.6 : undefined);
 }
 
 // Called when a run ends (restart or finish): remember the best score

@@ -2320,6 +2320,13 @@ body.hub-scenery #hud {
     opacity: 0;
 }
 
+/* paused: only the menu (and money or reputation you get there) */
+body.menu-open #hud > :not(.career-toasts):not(.screen-fade),
+body.menu-open .now-playing {
+    visibility: hidden;
+    opacity: 0;
+}
+
 /* the map data's credits, small under the main menu */
 .menu-credits {
     margin-top: 8px;
@@ -2618,8 +2625,168 @@ body.hub-scenery #hud {
     color: white;
 }
 
-.menu-page[data-page="main"] > .outfit-button {
+/* two buttons side by side on the main page */
+.menu-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.menu-pair .outfit-button {
+    margin: 0;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 13px 14px;
+}
+
+.menu-pair .outfit-dot {
+    width: 16px;
+    height: 16px;
+}
+
+/* the settings pages: small, under everything else */
+.menu-more {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 16px;
+}
+
+.menu-more button {
+    padding: 8px 2px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    color: rgba(255, 255, 255, 0.65);
+    background: none;
+    border: none;
+    cursor: pointer;
+}
+
+.menu-more button:hover {
+    color: #f5bd35;
+}
+
+/* a part of a page that opens with a click on its heading (menu.ts) */
+.foldable > .menu-heading {
+    cursor: pointer;
+}
+
+.foldable > .menu-heading::before {
+    content: '▾';
+    display: inline-block;
+    width: 18px;
+}
+
+.foldable.folded > .menu-heading::before {
+    content: '▸';
+}
+
+.foldable > .menu-heading:hover {
+    color: white;
+}
+
+.foldable.folded {
+    margin-top: 12px;
+}
+
+.foldable.folded > .menu-heading {
+    margin-bottom: 0;
+}
+
+.foldable.folded > :not(.menu-heading) {
+    display: none;
+}
+
+/* what opens at which level (unlocks.ts) */
+.unlock-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0;
+    opacity: 0.55;
+}
+
+.unlock-row.open {
+    opacity: 1;
+}
+
+.unlock-row > span {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+}
+
+.unlock-row.open > span {
+    color: #7ddc9a;
+}
+
+.unlock-name {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.unlock-how {
+    margin-top: 2px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.65);
+}
+
+.career-opening {
     margin-top: 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: #f5bd35;
+}
+
+.kb-later {
+    margin-left: 6px;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: #f5bd35;
+}
+
+/* the job board and the shops: details behind a click */
+.shop-item-text > summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.shop-item-text > summary::-webkit-details-marker {
+    display: none;
+}
+
+.shop-more {
+    display: block;
+    margin-top: 3px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.shop-more::after {
+    content: ' · what you do ▸';
+    color: #f5bd35;
+}
+
+details[open] > summary .shop-more::after {
+    content: ' ▾';
+}
+
+.shop-later > summary {
+    padding: 10px 0;
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: rgba(255, 255, 255, 0.6);
+    cursor: pointer;
+}
+
+.shop-later > summary:hover {
+    color: white;
 }
 
 /* the career page's card: you, your money and your level in a few lines */
@@ -3194,6 +3361,9 @@ body.welcoming #hud { visibility: hidden; }
     pointer-events: auto;
     z-index: 16;
 }
+/* (a hint that comes up meanwhile: above it; the keys can wait) */
+#hud:has(.career-offer) .race-hint, #hud:has(.career-offer) .hint-display { bottom: 180px; }
+#hud:has(.career-offer) .instructions { opacity: 0; }
 .career-offer-title { font-size: 18px; font-weight: 900; letter-spacing: 2px; }
 .career-offer-line { margin-top: 6px; font-size: 13px; line-height: 1.5; color: #dfe7f1; }
 .career-offer-buttons { margin-top: 12px; display: flex; justify-content: center; gap: 10px; }
@@ -3302,3 +3472,11 @@ body.welcoming #hud { visibility: hidden; }
 .catch-card-size { margin-top: 8px; font-size: 19px; font-weight: 800; letter-spacing: 1px; }
 .catch-card-size span { margin-left: 14px; color: #a9d6ee; }
 .catch-card-note { margin-top: 5px; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: rgba(255, 255, 255, 0.72); }
+
+/* a narrow window: messages and cards below the money and the gauges, the
+   hints between the keys and the map, not over them */
+@media (max-width: 1100px) {
+    .top-centre { top: 156px; max-width: calc(100vw - 80px); }
+    .hint-display, .race-hint { width: max-content; max-width: max(250px, calc(100vw - 480px)); }
+    .hint-display { font-size: 15px; letter-spacing: 1px; }
+}

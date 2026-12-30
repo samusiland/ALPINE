@@ -8,6 +8,7 @@ import { padInUse, onPadChange } from './input';
 // (the keys named in messages become the controller's buttons)
 import './padText';
 import { firstSteps, newAtStep, type FirstSteps } from './firstSteps';
+import { isOpen } from './unlocks';
 
 const appElement = document.querySelector<HTMLDivElement>('#app');
 
@@ -154,6 +155,13 @@ export function bannerShowing(): boolean {
     return !!trickDisplay.textContent;
 }
 
+// One thing at a time: is there already something to read? (a message, a
+// hint at the bottom, a card). News that can wait asks this first
+export function screenBusy(): boolean {
+    if (bannerShowing() || hintDisplay.textContent || document.querySelector('.career-offer, .rival-card.open, .challenge-card.shown')) return true;
+    return [...document.querySelectorAll<HTMLElement>('.race-hint')].some(e => !!e.textContent && e.offsetParent !== null);
+}
+
 const hintDisplay = document.querySelector<HTMLDivElement>('#hint')!;
 
 // A message that stays on screen while it applies (empty text hides it)
@@ -177,77 +185,66 @@ export type RideKind = 'chair' | 'bubble' | 'cabin' | 'tow' | 'carpet' | 'train'
 
 type Control = [key: string, what: string];
 
+// Only the few keys for what you're doing right now. Everything else (the
+// map, jobs, photos, the replay...) is in the menu, under CONTROLS
 const TOUR_CONTROLS: Control[] = [
-    ['W / S', 'WALK UPHILL ON YOUR SKINS / STEP BACK'],
-    ['A D / ← →', 'TURN (ZIG-ZAG UP STEEP SLOPES)'],
-    ['SHIFT', 'HOLD TO PUSH HARDER'],
-    ['K', 'SKINS OFF (TO SKI DOWN)'],
-    ['F', 'TAKE YOUR SKIS OFF']
+    ['W', 'WALK UPHILL'],
+    ['A D', 'TURN (ZIG-ZAG WHERE IT\'S STEEP)'],
+    ['SHIFT', 'PUSH HARDER'],
+    ['K', 'SKINS OFF, SKI DOWN']
 ];
 
 const SLED_CONTROLS: Control[] = [
-    ['A D / ← →', 'STEER (LEAN, DRAG A HEEL)'],
-    ['S / ↓', 'BRAKE (BOTH HEELS IN THE SNOW)'],
-    ['W / ↑', 'PUSH ALONG WITH YOUR HANDS (SLOW)'],
+    ['A D', 'STEER'],
+    ['S', 'BRAKE'],
     ['E', 'GET OFF (WHEN STOPPED)']
 ];
 
 const CLIMB_CONTROLS: Control[] = [
-    ['W', 'CLIMB (FOLLOW YOUR GUIDE)'],
-    ['SHIFT', 'HOLD TO CLIMB FASTER'],
-    ['ENTER', 'SKIP AHEAD (NEXT LANDMARK)'],
-    ['A D', 'LOOK AROUND'],
+    ['W', 'CLIMB'],
+    ['SHIFT', 'CLIMB FASTER'],
+    ['ENTER', 'SKIP AHEAD'],
     ['X', 'TURN BACK']
 ];
 
-const ALWAYS: Control[] = [
-    ['M', 'PISTE MAP'],
-    ['J', 'JOBS'],
-    ['H', 'YOUR HELICOPTER'],
-    ['P', 'PHOTO MODE'],
-    ['L', 'REPLAY (THE LAST 40 SECONDS)'],
-    ['C', 'HELMET CAM · DRAG: LOOK AROUND'],
-    ['R', 'RESTART RUN'],
-    ['ESC', 'MENU']
-];
+// (last on most lists)
+const MENU: Control = ['ESC', 'MENU, ALL THE KEYS'];
 
+const STOPPED_CONTROLS: Control[] = [
+    ['W', 'PUSH OFF'],
+    ['F', 'SKIS OFF, WALK']
+];
 const SKI_CONTROLS: Control[] = [
-    ['W / ↑', 'TUCK / PUSH'],
-    ['S / ↓', 'BRAKE (+ TURN = HOCKEY STOP)'],
-    ['A D / ← →', 'TURN'],
-    ['SPACE', 'HOLD TO LOAD, RELEASE TO JUMP'],
-    ['IN THE AIR:', 'A D SPIN · W FRONTFLIP · S BACKFLIP · SHIFT GRAB'],
-    ['G', 'OPEN THE SPEED-FLYING WING (IN THE AIR)'],
-    ['V', 'SPREAD THE WINGSUIT (HIGH IN THE AIR, OFF A CLIFF)'],
-    ['F', 'TAKE YOUR SKIS OFF AND WALK (WHEN STOPPED)'],
-    ['K', 'SKINS ON: SKI TOURING, WALK UPHILL (WHEN STOPPED)'],
-    ['E', 'GET ON A LIFT (AT ITS BOTTOM STATION)']
+    ['W', 'TUCK'],
+    ['S', 'BRAKE'],
+    ['A D', 'TURN'],
+    ['SPACE', 'HOLD, THEN LET GO: JUMP']
+];
+const HIGH_CONTROLS: Control[] = [
+    ['A D', 'SPIN'],
+    ['W / S', 'FLIP']
 ];
 
 const FLY_CONTROLS: Control[] = [
-    ['A D / ← →', 'TURN (PULLS ONE BRAKE, BANKS THE WING)'],
-    ['W / ↑', 'SPEED BAR: FASTER, SINKS MORE'],
-    ['S / ↓', 'BRAKES: SLOWER · FLARE JUST BEFORE LANDING'],
+    ['A D', 'TURN'],
+    ['W', 'FASTER, SINKS MORE'],
+    ['S', 'SLOWER, AND TO LAND SOFTLY'],
     ['G', 'LET GO OF THE WING']
 ];
 
 const SUIT_CONTROLS: Control[] = [
-    ['A D / ← →', 'BANK AND TURN'],
-    ['W / ↑', 'DIVE: STEEPER AND FASTER'],
-    ['S / ↓', 'FLARE: PULL UP (COSTS SPEED)'],
-    ['G', 'OPEN THE PARACHUTE (YOU CAN\'T LAND WITHOUT IT!)']
+    ['A D', 'TURN'],
+    ['W / S', 'DIVE / PULL UP'],
+    ['G', 'PARACHUTE (YOU NEED IT TO LAND!)']
 ];
 
 const WALK_CONTROLS: Control[] = [
-    ['W / S', 'WALK FORWARDS / BACK'],
-    ['A D / ← →', 'TURN'],
-    ['SHIFT', 'HOLD TO RUN'],
-    ['F', 'PUT YOUR SKIS ON'],
-    ['E', 'TAKE A GONDOLA OR TRAIN (WALK IN)'],
-    ['T', 'CALL A TAXI (IN THE VILLAGE)']
+    ['W', 'WALK'],
+    ['A D', 'TURN'],
+    ['SHIFT', 'RUN']
 ];
 
-const SPEED_UP: Control = ['W', 'HOLD TO SPEED UP THE RIDE'];
+const SPEED_UP: Control = ['W', 'SPEED UP THE RIDE'];
 const SKIP: Control = ['E', 'SKIP TO THE TOP'];
 
 const RIDE_CONTROLS: Record<RideKind, Control[]> = {
@@ -261,33 +258,25 @@ const RIDE_CONTROLS: Record<RideKind, Control[]> = {
     taxi: [['W', 'HOLD TO HURRY'], ['E', 'SKIP TO THE END OF THE RIDE']],
     heli: [['E', 'SKIP TO THE LANDING'], ['G', 'FLY IT YOURSELF']],
     pilot: [
-        ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
-        ['A D / ← →', 'TURN'],
-        ['Q / E', 'SLIDE LEFT / RIGHT (IN THE AIR)'],
-        ['SPACE', 'CLIMB (AND LIFT OFF)'],
-        ['SHIFT', 'GO DOWN (AND LAND)'],
-        ['E', 'GET OUT (LANDED ON LEVEL SNOW)'],
-        ['G', 'AUTOPILOT TO THE PIN']
+        ['SPACE / SHIFT', 'UP / DOWN'],
+        ['W / S', 'FORWARDS / BACK'],
+        ['A D', 'TURN'],
+        ['G', 'AUTOPILOT']
     ],
     rescue: [
-        ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
-        ['A D / ← →', 'TURN'],
+        ['SPACE / SHIFT', 'UP / DOWN'],
+        ['W / S', 'FORWARDS / BACK (LET GO: HOVER)'],
+        ['A D', 'TURN'],
         ['Q / E', 'SLIDE LEFT / RIGHT'],
-        ['SPACE', 'CLIMB'],
-        ['SHIFT', 'GO DOWN (AND LAND)'],
-        ['', 'LET GO: IT HOLDS A HOVER'],
-        ['G', 'AUTOPILOT (TO THE PATIENT, TO THE BASE)'],
+        ['G', 'AUTOPILOT'],
         ['H', 'CALL OFF THE RESCUE']
     ],
     rental: [
-        ['W / S', 'FLY FORWARDS / SLOW DOWN, BACK'],
-        ['A D / ← →', 'TURN'],
-        ['Q / E', 'SLIDE LEFT / RIGHT (IN THE AIR)'],
-        ['SPACE', 'CLIMB (AND LIFT OFF)'],
-        ['SHIFT', 'GO DOWN (AND LAND)'],
-        ['E', 'GET OUT (LANDED ON LEVEL SNOW)'],
-        ['G', 'AUTOPILOT TO YOUR PIN (M: PIN A SPOT), OR HOME'],
-        ['V', 'JUMP OUT IN THE WINGSUIT (HIGH UP)']
+        ['SPACE / SHIFT', 'UP / DOWN'],
+        ['W / S', 'FORWARDS / BACK'],
+        ['A D', 'TURN'],
+        ['Q / E', 'SLIDE LEFT / RIGHT'],
+        ['G', 'AUTOPILOT (TO YOUR PIN ON THE MAP, OR HOME)']
     ]
 };
 
@@ -303,24 +292,13 @@ const RIDE_NAMES: Record<RideKind, string> = {
 
 const controlsDisplay = document.querySelector<HTMLDivElement>('#controls')!;
 let rideKind: RideKind = 'lift';
-// A new player sees only what gets them going (firstSteps.ts), and the
-// rest as they ski more
+// Brand new (firstSteps.ts): the five to get going, whatever you're doing
 const FIRST_CONTROLS: Control[] = [
-    ['W / ↑', 'TUCK / PUSH'],
-    ['S / ↓', 'BRAKE'],
-    ['A D / ← →', 'TURN'],
+    ['W', 'TUCK, PUSH OFF'],
+    ['S', 'BRAKE'],
+    ['A D', 'TURN'],
     ['SPACE', 'HOLD, THEN LET GO: JUMP'],
-    ['ESC', 'MENU · ALL THE CONTROLS']
-];
-const GETTING_GOING: Control[] = [
-    ['W / ↑', 'TUCK / PUSH'],
-    ['S / ↓', 'BRAKE (+ TURN = HOCKEY STOP)'],
-    ['A D / ← →', 'TURN'],
-    ['SPACE', 'HOLD TO LOAD, RELEASE TO JUMP'],
-    ['E', 'GET ON A LIFT (AT ITS BOTTOM STATION)'],
-    ['M', 'PISTE MAP'],
-    ['R', 'RESTART RUN'],
-    ['ESC', 'MENU · ALL THE CONTROLS']
+    MENU
 ];
 let shownStep: FirstSteps | -1 = -1;
 
@@ -341,7 +319,8 @@ export function setRideControls(kind: RideKind, name = '') {
 }
 
 // Every frame: skiing, flying under the wing, or carried by a ride?
-export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'climb' | 'tour' | 'sled') {
+// ('still': stopped on your skis; 'high': a long way up in the air)
+export function showControls(mode: 'ski' | 'still' | 'high' | 'fly' | 'suit' | 'walk' | 'ride' | 'climb' | 'tour' | 'sled', here: { snow?: boolean } = {}) {
     const pad = padInUse();
     const step = firstSteps();
     // (a step further: say what's new, and show the keys again; not when
@@ -350,22 +329,27 @@ export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'c
         if (shownStep !== -1 && step > shownStep) showTrick(newAtStep(step), 6);
         shownStep = step;
     }
-    const key = (mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode) + (pad ? ' pad' : '') + ` ${step}`;
+    // (which extras are open: unlocks.ts)
+    const open = (['touring', 'wing', 'wingsuit'] as const).filter(isOpen).length;
+    const key = (mode === 'ride' ? `ride ${rideKind} ${rideTitle}` : mode === 'walk' ? `walk ${here.snow}` : mode) + (pad ? ' pad' : '') + ` ${open}${step}`;
     if (key === shownControls) return;
-    const sameMode = shownControls.replace(/ pad| \d$/g, '') === key.replace(/ pad| \d$/g, '') && shownControls.slice(-1) === key.slice(-1);
+    // (from standing to skiing they don't start again: updateControlsFade)
+    const skiing = (k: string) => /^(ski|still)\b/.test(k);
+    const sameMode = skiing(shownControls) && skiing(key) && shownControls.slice(-1) === key.slice(-1) || shownControls.replace(/ pad| \d$/g, '') === key.replace(/ pad| \d$/g, '') && shownControls.slice(-1) === key.slice(-1);
     shownControls = key;
     // (something new to do: the keys come back for a while)
     if (!sameMode) controlsShownFor = 0;
-    const list = mode === 'ride' ? [...RIDE_CONTROLS[rideKind], ...ALWAYS]
-        : mode === 'fly' ? [...FLY_CONTROLS, ...ALWAYS]
-        : mode === 'suit' ? [...SUIT_CONTROLS, ...ALWAYS]
-        : mode === 'walk' ? [...WALK_CONTROLS, ...ALWAYS]
+    const list = step === 0 && (mode === 'ski' || mode === 'still') ? FIRST_CONTROLS
+        : mode === 'ride' ? RIDE_CONTROLS[rideKind]
+        : mode === 'fly' ? FLY_CONTROLS
+        : mode === 'suit' ? SUIT_CONTROLS
+        : mode === 'walk' ? [...WALK_CONTROLS, here.snow ? ['F', 'SKIS ON'] as Control : ['T', 'CALL A TAXI'] as Control, MENU]
         : mode === 'climb' ? CLIMB_CONTROLS
-        : mode === 'tour' ? [...TOUR_CONTROLS, ...ALWAYS]
-        : mode === 'sled' ? [...SLED_CONTROLS, ...ALWAYS]
-        : step === 0 ? FIRST_CONTROLS
-        : step === 1 ? GETTING_GOING
-        : [...SKI_CONTROLS, ...ALWAYS];
+        : mode === 'tour' ? TOUR_CONTROLS
+        : mode === 'sled' ? SLED_CONTROLS
+        : mode === 'high' ? [...HIGH_CONTROLS, ...(isOpen('wing') ? [['G', 'OPEN THE WING'] as Control] : []), ...(isOpen('wingsuit') ? [['V', 'WINGSUIT'] as Control] : [])]
+        : mode === 'still' ? [...STOPPED_CONTROLS, ...(isOpen('touring') ? [['K', 'SKINS ON, WALK UPHILL'] as Control] : []), ['M', 'MAP'] as Control, MENU]
+        : [...SKI_CONTROLS, MENU];
     const title = mode === 'ride' ? `<div class="controls-title">${rideTitle || RIDE_NAMES[rideKind]}</div>`
         : mode === 'fly' ? '<div class="controls-title">SPEED FLYING</div>'
         : mode === 'suit' ? '<div class="controls-title">WINGSUIT</div>'
@@ -387,14 +371,13 @@ export function showControls(mode: 'ski' | 'fly' | 'suit' | 'walk' | 'ride' | 'c
 const PAD_LABELS: Record<string, string> = {
     'W / ↑': 'RT', 'S / ↓': 'LT', 'W': 'RT', 'S': 'LT',
     'W / S': 'LEFT STICK ↑ ↓', 'A D / ← →': 'LEFT STICK', 'A D': 'LEFT STICK',
-    'SPACE': 'A', 'SHIFT': 'X', 'E': 'RB', 'Q / E': 'LB / RB', 'F': 'Y',
+    'SPACE': 'A', 'SPACE / SHIFT': 'A / X', 'SHIFT': 'X', 'E': 'RB', 'Q / E': 'LB / RB', 'F': 'Y',
     'G': 'D-PAD ↑', 'V': 'D-PAD ↓', 'H': 'D-PAD ←', 'P': 'D-PAD →',
     'M': 'VIEW', 'ESC': 'MENU', 'R': 'L3', 'C': 'R3', 'ENTER': 'B'
 };
 
 function padControl(key: string, what: string): [string, string] {
-    if (key === 'C') return ['R3', 'HELMET CAM · RIGHT STICK: LOOK AROUND'];
-    if (key === 'IN THE AIR:') return [key, 'STICK SPIN · RT FRONTFLIP · LT BACKFLIP · X GRAB'];
+    if (key === 'W / S' && (what === 'FLIP' || what === 'DIVE / PULL UP')) return ['RT / LT', what];
     return [PAD_LABELS[key] ?? key, what];
 }
 

@@ -52,6 +52,9 @@ export const fall = {
     kind: 'front' as FallKind,
     impact: 0,                      // this frame the body hits the snow: how hard (0..1.6; 0 = not now)
     down: 0,                        // 0..1 lying in the snow
+    touching: false,                // the trunk (hips, belly, chest or head) is on the snow
+    x: 0, z: 0,                     // the middle of it
+    wide: 0.4,                      // how wide you lie there, across the way you slide (half of it, m)
     big: false                      // a really big one
 };
 
@@ -728,6 +731,7 @@ export function updateFall(dt: number, rig: Rig, stance: Stance, up: number, ski
         if (fall.active) {
             fall.active = false;
             fall.down = 0;
+            fall.touching = false;
             player.fallCause = '';
         }
         remember();
@@ -754,7 +758,29 @@ export function updateFall(dt: number, rig: Rig, stance: Stance, up: number, ski
     // (the last of it, back into the normal pose)
     mix(usual, ease((rise - 0.62) / 0.38));
     fall.down = landedAt >= 0 ? 1 - ease((rise - 0.3) / 0.7) : 0;
+    onTheSnow(dt);
     remember();
+}
+
+// Where the body is on the snow, and how wide (what it leaves there:
+// effects/fallMarks.ts)
+function onTheSnow(dt: number) {
+    const h = player.heading * RAD, rx = Math.cos(h), rz = -Math.sin(h);
+    let x = 0, z = 0, n = 0, left = 0, right = 0;
+    for (const k of [HIP_L, HIP_R, SH_L, SH_R]) { x += X[k * 3] / 4; z += X[k * 3 + 2] / 4; }
+    for (let k = 0; k < ELBOW; k++) {
+        if (k >= ANKLE) break;                      // (the trunk and the knees)
+        const i = k * 3;
+        if (X[i + 1] - THICK[k] - ground(X[i], X[i + 2]) > 0.07) continue;
+        if (k < KNEE) n++;
+        const side = (X[i] - x) * rx + (X[i + 2] - z) * rz;
+        left = Math.min(left, side - 0.12); right = Math.max(right, side + 0.12);
+    }
+    fall.touching = n > 0 && landedAt >= 0 && rise < 0.35;
+    fall.x = x + rx * (left + right) / 2;
+    fall.z = z + rz * (left + right) / 2;
+    const wide = Math.max(0.27, Math.min(0.55, (right - left) / 2));
+    fall.wide += (wide - fall.wide) * Math.min(1, 6 * dt);
 }
 
 function remember() {

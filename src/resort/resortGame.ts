@@ -72,6 +72,8 @@ import { SlopestyleContest } from './slopestyleContest.ts';
 import { Training } from './training.ts';
 import { WorldSounds } from './worldSounds.ts';
 import { resetSkiTracks } from '../effects/skiTracks';
+import { setLumpMaterial } from '../effects/fallMarks';
+import { applyMountainLight } from './terrainMaterial.ts';
 import { clockTotal, sunDirection, clockHeld } from '../dayClock';
 import { setDaylight } from '../weather';
 import { settings } from '../settings';
@@ -245,6 +247,7 @@ export function createResortWorld(slug: string): World {
             const macro = createMacroMaps(ground, pictures);
             macro.sun = shadows.map(0);
             forest.useMountainLight(macro);
+            setLumpMaterial(looseSnow(macro));
             terrain = new ResortTerrain(ground, macro, rock);
             crevasses.enableHoles(terrain.material);
             crevasses.useMountainLight(macro);
@@ -605,6 +608,16 @@ function stationSquare(stops: { name: string; point: Point }[]): Point | null {
 }
 
 // Lets the loading screen update before a long job
+// Loose lumps of snow (thrown up in a fall), lit like the slope they lie on
+function looseSnow(macro: Parameters<typeof applyMountainLight>[1]): pc.StandardMaterial {
+    const material = new pc.StandardMaterial();
+    material.useMetalness = true;
+    material.metalness = 0;
+    material.gloss = 0.3;
+    applyMountainLight(material, macro);
+    return material;
+}
+
 function nextFrame(): Promise<void> {
     return new Promise(resolve => requestAnimationFrame(() => resolve()));
 }

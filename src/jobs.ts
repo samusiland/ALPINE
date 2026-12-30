@@ -81,23 +81,23 @@ export function jobsPageHtml(message = ''): string {
                 <button class="shop-button" data-action="job-quit">GIVE UP</button>
             </div>
         </div>` : '';
-    const rows = offers.map(offer => {
-        const locked = level < offer.level;
-        const button = locked
-            ? `<span class="shop-locked">LEVEL ${offer.level}</span>`
-            : now
-                ? `<span class="shop-locked">${formatChf(offer.pay)}</span>`
-                : `<button class="shop-button buy" data-action="job-take" data-job="${escape(offer.id)}">${formatChf(offer.pay)}</button>`;
+    // (a line each; what you do there is behind a click. Jobs above your
+    // level aren't listed, only how many there are)
+    const mine = offers.filter(o => level >= o.level), later = offers.filter(o => level < o.level);
+    const rows = mine.map(offer => {
+        const button = now
+            ? `<span class="shop-locked">${formatChf(offer.pay)}</span>`
+            : `<button class="shop-button buy" data-action="job-take" data-job="${escape(offer.id)}">${formatChf(offer.pay)}</button>`;
         return `
-            <div class="shop-item${locked ? ' locked' : ''}">
-                <div class="shop-item-text">
-                    <div class="shop-item-name">${escape(offer.title)}</div>
+            <div class="shop-item">
+                <details class="shop-item-text">
+                    <summary><span class="shop-item-name">${escape(offer.title)}</span><span class="shop-more">${away(offer.metres)} · +${offer.reputation} rep</span></summary>
                     <div class="shop-item-description">${escape(offer.description)}</div>
-                    <div class="shop-effects"><span>${away(offer.metres).toUpperCase()}</span><span>+${offer.reputation} REP</span></div>
-                </div>
+                </details>
                 ${button}
             </div>`;
     }).join('');
+    const more = later.length ? `<div class="shop-item-description">${later.length} more ${later.length > 1 ? 'jobs open' : 'job opens'} at level ${Math.min(...later.map(o => o.level))}.</div>` : '';
     return `
         <div class="shop-header">
             <div class="shop-name">Job board</div>
@@ -108,6 +108,7 @@ export function jobsPageHtml(message = ''): string {
         <div class="menu-section">
             <div class="menu-heading">${now ? 'MORE WORK (FINISH OR GIVE UP YOUR JOB FIRST)' : 'WORK AVAILABLE'}</div>
             ${rows || '<div class="shop-item-description">No work right now. Come back in a few minutes.</div>'}
+            ${more}
         </div>
         <div class="shop-item-description">Jobs done: ${career.stats.jobs}. New offers every few minutes.</div>`;
 }

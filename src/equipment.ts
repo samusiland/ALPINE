@@ -255,7 +255,10 @@ export function shopPageHtml(shopName: string, message = ''): string {
     const level = levelOf(career.reputation).level;
     const sections = SLOTS.map(({ slot, label }) => {
         const worn = equippedItem(slot).id;
-        const rows = ITEMS.filter(i => i.slot === slot).map(item => {
+        const list = ITEMS.filter(i => i.slot === slot);
+        // (gear above your level: in one line at the end, behind a click)
+        const later = list.filter(i => !owns(i.id) && !i.unlock && level < i.level);
+        const row = (item: Item) => {
             const have = owns(item.id);
             const locked = !have && (level < item.level || !!item.unlock);
             const button = item.id === worn
@@ -277,8 +280,10 @@ export function shopPageHtml(shopName: string, message = ''): string {
                     </div>
                     ${button}
                 </div>`;
-        }).join('');
-        return `<div class="menu-section"><div class="menu-heading">${label}</div>${rows}</div>`;
+        };
+        const rows = list.filter(i => !later.includes(i)).map(row).join('');
+        const more = later.length ? `<details class="shop-later"><summary>${later.length} MORE AT HIGHER LEVELS</summary>${later.map(row).join('')}</details>` : '';
+        return `<div class="menu-section"><div class="menu-heading">${label} <span class="daily-left">${escape(equippedItem(slot).name).toUpperCase()}</span></div>${rows}${more}</div>`;
     }).join('');
     const waxRows = WAXES.map(wax => `
         <div class="shop-item">

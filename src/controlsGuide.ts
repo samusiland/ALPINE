@@ -5,6 +5,8 @@
 // the one you're playing with (input.ts says which), and either on request.
 // --------------------------------------------------
 
+import { FEATURES, isOpen, type Feature } from './unlocks';
+
 type Group = 'ski' | 'mountain' | 'game';
 
 // What each key does (keys not listed are drawn plain)
@@ -37,6 +39,13 @@ const KEYS: Record<string, { group: Group; what: string }> = {
     ESC: { group: 'game', what: 'Menu' }
 };
 
+// (not open yet: which level it comes with)
+const OPENS: Record<string, Feature> = { G: 'wing', V: 'wingsuit', K: 'touring', H: 'helicopter' };
+function later(key: string): string {
+    const feature = OPENS[key];
+    return feature && !isOpen(feature) ? ` <span class="kb-later">LEVEL ${FEATURES[feature].level}</span>` : '';
+}
+
 const GROUP_NAMES: Record<Group, string> = { ski: 'SKIING', mountain: 'ON THE MOUNTAIN', game: 'THE GAME' };
 
 // The keyboard's rows ([label, width in keys])
@@ -58,7 +67,7 @@ function keyboardHtml(): string {
     }).join('')}</div>`).join('');
     const groups = (Object.keys(GROUP_NAMES) as Group[]).map(g => `<div class="kb-group">
         <div class="kb-group-name kb-${g}-text">${GROUP_NAMES[g]}</div>
-        ${Object.entries(KEYS).filter(([, v]) => v.group === g).map(([k, v]) => `<div class="kb-line"><span class="kb-cap kb-${g}">${k}</span>${v.what}</div>`).join('')}
+        ${Object.entries(KEYS).filter(([, v]) => v.group === g).map(([k, v]) => `<div class="kb-line"><span class="kb-cap kb-${g}">${k}</span>${v.what}${later(k)}</div>`).join('')}
     </div>`).join('');
     return `<div class="kb">${rows}</div>
         <div class="kb-note">The arrow keys work like W A S D. Drag the mouse to look around.</div>

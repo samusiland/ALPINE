@@ -10,8 +10,9 @@ import { career } from './career';
 //                 beginners' run), nobody else talking to you yet
 //   1  GETTING    jumping, lifts, the piste map and restarting come in,
 //      GOING      and your rival says hello
-//   2  AT HOME    all the controls, the ski tours, and runs start where
-//                 everyone else starts (Zermatt: the top of the Gornergrat)
+//   2  AT HOME    runs start where everyone else starts (Zermatt: the top
+//                 of the Gornergrat). From here on new things open with
+//                 your career level (unlocks.ts)
 // Players with a save that has skied more than this are at 2 already, so
 // nothing changes for them.
 // --------------------------------------------------
@@ -31,7 +32,7 @@ export function firstSteps(): FirstSteps {
 const NEW_AT_STEP: Record<FirstSteps, string> = {
     0: '',
     1: 'NEW · SPACE JUMP · E LIFTS · M MAP · R RESTART',
-    2: 'ALL CONTROLS UNLOCKED'
+    2: 'YOU\'VE FOUND YOUR FEET'
 };
 const notes: Partial<Record<FirstSteps, string>> = {};
 export function addStepNote(step: FirstSteps, note: string) {
@@ -139,7 +140,9 @@ export function showWelcome(onStart: () => void) {
 }
 
 // After the first run: the career, offered (not forced)
-export function offerCareer(open: () => void) {
+// (`busy`: something else to read on the screen: it waits its turn)
+export function offerCareer(open: () => void, busy: () => boolean) {
+    if (busy()) { window.setTimeout(() => offerCareer(open, busy), 1500); return; }
     const el = document.createElement('div');
     el.className = 'career-offer';
     el.innerHTML = `<div class="career-offer-title">NICE FIRST RUN!</div>

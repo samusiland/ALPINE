@@ -23,6 +23,7 @@ import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
 import { player } from '../player';
 import { settings } from '../settings';
 import { scoreKnockdown } from '../tricks';
+import { bumpedLine, wholeClassLine } from './bumpTalk.ts';
 import { showTrick } from '../hud';
 import { firstSteps } from '../firstSteps';
 import { buildPosed, sitting, skiing, waiting, fallen, blend, standing, SKINS, HAIRS, type Dress } from './figure.ts';
@@ -1053,13 +1054,14 @@ export class ResortSkiers {
         const rad = player.heading * Math.PI / 180;
         const vx = Math.sin(rad) * player.speed, vz = Math.cos(rad) * player.speed;
         person.knock(vx, vz);
+        const speed = player.speed;
         player.speed *= person.kind === 'kid' ? 0.92 : 0.8;   // the bump slows you down
         // (on the first run: nothing to be proud of)
         if (firstSteps() < 2) {
             showTrick('CAREFUL! GIVE THE OTHERS PLENTY OF ROOM', 2.5);
             return;
         }
-        scoreKnockdown(person.label, person.points);
+        scoreKnockdown(person.label, person.points, bumpedLine(person.kind, speed));
 
         // The whole class knocked over in one go: bonus
         if (person.kind === 'kid') {
@@ -1067,7 +1069,7 @@ export class ResortSkiers {
             if (group) {
                 group.knocked.add(person);
                 if (group.knocked.size === group.kids.length) {
-                    scoreKnockdown('WHOLE CLASS DOWN', WHOLE_CLASS_BONUS);
+                    scoreKnockdown('WHOLE CLASS DOWN', WHOLE_CLASS_BONUS, wholeClassLine());
                     group.knocked.clear();
                 }
             }

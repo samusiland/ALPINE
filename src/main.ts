@@ -2,11 +2,11 @@ import './style.css';
 import { app, sun } from './engine';
 import { createWeather } from './weather';
 import { createPostEffects, cameraFrame } from './postEffects';
-import { showSpeed, showPiste, showAltitude, showControls, showSnow, showTrick, updateControlsFade } from './hud';
+import { showSpeed, showPiste, showAltitude, showControls, showSnow, showTrick, screenBusy, updateControlsFade } from './hud';
 import { updateGlider } from './glider';
 import { updateRocket } from './rocket';
 import { updateYardSale, yardSaleBlocked } from './yardSale';
-import { fallTime } from './falls';
+import { fall, fallTime } from './falls';
 import { updateWingsuit } from './wingsuit';
 import { career, updateCareer } from './career';
 import { updateSkillChain } from './skillChain';
@@ -25,6 +25,7 @@ import { player, updatePlayer, resetPlayer, restartRun, type PlayerFrame } from 
 import { readInput } from './input';
 import { createSnowSpray, updateSnowSpray } from './effects/snowSpray';
 import { createSkiTracks, updateSkiTracks, resetSkiTracks } from './effects/skiTracks';
+import { createFallMarks, updateFallMarks } from './effects/fallMarks';
 import { initCamera, updateCamera, snapCamera, helmetOff } from './camera';
 import { initMenu, isMenuOpen, openHub, onRunOfTheDay } from './menu';
 import { applyEquippedSkis } from './skiDesign';
@@ -90,6 +91,7 @@ try {
 resetPlayer();       // stand at the start of the loaded world
 createSnowSpray();
 createSkiTracks();
+createFallMarks();
 createSkier();
 applyEquippedSkis();     // (your skis: their size and design, skiDesign.ts)
 initCamera();
@@ -241,7 +243,10 @@ app.on('update', (dt: number) => {
 
     const onSnow = !player.airborne && !player.riding && player.sliding < 0 && !player.onFoot;
 
-    if (onSnow && !player.gearScattered) {
+    // (lying in the snow it's your body that leaves the mark, not the skis)
+    if (fall.down > 0) resetSkiTracks();
+    safely('the marks of a fall', updateFallMarks);
+    if (onSnow && !player.gearScattered && fall.down === 0) {
         safely('the ski tracks', () => updateSkiTracks(frame.braking, frame.hockeyStopping));
     }
 
@@ -251,7 +256,8 @@ app.on('update', (dt: number) => {
     // The speedometer is only for skiing, not for the lift or the carpet
     const onRide = player.riding || player.onCarpet || player.towed >= 0;
     showSpeed(player.speed, !onRide);
-    showControls(onRide ? 'ride' : player.wingsuit ? 'suit' : player.gliding ? 'fly' : player.climbing ? 'climb' : player.skinning ? 'tour' : player.sledding ? 'sled' : player.onFoot ? 'walk' : 'ski');
+    showControls(onRide ? 'ride' : player.wingsuit ? 'suit' : player.gliding ? 'fly' : player.climbing ? 'climb' : player.skinning ? 'tour' : player.sledding ? 'sled' : player.onFoot ? 'walk'
+        : player.airborne && player.heightAboveGround > 25 ? 'high' : player.speed < 1.5 && !player.airborne ? 'still' : 'ski', { snow: !player.onFoot || !noSnowAt(player.x, player.z) });
     // (the keys fade out while you're under way: on a ride you're always under way)
     updateControlsFade(dt, onRide || player.airborne || player.speed > 1.5);
     // (under the wing, in a taxi or indoors you aren't on a piste, whatever is below)
@@ -294,7 +300,7 @@ app.on('update', (dt: number) => {
             earn(50, 20, 'FIRST JUMP');
             earnSpin('YOUR FIRST JUMP');
         },
-        firstRun: () => offerCareer(() => openHub())
+        firstRun: () => offerCareer(() => openHub(), () => screenBusy() || isMenuOpen())
     });
     updateDaily(dt);
     safely('the replay', () => recordReplay(dt));

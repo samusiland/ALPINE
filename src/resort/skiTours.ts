@@ -1,6 +1,7 @@
 import { player } from '../player';
 import { career, earn, saveCareer } from '../career';
 import { firstSteps } from '../firstSteps';
+import { isOpen } from '../unlocks';
 import type { ResortGround } from './resortGround.ts';
 
 // --------------------------------------------------
@@ -114,7 +115,7 @@ export class SkiTours {
 
         // standing at the start of a tour on skis: tell them it's here
         // (once you've found your feet: firstSteps.ts)
-        if (!player.onFoot && player.speed < 2 && firstSteps() >= 2) {
+        if (!player.onFoot && player.speed < 2 && firstSteps() >= 2 && isOpen('touring')) {
             const starts = TOURS.filter(t => Math.hypot(player.x - t.sx, player.z - t.sz) < START_NEAR);
             if (starts.length) {
                 const names = starts.map(t => `${t.name}${done.includes(t.id) ? ' ✓' : ''}`).join(' · ');

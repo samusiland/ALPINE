@@ -1,3 +1,4 @@
+import { isOpen, lockedText } from '../unlocks';
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
@@ -1039,6 +1040,8 @@ export class ResortSkiJump {
                 text = `SKI JUMP · K ${this.k} · HS ${this.hs}\nW: GO! · HOLD SPACE, LET GO AT THE EDGE TO SPRING OFF`;
             } else if (this.flight === null && player.skiJumper && s > this.hsS && s < this.end + BLEND && player.speed > 8) {
                 text = 'S: BRAKE TO A STOP';
+            } else if (onHill && !inRun && player.speed < 3 && !isOpen('skijump')) {
+                text = lockedText('skijump');
             } else if (onHill && !inRun && player.speed < 3) {
                 text = `SKI JUMP · K ${this.k} · HS ${this.hs}${this.best ? ` · RECORD ${this.best.distance.toFixed(1)} M` : ''}\nENTER: CLIMB UP TO THE START${this.comp ? '' : ` · C: COMPETITION (WIN ${formatChf(PRIZES[0][0])})`}`;
                 if (enter) {

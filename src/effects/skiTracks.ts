@@ -52,7 +52,7 @@ const LIFT = 0.025;                 // how far above the snow (avoids flickering
 // from the skier's middle, how steep its walls and its lips are
 // (degrees), how much darker its floor is (1 = not at all), how strong
 // it is, and a tint (rock: pale scratches, a dark smear)
-interface Look { halfWidth: number; offset: number; wall: number; lip: number; floor: number; strength: number; tint: number }
+export interface Look { halfWidth: number; offset: number; wall: number; lip: number; floor: number; strength: number; tint: number }
 const CARVE: Look = { halfWidth: 0.055, offset: 0.12, wall: 55, lip: 18, floor: 0.9, strength: 1, tint: 1 };
 const SKID: Look = { halfWidth: 0.17, offset: 0.12, wall: 13, lip: 8, floor: 0.97, strength: 1, tint: 1 };
 const HOCKEY: Look = { halfWidth: 0.6, offset: 0.1, wall: 7, lip: 16, floor: 0.98, strength: 0.9, tint: 1 };
@@ -70,7 +70,7 @@ const BLEND_METRES = [GROOVE_BLEND, SCRAPE_BLEND, TRENCH_BLEND];
 
 // Across a track: where its seven points are (edge to edge, -1..1)
 const ACROSS = [-1, -0.74, -0.44, 0, 0.44, 0.74, 1];
-const COLUMNS = ACROSS.length;
+export const COLUMNS = ACROSS.length;
 const NEUTRAL = 128;                // the colour that leaves the snow as it is (x2: see trackMaterial)
 
 const SKIS = 2;
@@ -91,7 +91,7 @@ let changed = false;
 const lastCentre = new pc.Vec3();     // where the last point was laid
 const weights = [1, 0, 0];            // how much of each layer shows now
 const lastPosition = new pc.Vec3();   // (for the blending: how far you moved)
-let back = FALL_OFFSET;               // how far behind you the tracks start now
+const back = [FALL_OFFSET, FALL_OFFSET];     // how far behind you each ski's track starts now
 const aside = [-0.12, 0.12];          // ...and how far to the side, each ski's
 const start = new pc.Vec3();
 
@@ -100,7 +100,7 @@ function vertexIndex(ribbon: number, point: number, column: number): number {
 }
 
 // The triangles between two rows of points across a track
-function stripIndices(indices: Uint32Array | number[], k: number, a: number, b: number): number {
+export function stripIndices(indices: Uint32Array | number[], k: number, a: number, b: number): number {
     for (let col = 0; col < COLUMNS - 1; col++) {
         const p = a + col, q = a + col + 1, r = b + col, s = b + col + 1;
         indices[k++] = p; indices[k++] = q; indices[k++] = r;
@@ -154,7 +154,7 @@ const toSun = new pc.Vec3();
 let sunlight = 0;
 let sunCheckedAt = -1;
 
-function readSun() {
+export function readSun() {
     // (once a second is plenty: the sun moves slowly)
     const now = performance.now();
     if (now - sunCheckedAt < 1000) return;
@@ -201,7 +201,7 @@ function shadeAcross(look: Look, depth: number, rx: number, rz: number, nx: numb
 
 // Writes one row across a track into the arrays: centre (x, z), right
 // = (rx, rz), how visible (0..1)
-function writeRow(pos: Float32Array, col: Uint8Array, first: number, x: number, z: number, rx: number, rz: number, look: Look, visible: number, along: number) {
+export function writeRow(pos: Float32Array, col: Uint8Array, first: number, x: number, z: number, rx: number, rz: number, look: Look, visible: number, along: number) {
     const amount = Math.max(0, Math.min(1, visible * look.strength));
     if (amount < 0.004) {
         // (a layer that isn't showing now: only somewhere to be, for its
@@ -307,10 +307,9 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
     if (player.sledding || player.crashTimer > 0) {
         // (on a sled your feet are out in front: its runners make the tracks)
         const offset = player.sledding ? SLED_RUNNERS : CARVE.offset;
-        back = player.sledding ? SLED_BACK : FALL_OFFSET;
+        back[0] = back[1] = player.sledding ? SLED_BACK : FALL_OFFSET;
         aside[0] = -offset; aside[1] = offset;
     } else {
-        let behind = 0;
         for (let ski = 0; ski < SKIS; ski++) {
             const side = ski === 0 ? -1 : 1;
             // (in deep snow the tails sink in: the trench starts where the
@@ -319,15 +318,18 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
             const tail = aboveSnow(skiTrackStart(side, forwardX, forwardZ, start));
             if (tail < 0) skiTrackStart(side, forwardX, forwardZ, start, boot > 0 ? boot / (boot - tail) : 0);
             const dx = start.x - player.x, dz = start.z - player.z;
-            // (the two skis' average: on skins they slide forward in turn)
-            behind -= (dx * forwardX + dz * forwardZ) / SKIS;
+            // (each ski its own: on skins they slide forward in turn. Never
+            // back over the track just laid, as a ski swings straight again
+            // or stands still while you walk on over it)
+            const behind = -(dx * forwardX + dz * forwardZ);
+            back[ski] = breakPending ? behind : Math.min(behind, back[ski] + moved * 0.9);
             aside[ski] = Math.max(-WIDEST_STANCE, Math.min(WIDEST_STANCE, dx * rightX + dz * rightZ));
         }
-        // (never back over the track just laid, as the skis swing straight again)
-        back = breakPending ? behind : Math.min(behind, back + moved * 0.9);
     }
-    const trackX = player.x - forwardX * back;
-    const trackZ = player.z - forwardZ * back;
+    // (halfway between the two: how far the tracks have come)
+    const middle = (back[0] + back[1]) / 2;
+    const trackX = player.x - forwardX * middle;
+    const trackZ = player.z - forwardZ * middle;
 
     const writeAll = (slot: number, visible: boolean) => {
         for (let layer = 0; layer < LAYERS; layer++) {
@@ -335,7 +337,7 @@ export function updateSkiTracks(braking: boolean, hockeyStopping: boolean) {
             for (let ski = 0; ski < SKIS; ski++) {
                 const ribbon = layer * SKIS + ski;
                 writeRow(positions, colors, vertexIndex(ribbon, slot, 0),
-                    trackX + rightX * aside[ski], trackZ + rightZ * aside[ski],
+                    player.x - forwardX * back[ski] + rightX * aside[ski], player.z - forwardZ * back[ski] + rightZ * aside[ski],
                     rightX, rightZ, look, visible ? weights[layer] : 0, travelled + ski * 3.7);
             }
         }

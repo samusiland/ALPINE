@@ -1,4 +1,5 @@
 import { career, formatChf, levelOf, TOP_RACE_LEVEL, placeName, profile, raceName, registerHub, registerRating } from '../career';
+import { nextOpening } from '../unlocks';
 import { settings } from '../settings';
 import { flag } from '../nations';
 import { seasonSummary, disciplineName } from './season.ts';
@@ -63,6 +64,7 @@ registerHub(() => {
             </button>${line.more ?? ''}
         </div>`;
     const order = [next, 'race', 'day'] as const;
+    const opening = nextOpening();
     const offers = sponsors.free > 0 ? sponsors.offers : 0;
     return `
         <div class="hub-you">
@@ -70,6 +72,7 @@ registerHub(() => {
             <div class="hub-money">${formatChf(career.chf)}</div>
         </div>
         <div class="career-bar"><span style="width:${Math.round(level.progress * 100)}%"></span></div>
+        ${opening ? `<div class="career-opening">LEVEL ${opening.level} OPENS: ${opening.names.toUpperCase()}</div>` : ''}
         <button class="hub-ski" data-action="hub-ski">SKI</button>
         ${order.filter((k, i) => lines[k] && order.indexOf(k) === i).map((k, i) => html(lines[k]!, i === 0)).join('')}
         ${html({ what: 'CAREER', big: 'SEASON, GOALS AND YOUR SKIER', small: offers ? `<b class="hub-gold">${offers} sponsor offer${offers > 1 ? 's' : ''} waiting</b>` : 'Standings, sponsors, gear and homes.', action: 'career' }, false)}`;

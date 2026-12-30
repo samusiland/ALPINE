@@ -1,3 +1,4 @@
+import { isOpen, lockedText } from '../unlocks';
 import * as pc from 'playcanvas';
 import { player, placePlayer, setWalkLeader } from '../player';
 import type { PlayerInput } from '../input';
@@ -498,6 +499,7 @@ export class MatterhornClimb {
         const near = Math.hypot(player.x - m.x, player.z - m.z) < REACH;
         const free = !racing && !player.riding && !player.airborne && !player.gliding && !player.wingsuit && player.speed < 3;
         if (!near || !free) { this.setHint(''); return; }
+        if (!isOpen('climb')) { this.setHint(`MATTERHORN · 4,478 M\n${lockedText('climb')}`); return; }
         const weather = weatherAt();
         let text = `MATTERHORN · 4,478 M · BY THE HÖRNLI RIDGE WITH A MOUNTAIN GUIDE\nA NIGHT AT THE HÖRNLI HUT, UP AT 3:30 · ${formatChf(PRICE)} · PRESS ENTER`;
         if (weather === 'snowing' || weather === 'blizzard') text = 'YOUR GUIDE: "NOT IN THIS WEATHER. COME BACK WHEN IT CLEARS."';

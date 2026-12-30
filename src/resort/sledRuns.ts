@@ -1,3 +1,4 @@
+import { isOpen, lockedText } from '../unlocks';
 import * as pc from 'playcanvas';
 import { app } from '../engine';
 import { MeshBuilder, type RGB, type Vec3Tuple } from '../meshBuilder';
@@ -373,6 +374,7 @@ export class SledRuns {
             if (Math.hypot(player.x - run.rack.x, player.z - run.rack.z) < RACK_REACH) best = run;
         }
         if (!best) { if (this.hint) this.setHint(''); return; }
+        if (!isOpen('sled')) { this.setHint(lockedText('sled')); return; }
         if (player.speed > 3) { this.setHint('SLOW DOWN TO TAKE A SLED'); return; }
         this.setHint(`PRESS E TO TAKE A SLED  ·  ${best.run.from.toUpperCase()} → ${best.run.to.toUpperCase()}`);
         if (pressed) {

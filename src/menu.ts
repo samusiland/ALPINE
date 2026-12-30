@@ -299,17 +299,41 @@ function buildMenu(): HTMLDivElement {
                 <span class="career-button-text"></span>
                 <span class="outfit-edit">CAREER &rsaquo;</span>
             </button>
-            <button class="menu-button hub-open" data-action="hub">CAREER HUB · NEXT RACE · RUN OF THE DAY</button>
-            <button class="outfit-button" data-action="colours">
-                <span class="outfit-preview"></span>
-                <span class="outfit-edit">OUTFIT COLOURS &rsaquo;</span>
-            </button>
-            <button class="outfit-button skis-button" data-action="skis">
-                <span class="skis-current"></span>
-                <span class="outfit-edit">MY SKIS &rsaquo;</span>
-            </button>
+            <button class="menu-button hub-open" data-action="hub">WHAT'S NEXT</button>
+            <div class="menu-pair">
+                <button class="outfit-button skis-button" data-action="skis">
+                    <span class="outfit-edit">MY SKIS &rsaquo;</span>
+                    <span class="skis-current"></span>
+                </button>
+                <button class="outfit-button" data-action="colours">
+                    <span class="outfit-edit">OUTFIT &rsaquo;</span>
+                    <span class="outfit-preview"></span>
+                </button>
+            </div>
+            <div class="menu-more">
+                <button data-action="settings" data-open="world">WEATHER & TIME</button>
+                <button data-action="settings" data-open="game">SETTINGS</button>
+                <button data-action="settings" data-open="controls">CONTROLS</button>
+            </div>
 
-            <div class="menu-tabs" data-tabs="main">
+            <div class="menu-footer">ESC &nbsp; RESUME</div>
+            <details class="menu-credits">
+                <summary>CREDITS · Map © OpenStreetMap contributors · Heights © swisstopo, Copernicus</summary>
+                <p><b>Map</b>: pistes, lifts, buildings, streets and names © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the Open Database Licence (ODbL).</p>
+                <p><b>Mountains in Switzerland</b>: swissALTI3D © <a href="https://www.swisstopo.admin.ch" target="_blank" rel="noopener">swisstopo</a>.</p>
+                <p><b>Mountains around it</b>: Copernicus DEM GLO-30, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
+                <p><b>Far mountains</b>: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a> by Mapzen (SRTM, EU-DEM and others; produced using Copernicus data and information funded by the European Union).</p>
+                <p><b>3D engine</b>: <a href="https://playcanvas.com" target="_blank" rel="noopener">PlayCanvas</a>, © PlayCanvas Ltd. (MIT licence, see <a href="licenses.txt" target="_blank" rel="noopener">licenses.txt</a>).</p>
+                <p><b>Music, sounds and textures</b>: made by the game itself.</p>
+                <p>ALPINE is a fan-made game. It is not connected to or endorsed by Zermatt Bergbahnen, Zermatt Tourism or any business on the map. The racers, sponsors and ski brands are made up.</p>
+            </details>
+          </div>
+
+          <div class="menu-page" data-page="settings">
+            <button class="back-button" data-action="back">&lsaquo; BACK</button>
+            <div class="menu-title">SETTINGS<span>.</span></div>
+
+            <div class="menu-tabs" data-tabs="settings">
                 <button data-action="tab" data-tab="world">WEATHER & TIME</button>
                 <button data-action="tab" data-tab="racing">RACING</button>
                 <button data-action="tab" data-tab="game">GAME</button>
@@ -453,17 +477,7 @@ function buildMenu(): HTMLDivElement {
             </div>
             </div>
 
-            <div class="menu-footer">ESC &nbsp; RESUME</div>
-            <details class="menu-credits">
-                <summary>CREDITS · Map © OpenStreetMap contributors · Heights © swisstopo, Copernicus</summary>
-                <p><b>Map</b>: pistes, lifts, buildings, streets and names © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, under the Open Database Licence (ODbL).</p>
-                <p><b>Mountains in Switzerland</b>: swissALTI3D © <a href="https://www.swisstopo.admin.ch" target="_blank" rel="noopener">swisstopo</a>.</p>
-                <p><b>Mountains around it</b>: Copernicus DEM GLO-30, © DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.</p>
-                <p><b>Far mountains</b>: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a> by Mapzen (SRTM, EU-DEM and others; produced using Copernicus data and information funded by the European Union).</p>
-                <p><b>3D engine</b>: <a href="https://playcanvas.com" target="_blank" rel="noopener">PlayCanvas</a>, © PlayCanvas Ltd. (MIT licence, see <a href="licenses.txt" target="_blank" rel="noopener">licenses.txt</a>).</p>
-                <p><b>Music, sounds and textures</b>: made by the game itself.</p>
-                <p>ALPINE is a fan-made game. It is not connected to or endorsed by Zermatt Bergbahnen, Zermatt Tourism or any business on the map. The racers, sponsors and ski brands are made up.</p>
-            </details>
+            <div class="menu-footer">ESC &nbsp; BACK</div>
           </div>
 
           <div class="menu-page" data-page="hub">
@@ -662,7 +676,7 @@ function settingsChanged(menu: HTMLDivElement) {
 
 // ---------- OPEN / CLOSE ----------
 
-type Page = 'hub' | 'main' | 'colours' | 'profile' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant' | 'skis';
+type Page = 'hub' | 'main' | 'settings' | 'colours' | 'profile' | 'career' | 'shop' | 'property' | 'taxi' | 'jobs' | 'heli' | 'restaurant' | 'skis';
 
 // MY SKIS: the pair you're looking at in the ski room, and whether its
 // design is open
@@ -692,6 +706,7 @@ function showPage(menu: HTMLDivElement, page: Page, message = '') {
         menu.querySelector('.skis-page')!.innerHTML = skisPageHtml(skiPick, skiDesigning, message);
         openSkiRoom(skiPick);
     } else closeSkiRoom();
+    foldSections(menu, page);
     applyTabs(menu);
     menu.querySelectorAll<HTMLDivElement>('.menu-page').forEach(element => {
         element.classList.toggle('active', element.dataset.page === page);
@@ -715,9 +730,52 @@ function applyTabs(menu: HTMLDivElement) {
     });
 }
 
+// ---------- ONE THING AT A TIME ----------
+// The career page and the shop show the first part of a page open and the
+// others as just their headings: click one to open it. (What you opened
+// or closed stays that way, also when the page is drawn again)
+const folded = new Map<string, boolean>();
+
+function foldName(section: HTMLElement): string {
+    const page = section.closest<HTMLElement>('.menu-page')?.dataset.page ?? '', tab = section.closest<HTMLElement>('.tab-panel')?.dataset.tab ?? '';
+    // (without the numbers in it, which change)
+    const heading = section.querySelector('.menu-heading')?.firstChild?.textContent ?? '';
+    return `${page} ${tab} ${heading.replace(/[\d·].*$/, '').trim()}`;
+}
+
+function foldSections(menu: HTMLDivElement, page: Page) {
+    if (page !== 'career' && page !== 'shop') return;
+    const root = menu.querySelector<HTMLElement>(`.menu-page[data-page="${page}"]`)!;
+    const groups = page === 'career' ? [...root.querySelectorAll<HTMLElement>('.tab-panel')] : [root];
+    for (const group of groups) {
+        const sections = [...group.querySelectorAll<HTMLElement>('.menu-section')].filter(s => s.querySelector(':scope > .menu-heading'));
+        if (sections.length < 2) continue;
+        sections.forEach((section, i) => {
+            const heading = section.querySelector<HTMLElement>(':scope > .menu-heading')!;
+            heading.dataset.action = 'fold';
+            heading.tabIndex = 0;
+            heading.setAttribute('role', 'button');
+            section.classList.add('foldable');
+            setFold(section, folded.get(foldName(section)) ?? i > 0);
+        });
+    }
+}
+
+function setFold(section: HTMLElement, closed: boolean) {
+    section.classList.toggle('folded', closed);
+    section.querySelector(':scope > .menu-heading')!.setAttribute('aria-expanded', String(!closed));
+}
+
+function fold(section: HTMLElement) {
+    const closed = !section.classList.contains('folded');
+    folded.set(foldName(section), closed);
+    setFold(section, closed);
+}
+
 function setMenuOpen(menu: HTMLDivElement, open: boolean) {
     menuOpen = open;
     menu.classList.toggle('open', open);
+    document.body.classList.toggle('menu-open', open);
     if (open) showPage(menu, 'main');
 
     // Forget any keys held down, so the skier doesn't keep turning after closing
@@ -765,6 +823,11 @@ export function initMenu(onRestart: () => void) {
             const panel = menu.querySelector<HTMLElement>('.menu-panel')!;
             if (panel.scrollTop > bar.offsetTop) panel.scrollTop = bar.offsetTop - 8;
         }
+        if (action === 'settings') {
+            openTabs.set('settings', target.closest<HTMLElement>('[data-open]')?.dataset.open ?? '');
+            showPage(menu, 'settings');
+        }
+        if (action === 'fold') fold(target.closest<HTMLElement>('.menu-section')!);
         if (action === 'colours') showPage(menu, 'colours');
         if (action === 'skis') {
             skiPick = equippedItem('skis').id;
@@ -976,6 +1039,14 @@ export function initMenu(onRestart: () => void) {
         if ((event.target as HTMLElement).closest('.profile-input') && event.key !== 'Escape') event.stopPropagation();
     });
 
+    // ENTER or SPACE on a heading that opens and closes its part of the page
+    menu.addEventListener('keydown', event => {
+        const heading = event.target as HTMLElement;
+        if (heading.dataset.action !== 'fold' || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        heading.click();
+    });
+
     // ENTER on the career hub: off skiing
     window.addEventListener('keydown', event => {
         if (event.key === 'Enter' && menuOpen && menuPage === 'hub') {
@@ -1014,7 +1085,7 @@ export function initMenu(onRestart: () => void) {
 // nearest one that way on screen; A presses it; B goes back (or closes
 // the menu); LB and RB switch tabs; on a slider, left and right move it.
 
-const PAD_TARGETS = 'button, input[type="range"], select, [data-action], .swatch, [data-option], [data-race]';
+const PAD_TARGETS = 'button, summary, input[type="range"], select, [data-action], .swatch, [data-option], [data-race]';
 let padFocus: HTMLElement | null = null;
 
 function padTargets(menu: HTMLDivElement): HTMLElement[] {
