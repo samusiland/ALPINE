@@ -1,6 +1,6 @@
 import * as pc from 'playcanvas';
 import { player } from './player';
-import { slopeAlong, surfaceHeight, drawnLift } from './world/ground';
+import { slopeAlong, surfaceHeight, drawnLift, rockDrop } from './world/ground';
 
 // --------------------------------------------------
 // FALLS: A RAGDOLL
@@ -79,7 +79,7 @@ function ease(t: number): number {
     return c * c * (3 - 2 * c);
 }
 function ground(x: number, z: number): number {
-    return surfaceHeight(x, z) + drawnLift(x, z);
+    return surfaceHeight(x, z) + drawnLift(x, z) - rockDrop(x, z);
 }
 
 // ---------- A NEW FALL ----------
@@ -480,6 +480,7 @@ function simulate(dt: number) {
     const bounce = swept || rocks ? 0.2 : 0.04, rub = 0.2;
     const hr = player.heading * RAD, fx = Math.sin(hr), fz = Math.cos(hr);
     const waking = ease(rise / 0.25), limp = 1 - waking;
+    const bounced = player.airborne ? Math.max(0, player.y - surfaceHeight(player.x, player.z)) : 0;       // (thrown off the ground: that high is right)
     // (how fast you slide. An avalanche takes you along itself: your own
     // speed is 0, so it's how far you've come since the last frame)
     let gx = fx * player.speed, gz = fz * player.speed;
@@ -498,10 +499,18 @@ function simulate(dt: number) {
         const back = (n - 1 - step) * h;            // (where you are by then)
         const wantX = player.x - gx * back, wantZ = player.z - gz * back;
         const ax = 70 * (wantX - hx) + 15 * (gx - vx), az = 70 * (wantZ - hz) + 15 * (gz - vz);
-        // (in an avalanche: carried in the snow, down the slope with it, never
-        // left up in the air as the hill drops away)
-        const above = (X[1] + X[4] - SNOW[0] - SNOW[1]) / 2 - 0.4;
-        const ay = swept && above > 0 ? Math.min(0, -60 * above + 13 * (slopeUp - (V[1] + V[4]) / 2)) : 0;
+        // (the hill drops away under you as you slide, on rocks faster than you
+        // fall: nothing of you touching it, you're brought down along it, and
+        // never left up in the air. In an avalanche the hips too: you're in it)
+        let ay = 0;
+        if (waking <= 0 || swept) {
+            let above = 9;
+            for (let k = 0; k < COUNT; k++) above = Math.min(above, X[k * 3 + 1] - SNOW[k] - sx * (X[k * 3] - START[k * 3]) - sz * (X[k * 3 + 2] - START[k * 3 + 2]));
+            if (swept) above = Math.max(above, (X[1] + X[4] - SNOW[0] - SNOW[1]) / 2 - 0.4);
+            // (still going over: a little hop is right)
+            above -= bounced + (landedAt < 0 && !swept ? 0.12 : 0);
+            if (above > 0) ay = Math.min(0, -60 * above + 13 * (slopeUp - (V[1] + V[4]) / 2));
+        }
         // (the heavy trunk soon lies still, the limbs swing on)
         const airTrunk = Math.exp(-(landedAt >= 0 ? 2.6 : 0.25) * h), airLimbs = Math.exp(-(landedAt >= 0 ? 0.9 : 0.25) * h);
         for (let k = 0; k < COUNT; k++) {

@@ -1460,6 +1460,10 @@ export class ResortGround {
         setGround({
             surfaceHeight: (x, z) => this.surfaceHeight(x, z),
             drawnLift: (x, z) => this.drawnLift(x, z),
+            rockDrop: (x, z) => {
+                const rock = Math.min(1, this.rockAt(x, z) * 2);
+                return rock > 0 ? rock * Math.max(0, this.surfaceHeight(x, z) - this.drawnHeight(x, z)) : 0;
+            },
             rockAt: (x, z) => this.rockAt(x, z),
             slopeAlong: (x, z, dirX, dirZ) =>
                 // (rise per metre along the direction: negative = downhill,
